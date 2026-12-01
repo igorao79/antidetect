@@ -5252,7 +5252,11 @@
     "waiting": "Traffic resumes when the proxy answers.",
     "cut": "The session was cut: stop the profile and launch it again to reconnect.",
     "reconnecting": "The session was cut. It reconnects by itself as soon as the proxy answers again.",
-    "exitMoved": "The proxy came back from another location: stop the profile and launch it again so its time zone and language match."
+    "movedTitle": "Back online from another place",
+    "movedCountry": "The proxy now exits in {{to}}, but the profile was launched for {{from}}: its time zone and language no longer match. Restart it to match.",
+    "movedZone": "The proxy now exits in another time zone, {{to}}, but the profile was launched for {{from}}. Restart it so its time zone matches.",
+    "movedUnknown": "The proxy came back from a place Owl could not check. Restart the profile so its time zone and language follow the new exit.",
+    "restart": "Restart"
   },
   "proxyPicker": {
     "current": "current",

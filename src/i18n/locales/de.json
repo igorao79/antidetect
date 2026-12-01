@@ -5252,7 +5252,11 @@
     "waiting": "Der Datenverkehr läuft weiter, sobald der Proxy antwortet.",
     "cut": "Die Sitzung wurde getrennt: Profil stoppen und neu starten, um wieder zu verbinden.",
     "reconnecting": "Die Sitzung wurde getrennt. Sie verbindet sich von selbst neu, sobald der Proxy wieder antwortet.",
-    "exitMoved": "Der Proxy ist von einem anderen Ort zurück: Beenden Sie das Profil und starten Sie es neu, damit Zeitzone und Sprache passen."
+    "movedTitle": "Wieder online, aber von einem anderen Ort",
+    "movedCountry": "Der Proxy tritt jetzt in {{to}} aus, das Profil wurde aber für {{from}} gestartet: Zeitzone und Sprache passen nicht mehr. Starte es neu, damit sie passen.",
+    "movedZone": "Der Proxy tritt jetzt in einer anderen Zeitzone aus, {{to}}, das Profil wurde aber für {{from}} gestartet. Starte es neu, damit die Zeitzone passt.",
+    "movedUnknown": "Der Proxy ist von einem Ort zurück, den Owl nicht prüfen konnte. Starte das Profil neu, damit Zeitzone und Sprache dem neuen Ausgang folgen.",
+    "restart": "Neu starten"
   },
   "proxyPicker": {
     "current": "aktuell",

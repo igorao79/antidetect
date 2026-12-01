@@ -6,13 +6,31 @@
 
 export type HealthStatus = "ok" | "degraded" | "down";
 
+/** A place an exit was measured in, as the backend reports it. */
+export interface ExitPlace {
+  country: string | null;
+  timezone: string;
+}
+
+/**
+ * A cut session that came back through an exit other than the one its
+ * browser was launched for. `to` is `null` when the new exit could not be
+ * placed.
+ */
+export interface ElsewhereExit {
+  from: ExitPlace | null;
+  to: ExitPlace | null;
+}
+
 export type ProxyHealthEvent =
   | { profile_id: string; status: HealthStatus; at: number; code?: string }
   | { profile_id: string; cleared: true }
   /** The cut session waits for its proxy and reconnects when it answers. */
   | { profile_id: string; reconnecting: true }
   /** The wait ended without a reconnect; the code says why. */
-  | { profile_id: string; reconnect_stopped: string };
+  | { profile_id: string; reconnect_stopped: string }
+  /** Back online, but not from the place the browser was launched for. */
+  | { profile_id: string; reconnected_elsewhere: ElsewhereExit };
 
 export interface ProxyOutage {
   profileId: string;
@@ -29,6 +47,11 @@ export interface ProxyOutage {
   reconnecting?: boolean;
   /** Why the backend gave up reconnecting a cut session. */
   stopCode?: string;
+  /**
+   * Not an outage any more: the session is back online from another place,
+   * so its time zone and language no longer match until a restart.
+   */
+  elsewhere?: ElsewhereExit;
 }
 
 export type Outages = ReadonlyMap<string, ProxyOutage>;
@@ -40,6 +63,7 @@ export interface OutageRow {
   cut: boolean;
   reconnecting?: boolean;
   stopCode?: string;
+  elsewhere?: ElsewhereExit;
 }
 
 /** How long a notification waits for more profiles of the same outage. */
@@ -62,7 +86,9 @@ function withOutage(outages: Outages, outage: ProxyOutage): Outages {
 /**
  * The outages after one health event. "ok" and "degraded" end an outage. A
  * `cleared` health ends it when the profile stopped; while the browser still
- * runs it means the backend cut the session, which stays an outage.
+ * runs it means the backend cut the session, which stays an outage. A session
+ * back online from another place keeps its row through later "ok" and
+ * "degraded" checks, until it goes down again or the profile stops.
  * Returns the same map when nothing changed.
  */
 export function applyHealthEvent(
@@ -79,6 +105,15 @@ export function applyHealthEvent(
       cut: true,
       reconnecting: true,
       stopCode: undefined,
+      elsewhere: undefined,
+    });
+  }
+  if ("reconnected_elsewhere" in event) {
+    return withOutage(outages, {
+      profileId: id,
+      since: current?.since ?? Math.floor(Date.now() / 1000),
+      cut: false,
+      elsewhere: event.reconnected_elsewhere,
     });
   }
   if ("reconnect_stopped" in event) {
@@ -95,13 +130,15 @@ export function applyHealthEvent(
     if (!isRunning(id)) return without(outages, id);
     return current.cut
       ? outages
-      : withOutage(outages, { ...current, cut: true });
+      : withOutage(outages, { ...current, cut: true, elsewhere: undefined });
   }
   if (event.status !== "down") {
-    return current ? without(outages, id) : outages;
+    return current && !current.elsewhere ? without(outages, id) : outages;
   }
   if (current) {
-    if (current.code === event.code && !current.cut) return outages;
+    if (current.code === event.code && !current.cut && !current.elsewhere) {
+      return outages;
+    }
     return withOutage(outages, {
       profileId: id,
       code: event.code,
@@ -157,6 +194,7 @@ export function outageRows(
       cut: outage.cut,
       reconnecting: outage.reconnecting,
       stopCode: outage.stopCode,
+      elsewhere: outage.elsewhere,
     }));
 }
 

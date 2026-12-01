@@ -98,11 +98,11 @@ try:
         check("a second outage cuts the session again", cut is not None)
         since_moved = log_size()
         proxy = start_proxy(REMOTE)
-        stopped = wait_log(since_moved, f"Reconnect stopped profile={log_id}", 150)
-        check("an exit in another country is not reconnected",
-              stopped is not None and "PROXY_EXIT_MOVED" in stopped, stopped or "")
+        moved = wait_log(since_moved, f"Session reconnected elsewhere profile={log_id}", 150)
+        check("an exit in another country reconnects and names both places",
+              moved is not None and " from=" in moved and " to=" in moved, moved or "")
         ok, where = page_loads(started)
-        check("the session stays cut after the refusal", not ok, where)
+        check("a page loads through the moved exit, without a restart", ok, where)
 finally:
     if proxy.poll() is None:
         proxy.terminate()

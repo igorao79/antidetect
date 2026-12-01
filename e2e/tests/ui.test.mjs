@@ -8568,6 +8568,67 @@ test("a running profile whose proxy goes down gets a banner that leaves when it 
   });
 });
 
+test("a session back online from another place gets a warning with both places and a restart", async () => {
+  await withApp("ui-proxy-elsewhere", async (app) => {
+    const profile = await createUiProfile(app, "Moved Profile");
+    await app.waitForText("Moved Profile");
+    const view = () =>
+      app.execute(`
+        const node = document.querySelector('[data-testid="proxy-elsewhere-banner"]');
+        const outage = document.querySelector('[data-testid="proxy-outage-banner"]');
+        return {
+          text: node ? node.innerText : null,
+          rows: node ? node.querySelectorAll('[data-testid="proxy-elsewhere-row"]').length : 0,
+          buttons: node ? [...node.querySelectorAll('button')].map((b) => b.textContent.trim()) : [],
+          outage: Boolean(outage),
+        };
+      `);
+    const emit = (payload) =>
+      app.invoke("plugin:event|emit", {
+        event: "proxy-health-changed",
+        payload: { profile_id: profile.id, ...payload },
+      });
+    const now = () => Math.floor(Date.now() / 1000);
+
+    await emit({
+      reconnected_elsewhere: {
+        from: { country: "MX", timezone: "America/Mexico_City" },
+        to: { country: "GB", timezone: "Europe/London" },
+      },
+    });
+    const shown = await app.waitFor(
+      async () => {
+        const current = await view();
+        return current.text?.includes("Moved Profile") ? current : null;
+      },
+      { description: "the back-online-elsewhere warning names the profile" },
+    );
+    assert.equal(shown.rows, 1);
+    assert.equal(shown.outage, false);
+    assert.ok(shown.text.includes(en.proxyOutage.movedTitle), shown.text);
+    assert.ok(shown.text.includes("Mexico (America/Mexico_City)"), shown.text);
+    assert.ok(
+      shown.text.includes("United Kingdom (Europe/London)"),
+      shown.text,
+    );
+    assert.ok(shown.buttons.includes(en.proxyOutage.restart), shown.buttons);
+    await app.capture("proxy-elsewhere-banner");
+
+    await emit({ status: "ok", at: now() });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await view()).rows, 1, "a healthy check keeps the warning");
+
+    await emit({ status: "down", at: now(), code: "PROXY_UPSTREAM_TIMEOUT" });
+    await app.waitFor(
+      async () => {
+        const current = await view();
+        return current.outage && current.rows === 0;
+      },
+      { description: "going down again turns the warning into an outage" },
+    );
+  });
+});
+
 test("a failed proxy check explains itself in the route details", async () => {
   await withApp("ui-proxy-check-diagnosis", async (app) => {
     const proxy = await app.invoke("create_stored_proxy", {

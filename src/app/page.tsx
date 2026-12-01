@@ -3159,6 +3159,12 @@ export default function Home() {
                 const profile = profiles.find((p) => p.id === profileId);
                 if (profile) await handleKillProfile(profile);
               }}
+              onRestart={async (profileId) => {
+                const profile = profiles.find((p) => p.id === profileId);
+                if (!profile) return;
+                await handleKillProfile(profile);
+                await launchProfile(profile);
+              }}
             />
             <PageTransition
               pageKey={transitionKey}

@@ -175,16 +175,16 @@ test("a reconnect that gives up keeps the cut and names why", () => {
   );
   outages = applyHealthEvent(
     outages,
-    { profile_id: "a", reconnect_stopped: "PROXY_EXIT_MOVED" },
+    { profile_id: "a", reconnect_stopped: "SESSION_ENDED" },
     running,
   );
   const outage = outages.get("a");
   assert.equal(outage.cut, true);
   assert.equal(outage.reconnecting, false);
-  assert.equal(outage.stopCode, "PROXY_EXIT_MOVED");
+  assert.equal(outage.stopCode, "SESSION_ENDED");
   const [row] = outageRows(outages, [{ id: "a", name: "Alpha" }]);
   assert.equal(row.reconnecting, false);
-  assert.equal(row.stopCode, "PROXY_EXIT_MOVED");
+  assert.equal(row.stopCode, "SESSION_ENDED");
 });
 
 test("reconnect events for a profile without an outage change nothing", () => {
@@ -196,7 +196,7 @@ test("reconnect events for a profile without an outage change nothing", () => {
   assert.equal(
     applyHealthEvent(
       empty,
-      { profile_id: "a", reconnect_stopped: "PROXY_EXIT_MOVED" },
+      { profile_id: "a", reconnect_stopped: "SESSION_ENDED" },
       running,
     ),
     empty,
@@ -212,7 +212,7 @@ test("a new down verdict after a reconnect starts the session's outage afresh", 
   );
   outages = applyHealthEvent(
     outages,
-    { profile_id: "a", reconnect_stopped: "PROXY_EXIT_MOVED" },
+    { profile_id: "a", reconnect_stopped: "SESSION_ENDED" },
     running,
   );
   outages = applyHealthEvent(
@@ -226,4 +226,79 @@ test("a new down verdict after a reconnect starts the session's outage afresh", 
     since: 100,
     cut: false,
   });
+});
+
+const elsewhere = {
+  from: { country: "MX", timezone: "America/Mexico_City" },
+  to: { country: "GB", timezone: "Europe/London" },
+};
+
+function cutAndReconnectedElsewhere() {
+  let outages = applyHealthEvent(new Map(), down("a"), running);
+  outages = applyHealthEvent(
+    outages,
+    { profile_id: "a", cleared: true },
+    running,
+  );
+  outages = applyHealthEvent(
+    outages,
+    { profile_id: "a", reconnecting: true },
+    running,
+  );
+  outages = applyHealthEvent(
+    outages,
+    { profile_id: "a", status: "ok", at: 200 },
+    running,
+  );
+  return applyHealthEvent(
+    outages,
+    { profile_id: "a", reconnected_elsewhere: elsewhere },
+    running,
+  );
+}
+
+test("a session back online from another place keeps a row naming both places", () => {
+  const outages = cutAndReconnectedElsewhere();
+  const outage = outages.get("a");
+  assert.equal(outage.cut, false);
+  assert.equal(outage.reconnecting, undefined);
+  assert.deepEqual(outage.elsewhere, elsewhere);
+  const [row] = outageRows(outages, [{ id: "a", name: "Alpha" }]);
+  assert.deepEqual(row.elsewhere, elsewhere);
+});
+
+test("later healthy checks keep the moved row until the profile stops", () => {
+  const moved = cutAndReconnectedElsewhere();
+  assert.equal(
+    applyHealthEvent(
+      moved,
+      { profile_id: "a", status: "ok", at: 300 },
+      running,
+    ),
+    moved,
+  );
+  assert.equal(
+    applyHealthEvent(
+      moved,
+      { profile_id: "a", status: "degraded", at: 300 },
+      running,
+    ),
+    moved,
+  );
+  const gone = pruneStopped(moved, new Set(["a"]), new Set());
+  assert.equal(gone.size, 0);
+});
+
+test("a moved session that goes down again becomes an outage", () => {
+  const moved = cutAndReconnectedElsewhere();
+  const downAgain = applyHealthEvent(moved, down("a", 400), running);
+  assert.equal(downAgain.get("a").elsewhere, undefined);
+  assert.equal(downAgain.get("a").cut, false);
+  const cutAgain = applyHealthEvent(
+    moved,
+    { profile_id: "a", cleared: true },
+    running,
+  );
+  assert.equal(cutAgain.get("a").elsewhere, undefined);
+  assert.equal(cutAgain.get("a").cut, true);
 });

@@ -5252,7 +5252,11 @@
     "waiting": "Lưu lượng sẽ tiếp tục khi proxy phản hồi.",
     "cut": "Phiên đã bị ngắt: hãy dừng hồ sơ và khởi chạy lại để kết nối lại.",
     "reconnecting": "Phiên đã bị ngắt. Phiên sẽ tự kết nối lại ngay khi proxy phản hồi trở lại.",
-    "exitMoved": "Proxy đã trở lại từ một vị trí khác: hãy dừng hồ sơ và khởi chạy lại để múi giờ và ngôn ngữ khớp."
+    "movedTitle": "Đã kết nối lại, nhưng từ nơi khác",
+    "movedCountry": "Proxy giờ thoát ra tại {{to}}, nhưng hồ sơ được khởi chạy cho {{from}}: múi giờ và ngôn ngữ không còn khớp. Hãy khởi động lại để khớp.",
+    "movedZone": "Proxy giờ thoát ra ở múi giờ khác, {{to}}, nhưng hồ sơ được khởi chạy cho {{from}}. Hãy khởi động lại để múi giờ khớp.",
+    "movedUnknown": "Proxy đã quay lại từ một nơi Owl không kiểm tra được. Hãy khởi động lại hồ sơ để múi giờ và ngôn ngữ theo điểm thoát mới.",
+    "restart": "Khởi động lại"
   },
   "proxyPicker": {
     "current": "hiện tại",

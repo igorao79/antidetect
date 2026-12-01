@@ -5306,7 +5306,11 @@
     "waiting": "El tráfico se reanudará cuando el proxy responda.",
     "cut": "La sesión se cortó: detén el perfil y vuelve a iniciarlo para reconectar.",
     "reconnecting": "La sesión se cortó. Se reconectará sola en cuanto el proxy vuelva a responder.",
-    "exitMoved": "El proxy volvió desde otra ubicación: detén el perfil y vuelve a iniciarlo para que la zona horaria y el idioma coincidan."
+    "movedTitle": "De nuevo en línea, pero desde otro lugar",
+    "movedCountry": "El proxy ahora sale por {{to}}, pero el perfil se inició para {{from}}: la zona horaria y el idioma ya no coinciden. Reinícialo para que coincidan.",
+    "movedZone": "El proxy ahora sale en otra zona horaria, {{to}}, pero el perfil se inició para {{from}}. Reinícialo para que la zona horaria coincida.",
+    "movedUnknown": "El proxy volvió desde un lugar que Owl no pudo comprobar. Reinicia el perfil para que la zona horaria y el idioma sigan la nueva salida.",
+    "restart": "Reiniciar"
   },
   "proxyPicker": {
     "current": "actual",

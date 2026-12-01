@@ -134,15 +134,22 @@ Fork-specific rules:
   or are deleted; a `cleared` for a profile still running (the kill switch cut its worker) keeps
   the row. The cut session then waits for its proxy (`proxy_reconnect.rs`, row says it
   reconnects by itself): after 15 s, 30 s, then every minute a throwaway worker on another port
-  measures the exit, and only when its time zone and country are the ones the profile's
-  fingerprint was launched with (any exit for a profile with automatic location off) is the
-  session's worker started again on the port the browser points at (`--port`, same upstream,
-  credentials and DNS; `ProxyManager::reconnect_session` re-checks under the worker lifecycle
-  lock that the browser runs and no stop, relaunch or proxy change came in between, and claims
-  the worker for the browser so its supervisor keeps it). The browser has no route at all until
-  then; a rotating upstream may still give the restarted worker another exit than the probe
-  saw. An exit elsewhere stops the wait (`PROXY_EXIT_MOVED`: restart to match), as does a launch
-  with no recorded place (Wayfern) or a cut of an upstream other than the recorded start's.
+  measures the exit, and once the proxy answers the session's worker is started again on the
+  port the browser points at (`--port`, same upstream, credentials and DNS;
+  `ProxyManager::reconnect_session` re-checks under the worker lifecycle lock that the browser
+  runs and no stop, relaunch or proxy change came in between, and claims the worker for the
+  browser so its supervisor keeps it). The browser has no route at all until then; a rotating
+  upstream may still give the restarted worker another exit than the probe saw. The probed exit
+  is compared with the place the fingerprint was launched for: the same country with the same
+  UTC offset counts as the same place (`America/Monterrey` for `America/Mexico_City`), and any
+  exit does for a profile with automatic location off. An exit elsewhere, or one GeoIP cannot
+  place, reconnects all the same (a generator proxy of "any country" comes back from a random
+  country after every drop, and leaving those sessions offline was worse than the mismatch):
+  the log says `Session reconnected elsewhere ... from= to=`, `reconnected_elsewhere` names
+  both places, and a warning section of the banner says where the exit is now and offers
+  "Restart" (stop and launch, so the fingerprint follows the new exit) until the profile stops
+  or goes down again. A launch with no recorded place (Wayfern) or a cut of an upstream other
+  than the recorded start's stays cut.
   Camoufox's `user.js` sets `network.proxy.failover_direct` false. One native notification per outage, grouped when several
   profiles go down within 3 s, and only while the window is not in front (`notifySystem`).
   `degraded` stays a calm dot in the traffic cell.

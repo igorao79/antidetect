@@ -5,15 +5,21 @@
 //! the browser runs on, but its proxy port answers nothing, so no request
 //! leaves the machine. Upstream left it there until a restart. Here the cut
 //! session waits for its proxy: every attempt starts a throwaway worker on
-//! another port and measures the exit through it. Only when that exit is in
-//! the place the browser was launched for (the time zone and country its
-//! fingerprint carries) is the session's worker started again, on the port
-//! the browser points at, through the same upstream
-//! (`ProxyManager::reconnect_session`, which re-checks the session under the
-//! worker lifecycle lock). Nothing listens on that port before then, so the
-//! browser has no way out in between. A rotating upstream can still hand the
-//! restarted worker another exit than the probe saw; the route health check
-//! watches it from there as it watches any session.
+//! another port and measures the exit through it. Once the proxy answers, the
+//! session's worker is started again, on the port the browser points at,
+//! through the same upstream (`ProxyManager::reconnect_session`, which
+//! re-checks the session under the worker lifecycle lock). Nothing listens on
+//! that port before then, so the browser has no way out in between.
+//!
+//! The exit is compared with the place the browser was launched for (the
+//! country and time zone its fingerprint carries). A proxy without a fixed
+//! country (a generator proxy of "any country") comes back from anywhere, and
+//! leaving such a session without a network every time was worse than the
+//! mismatch, so it reconnects all the same and the banner names both places
+//! and offers a restart, which makes the fingerprint follow the new exit.
+//! A rotating upstream can still hand the restarted worker another exit than
+//! the probe saw; the route health check watches it from there as it watches
+//! any session.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -94,12 +100,79 @@ enum ExitCheck {
   Unknown,
 }
 
+/// The time zone's offset from UTC right now, in seconds.
+fn utc_offset_now(timezone: &str) -> Option<i32> {
+  use chrono::Offset;
+  let zone: chrono_tz::Tz = timezone.parse().ok()?;
+  Some(
+    chrono::Utc::now()
+      .with_timezone(&zone)
+      .offset()
+      .fix()
+      .local_minus_utc(),
+  )
+}
+
+/// Two exits a page cannot tell apart: the same country and the same clock.
+/// A rotating proxy moves between the cities of one country, whose zones
+/// (`America/Mexico_City`, `America/Monterrey`) differ in name only.
+fn same_place(then: &ExitPlace, now: &ExitPlace) -> bool {
+  if then.country != now.country {
+    return false;
+  }
+  then.timezone == now.timezone
+    || matches!(
+      (utc_offset_now(&then.timezone), utc_offset_now(&now.timezone)),
+      (Some(a), Some(b)) if a == b
+    )
+}
+
 fn compare_exit(launch: Option<&LaunchExit>, now: Option<&ExitPlace>) -> ExitCheck {
   match (launch, now) {
     (Some(LaunchExit::Fixed), _) => ExitCheck::Same,
-    (Some(LaunchExit::Follows(then)), Some(now)) if then == now => ExitCheck::Same,
+    (Some(LaunchExit::Follows(then)), Some(now)) if same_place(then, now) => ExitCheck::Same,
     (Some(LaunchExit::Follows(_)), Some(_)) => ExitCheck::Moved,
     _ => ExitCheck::Unknown,
+  }
+}
+
+/// A session that came back through an exit other than the one its browser
+/// was launched for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Elsewhere {
+  from: Option<ExitPlace>,
+  /// `None` when the new exit could not be placed.
+  to: Option<ExitPlace>,
+}
+
+impl Elsewhere {
+  fn of(check: ExitCheck, launch: Option<&LaunchExit>, now: Option<ExitPlace>) -> Option<Self> {
+    if check == ExitCheck::Same {
+      return None;
+    }
+    let from = match launch {
+      Some(LaunchExit::Follows(place)) => Some(place.clone()),
+      _ => None,
+    };
+    Some(Self { from, to: now })
+  }
+
+  fn place_json(place: &Option<ExitPlace>) -> serde_json::Value {
+    match place {
+      Some(place) => serde_json::json!({ "country": place.country, "timezone": place.timezone }),
+      None => serde_json::Value::Null,
+    }
+  }
+
+  fn to_json(&self) -> serde_json::Value {
+    serde_json::json!({ "from": Self::place_json(&self.from), "to": Self::place_json(&self.to) })
+  }
+
+  fn log_label(place: &Option<ExitPlace>) -> String {
+    place
+      .as_ref()
+      .map(|p| format!("{}/{}", p.country.as_deref().unwrap_or("-"), p.timezone))
+      .unwrap_or_else(|| "unknown".to_string())
   }
 }
 
@@ -230,10 +303,18 @@ pub fn begin(app_handle: tauri::AppHandle, profile_id: &str, session: CutSession
       waiting.remove(&profile_id);
     }
     match outcome {
-      Ok(()) => emit(
-        &profile_id,
-        serde_json::json!({ "status": "ok", "at": crate::proxy_manager::now_secs() }),
-      ),
+      Ok(elsewhere) => {
+        emit(
+          &profile_id,
+          serde_json::json!({ "status": "ok", "at": crate::proxy_manager::now_secs() }),
+        );
+        if let Some(elsewhere) = elsewhere {
+          emit(
+            &profile_id,
+            serde_json::json!({ "reconnected_elsewhere": elsewhere.to_json() }),
+          );
+        }
+      }
       Err(code) => emit(
         &profile_id,
         serde_json::json!({ "reconnect_stopped": code }),
@@ -242,15 +323,16 @@ pub fn begin(app_handle: tauri::AppHandle, profile_id: &str, session: CutSession
   });
 }
 
-/// Wait until the session is back (`Ok`) or no longer to be reconnected
-/// (`Err` with why).
+/// Wait until the session is back (`Ok`, with where it came back from when
+/// that is not the launch place) or no longer to be reconnected (`Err` with
+/// why).
 async fn wait_and_reconnect(
   app_handle: &tauri::AppHandle,
   profile_id: &str,
   session: &CutSession,
   generation: u64,
   start: &WorkerStart,
-) -> Result<(), &'static str> {
+) -> Result<Option<Elsewhere>, &'static str> {
   let started = std::time::Instant::now();
   for attempt in 0.. {
     tokio::time::sleep(retry_delay(attempt)).await;
@@ -265,14 +347,24 @@ async fn wait_and_reconnect(
       return Err("SESSION_ENDED");
     }
     let why = match try_once(app_handle, profile_id, session, generation, start).await {
-      Attempt::Reconnected => {
-        log::info!(
-          "Session reconnected profile={profile_id} port={} attempts={} after_s={}",
-          session.local_port,
-          attempt + 1,
-          started.elapsed().as_secs()
-        );
-        return Ok(());
+      Attempt::Reconnected(elsewhere) => {
+        match &elsewhere {
+          None => log::info!(
+            "Session reconnected profile={profile_id} port={} attempts={} after_s={}",
+            session.local_port,
+            attempt + 1,
+            started.elapsed().as_secs()
+          ),
+          Some(moved) => log::warn!(
+            "Session reconnected elsewhere profile={profile_id} port={} attempts={} after_s={} from={} to={}",
+            session.local_port,
+            attempt + 1,
+            started.elapsed().as_secs(),
+            Elsewhere::log_label(&moved.from),
+            Elsewhere::log_label(&moved.to)
+          ),
+        }
+        return Ok(elsewhere);
       }
       Attempt::Stop(code) => {
         log::warn!("Reconnect stopped profile={profile_id} code={code}");
@@ -290,7 +382,7 @@ async fn wait_and_reconnect(
 }
 
 enum Attempt {
-  Reconnected,
+  Reconnected(Option<Elsewhere>),
   NotYet(String),
   Stop(&'static str),
 }
@@ -313,16 +405,13 @@ async fn try_once(
     .lock()
     .ok()
     .and_then(|exits| exits.get(&session.local_port).cloned());
-  match compare_exit(launch.as_ref(), now.as_ref()) {
-    ExitCheck::Same => {}
-    ExitCheck::Moved => return Attempt::Stop("PROXY_EXIT_MOVED"),
-    ExitCheck::Unknown => return Attempt::Stop("PROXY_EXIT_UNVERIFIED"),
-  }
+  let check = compare_exit(launch.as_ref(), now.as_ref());
+  let elsewhere = Elsewhere::of(check, launch.as_ref(), now);
   match PROXY_MANAGER
     .reconnect_session(app_handle.clone(), profile_id, session, generation, start)
     .await
   {
-    Restart::Started => Attempt::Reconnected,
+    Restart::Started => Attempt::Reconnected(elsewhere),
     Restart::Retry(why) => Attempt::NotYet(why),
     Restart::Abandon(why) => {
       log::info!("Reconnect abandoned profile={profile_id} why={why}");
@@ -393,7 +482,7 @@ mod tests {
   }
 
   #[test]
-  fn an_exit_in_another_time_zone_or_country_does_not() {
+  fn an_exit_in_another_time_zone_or_country_has_moved() {
     let launch = LaunchExit::Follows(place("America/Mexico_City", "MX"));
     assert_eq!(
       compare_exit(Some(&launch), Some(&place("America/Tijuana", "MX"))),
@@ -402,6 +491,43 @@ mod tests {
     assert_eq!(
       compare_exit(Some(&launch), Some(&place("America/Mexico_City", "US"))),
       ExitCheck::Moved
+    );
+  }
+
+  #[test]
+  fn a_zone_with_the_same_clock_in_the_same_country_is_the_same_place() {
+    let launch = LaunchExit::Follows(place("America/Mexico_City", "MX"));
+    assert_eq!(
+      compare_exit(Some(&launch), Some(&place("America/Monterrey", "MX"))),
+      ExitCheck::Same
+    );
+    let london = LaunchExit::Follows(place("Europe/London", "GB"));
+    assert_eq!(
+      compare_exit(Some(&london), Some(&place("Europe/Lisbon", "PT"))),
+      ExitCheck::Moved
+    );
+  }
+
+  #[test]
+  fn a_moved_or_unplaced_exit_names_both_places() {
+    let then = place("America/Mexico_City", "MX");
+    let launch = LaunchExit::Follows(then.clone());
+    let now = place("Europe/London", "GB");
+    let moved = Elsewhere::of(ExitCheck::Moved, Some(&launch), Some(now.clone())).unwrap();
+    assert_eq!(moved.from, Some(then.clone()));
+    assert_eq!(moved.to, Some(now));
+    assert_eq!(
+      moved.to_json(),
+      serde_json::json!({
+        "from": { "country": "MX", "timezone": "America/Mexico_City" },
+        "to": { "country": "GB", "timezone": "Europe/London" },
+      })
+    );
+    let unplaced = Elsewhere::of(ExitCheck::Unknown, Some(&launch), None).unwrap();
+    assert_eq!(unplaced.to_json()["to"], serde_json::Value::Null);
+    assert_eq!(
+      Elsewhere::of(ExitCheck::Same, Some(&launch), Some(then)),
+      None
     );
   }
 

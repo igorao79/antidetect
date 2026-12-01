@@ -5252,7 +5252,11 @@
     "waiting": "Proxy yanıt verdiğinde trafik devam eder.",
     "cut": "Oturum kesildi: yeniden bağlanmak için profili durdurup tekrar başlatın.",
     "reconnecting": "Oturum kesildi. Proxy yeniden yanıt verir vermez kendiliğinden yeniden bağlanacak.",
-    "exitMoved": "Proxy başka bir konumdan geri döndü: saat dilimi ve dilin uyuşması için profili durdurup yeniden başlatın."
+    "movedTitle": "Yeniden çevrimiçi, ancak başka bir yerden",
+    "movedCountry": "Proxy artık {{to}} üzerinden çıkıyor, ancak profil {{from}} için başlatıldı: saat dilimi ve dil artık eşleşmiyor. Eşleşmeleri için yeniden başlatın.",
+    "movedZone": "Proxy artık başka bir saat diliminden çıkıyor, {{to}}, ancak profil {{from}} için başlatıldı. Saat diliminin eşleşmesi için yeniden başlatın.",
+    "movedUnknown": "Proxy, Owl'un denetleyemediği bir yerden geri döndü. Saat dilimi ve dilin yeni çıkışa uyması için profili yeniden başlatın.",
+    "restart": "Yeniden başlat"
   },
   "proxyPicker": {
     "current": "geçerli",
