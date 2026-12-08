@@ -2,7 +2,8 @@
 //! all, check for updates, show and quit.
 //!
 //! The menu acts through the frontend: an item emits `tray-action`, and the
-//! page runs its own launch, stop and open code. The menu is built again when a
+//! page runs its own launch, stop and open code. "Show window" is the one
+//! exception: it raises the profile's browser window directly. The menu is built again when a
 //! profile starts, stops or changes.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,9 +33,11 @@ pub(crate) struct Labels {
   pub show: &'static str,
   pub quit: &'static str,
   pub running: &'static str,
+  pub pinned: &'static str,
   pub recent: &'static str,
   pub stop_all: &'static str,
   pub stop: &'static str,
+  pub show_window: &'static str,
   pub open_details: &'static str,
   pub check_updates: &'static str,
 }
@@ -46,126 +49,160 @@ pub(crate) fn labels_for(language: &str) -> Labels {
     .next()
     .unwrap_or("en")
     .to_ascii_lowercase();
-  let (show, quit, running, recent, stop_all, stop, open_details, check_updates) =
-    match code.as_str() {
-      "de" => (
-        "Owl anzeigen",
-        "Beenden",
-        "Laufend",
-        "Zuletzt verwendet",
-        "Alle laufenden stoppen",
-        "Stoppen",
-        "Details öffnen",
-        "Nach Updates suchen",
-      ),
-      "es" => (
-        "Mostrar Owl",
-        "Salir",
-        "En ejecución",
-        "Recientes",
-        "Detener todos",
-        "Detener",
-        "Abrir detalles",
-        "Buscar actualizaciones",
-      ),
-      "fr" => (
-        "Afficher Owl",
-        "Quitter",
-        "En cours",
-        "Récents",
-        "Tout arrêter",
-        "Arrêter",
-        "Ouvrir les détails",
-        "Rechercher des mises à jour",
-      ),
-      "ja" => (
-        "Owl を表示",
-        "終了",
-        "実行中",
-        "最近使用",
-        "実行中をすべて停止",
-        "停止",
-        "詳細を開く",
-        "アップデートを確認",
-      ),
-      "ko" => (
-        "Owl 표시",
-        "종료",
-        "실행 중",
-        "최근 항목",
-        "실행 중인 항목 모두 중지",
-        "중지",
-        "세부 정보 열기",
-        "업데이트 확인",
-      ),
-      "pt" => (
-        "Mostrar Owl",
-        "Sair",
-        "Em execução",
-        "Recentes",
-        "Parar todos",
-        "Parar",
-        "Abrir detalhes",
-        "Verificar atualizações",
-      ),
-      "ru" => (
-        "Показать Owl",
-        "Выход",
-        "Запущенные",
-        "Недавние",
-        "Остановить все",
-        "Остановить",
-        "Открыть сведения",
-        "Проверить обновления",
-      ),
-      "tr" => (
-        "Owl'u Göster",
-        "Çık",
-        "Çalışanlar",
-        "Son kullanılanlar",
-        "Tümünü durdur",
-        "Durdur",
-        "Ayrıntıları aç",
-        "Güncellemeleri denetle",
-      ),
-      "vi" => (
-        "Hiển thị Owl",
-        "Thoát",
-        "Đang chạy",
-        "Gần đây",
-        "Dừng tất cả",
-        "Dừng",
-        "Mở chi tiết",
-        "Kiểm tra cập nhật",
-      ),
-      "zh" => (
-        "显示 Owl",
-        "退出",
-        "运行中",
-        "最近使用",
-        "全部停止",
-        "停止",
-        "打开详情",
-        "检查更新",
-      ),
-      _ => (
-        "Show Owl",
-        "Quit",
-        "Running",
-        "Recent",
-        "Stop all running",
-        "Stop",
-        "Open details",
-        "Check for updates",
-      ),
-    };
+  let (
+    show,
+    quit,
+    running,
+    pinned,
+    recent,
+    stop_all,
+    stop,
+    show_window,
+    open_details,
+    check_updates,
+  ) = match code.as_str() {
+    "de" => (
+      "Owl anzeigen",
+      "Beenden",
+      "Laufend",
+      "Angeheftet",
+      "Zuletzt verwendet",
+      "Alle laufenden stoppen",
+      "Stoppen",
+      "Fenster anzeigen",
+      "Details öffnen",
+      "Nach Updates suchen",
+    ),
+    "es" => (
+      "Mostrar Owl",
+      "Salir",
+      "En ejecución",
+      "Fijados",
+      "Recientes",
+      "Detener todos",
+      "Detener",
+      "Mostrar ventana",
+      "Abrir detalles",
+      "Buscar actualizaciones",
+    ),
+    "fr" => (
+      "Afficher Owl",
+      "Quitter",
+      "En cours",
+      "Épinglés",
+      "Récents",
+      "Tout arrêter",
+      "Arrêter",
+      "Afficher la fenêtre",
+      "Ouvrir les détails",
+      "Rechercher des mises à jour",
+    ),
+    "ja" => (
+      "Owl を表示",
+      "終了",
+      "実行中",
+      "ピン留め",
+      "最近使用",
+      "実行中をすべて停止",
+      "停止",
+      "ウィンドウを表示",
+      "詳細を開く",
+      "アップデートを確認",
+    ),
+    "ko" => (
+      "Owl 표시",
+      "종료",
+      "실행 중",
+      "고정됨",
+      "최근 항목",
+      "실행 중인 항목 모두 중지",
+      "중지",
+      "창 표시",
+      "세부 정보 열기",
+      "업데이트 확인",
+    ),
+    "pt" => (
+      "Mostrar Owl",
+      "Sair",
+      "Em execução",
+      "Fixados",
+      "Recentes",
+      "Parar todos",
+      "Parar",
+      "Mostrar janela",
+      "Abrir detalhes",
+      "Verificar atualizações",
+    ),
+    "ru" => (
+      "Показать Owl",
+      "Выход",
+      "Запущенные",
+      "Закреплённые",
+      "Недавние",
+      "Остановить все",
+      "Остановить",
+      "Показать окно",
+      "Открыть сведения",
+      "Проверить обновления",
+    ),
+    "tr" => (
+      "Owl'u Göster",
+      "Çık",
+      "Çalışanlar",
+      "Sabitlenenler",
+      "Son kullanılanlar",
+      "Tümünü durdur",
+      "Durdur",
+      "Pencereyi göster",
+      "Ayrıntıları aç",
+      "Güncellemeleri denetle",
+    ),
+    "vi" => (
+      "Hiển thị Owl",
+      "Thoát",
+      "Đang chạy",
+      "Đã ghim",
+      "Gần đây",
+      "Dừng tất cả",
+      "Dừng",
+      "Hiện cửa sổ",
+      "Mở chi tiết",
+      "Kiểm tra cập nhật",
+    ),
+    "zh" => (
+      "显示 Owl",
+      "退出",
+      "运行中",
+      "已置顶",
+      "最近使用",
+      "全部停止",
+      "停止",
+      "显示窗口",
+      "打开详情",
+      "检查更新",
+    ),
+    _ => (
+      "Show Owl",
+      "Quit",
+      "Running",
+      "Pinned",
+      "Recent",
+      "Stop all running",
+      "Stop",
+      "Show window",
+      "Open details",
+      "Check for updates",
+    ),
+  };
   Labels {
     show,
     quit,
     running,
+    pinned,
     recent,
     stop_all,
     stop,
+    show_window,
     open_details,
     check_updates,
   }
@@ -189,13 +226,16 @@ pub(crate) struct MenuProfile {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct MenuState {
   pub running: Vec<MenuProfile>,
+  pub pinned: Vec<MenuProfile>,
   pub recent: Vec<MenuProfile>,
 }
 
-/// The running profiles by name, and the most recently launched of the rest.
-/// A profile bound to another OS cannot launch here and is not offered.
+/// The running profiles by name, the pinned ones in pin order, and the most
+/// recently launched of the rest. A profile bound to another OS cannot launch
+/// here and is not offered.
 pub(crate) fn menu_state(
   profiles: &[crate::profile::BrowserProfile],
+  pinned_ids: &[String],
   is_running: impl Fn(&crate::profile::BrowserProfile) -> bool,
 ) -> MenuState {
   let entry = |profile: &crate::profile::BrowserProfile| MenuProfile {
@@ -207,13 +247,22 @@ pub(crate) fn menu_state(
   running.sort_by_key(|p| p.name.to_lowercase());
   running.truncate(RUNNING_LIMIT);
 
-  let mut recent: Vec<_> = idle
+  let launchable: Vec<_> = idle.into_iter().filter(|p| !p.is_cross_os()).collect();
+  let is_pinned = |p: &crate::profile::BrowserProfile| pinned_ids.contains(&p.id.to_string());
+  let pinned: Vec<MenuProfile> = pinned_ids
+    .iter()
+    .filter_map(|id| launchable.iter().find(|p| p.id.to_string() == *id))
+    .take(RUNNING_LIMIT)
+    .map(|p| entry(p))
+    .collect();
+  let mut recent: Vec<_> = launchable
     .into_iter()
-    .filter(|p| p.last_launch.is_some() && !p.is_cross_os())
+    .filter(|p| p.last_launch.is_some() && !is_pinned(p))
     .collect();
   recent.sort_by_key(|p| std::cmp::Reverse(p.last_launch));
   MenuState {
     running,
+    pinned,
     recent: recent.into_iter().take(RECENT_LIMIT).map(entry).collect(),
   }
 }
@@ -222,7 +271,10 @@ fn current_state() -> MenuState {
   let profiles = crate::profile::ProfileManager::instance()
     .list_profiles()
     .unwrap_or_default();
-  menu_state(&profiles, |profile| {
+  let pinned = crate::settings_manager::get_table_preferences("profiles".into())
+    .map(|preferences| preferences.pinned)
+    .unwrap_or_default();
+  menu_state(&profiles, &pinned, |profile| {
     profile
       .process_id
       .is_some_and(crate::proxy_storage::is_process_running)
@@ -259,6 +311,10 @@ fn build_menu(app: &AppHandle, state: &MenuState) -> tauri::Result<Menu<Wry>> {
     for profile in &state.running {
       let submenu = SubmenuBuilder::new(app, item_text(&profile.name))
         .item(
+          &MenuItemBuilder::with_id(format!("tray_window:{}", profile.id), labels.show_window)
+            .build(app)?,
+        )
+        .item(
           &MenuItemBuilder::with_id(format!("tray_stop:{}", profile.id), labels.stop).build(app)?,
         )
         .item(
@@ -269,6 +325,18 @@ fn build_menu(app: &AppHandle, state: &MenuState) -> tauri::Result<Menu<Wry>> {
       running = running.item(&submenu);
     }
     menu = menu.item(&running.build()?);
+  }
+  if !state.pinned.is_empty() {
+    let mut pinned = SubmenuBuilder::new(app, labels.pinned);
+    for profile in &state.pinned {
+      let item = MenuItemBuilder::with_id(
+        format!("tray_launch:{}", profile.id),
+        item_text(&profile.name),
+      )
+      .build(app)?;
+      pinned = pinned.item(&item);
+    }
+    menu = menu.item(&pinned.build()?);
   }
   if !state.recent.is_empty() {
     let mut recent = SubmenuBuilder::new(app, labels.recent);
@@ -379,6 +447,14 @@ pub(crate) fn action_for(id: &str) -> Option<TrayAction> {
   }
 }
 
+/// The profile whose browser window a "Show window" item brings forward.
+#[cfg(not(feature = "e2e"))]
+fn window_profile(id: &str) -> Option<String> {
+  id.strip_prefix("tray_window:")
+    .filter(|profile_id| uuid::Uuid::parse_str(profile_id).is_ok())
+    .map(str::to_string)
+}
+
 /// Whether the person has to see the window for this action: a launch that
 /// first asks for the profile's password does, and a check says how it went there.
 #[cfg(not(feature = "e2e"))]
@@ -402,6 +478,15 @@ fn on_menu_event(app: &AppHandle, id: &str) {
   if id == "tray_quit" {
     crate::QUIT_CONFIRMED.store(true, Ordering::SeqCst);
     app.exit(0);
+    return;
+  }
+  if let Some(profile_id) = window_profile(id) {
+    // Raised by the browser itself; Donut's own window stays where it is.
+    tauri::async_runtime::spawn(async move {
+      let _ = crate::mcp_server::McpServer::instance()
+        .bring_profile_to_front(&profile_id)
+        .await;
+    });
     return;
   }
   let Some(action) = action_for(id) else {
@@ -536,7 +621,7 @@ mod tests {
       profile("new", Some(50)),
     ];
     let running_ids = [profiles[0].id, profiles[1].id];
-    let state = menu_state(&profiles, |p| running_ids.contains(&p.id));
+    let state = menu_state(&profiles, &[], |p| running_ids.contains(&p.id));
     let names = |list: &[MenuProfile]| list.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&state.running), ["Alpha", "beta"]);
     assert_eq!(names(&state.recent), ["new", "old"]);
@@ -545,9 +630,25 @@ mod tests {
   #[test]
   fn recent_keeps_the_five_latest() {
     let profiles: Vec<_> = (0..8).map(|n| profile(&format!("p{n}"), Some(n))).collect();
-    let state = menu_state(&profiles, |_| false);
+    let state = menu_state(&profiles, &[], |_| false);
     let names: Vec<_> = state.recent.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["p7", "p6", "p5", "p4", "p3"]);
+  }
+
+  #[test]
+  fn pinned_profiles_keep_their_order_and_leave_recent() {
+    let profiles: Vec<_> = (0..4).map(|n| profile(&format!("p{n}"), Some(n))).collect();
+    let pins = [
+      profiles[1].id.to_string(),
+      profiles[3].id.to_string(),
+      profiles[0].id.to_string(),
+    ];
+    let running = profiles[0].id;
+    let state = menu_state(&profiles, &pins, |p| p.id == running);
+    let names = |list: &[MenuProfile]| list.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&state.pinned), ["p1", "p3"]);
+    assert_eq!(names(&state.recent), ["p2"]);
+    assert_eq!(names(&state.running), ["p0"]);
   }
 
   #[cfg(not(feature = "e2e"))]
@@ -572,6 +673,15 @@ mod tests {
     );
     assert_eq!(action("tray_launch:../x"), None);
     assert_eq!(action("tray_quit"), None);
+  }
+
+  #[cfg(not(feature = "e2e"))]
+  #[test]
+  fn show_window_items_name_a_profile_id() {
+    let id = uuid::Uuid::new_v4().to_string();
+    assert_eq!(window_profile(&format!("tray_window:{id}")), Some(id));
+    assert_eq!(window_profile("tray_window:../x"), None);
+    assert_eq!(window_profile("tray_stop:x"), None);
   }
 
   #[test]

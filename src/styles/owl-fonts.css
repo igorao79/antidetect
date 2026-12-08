@@ -1,0 +1,12 @@
+/* Owl's faces (fork), bundled from @fontsource-variable (OFL-1.1) with their
+   Cyrillic: the interface is used in Russian as much as in English, and a
+   Latin-only face leaves Cyrillic to the system font. */
+@import "@fontsource-variable/onest";
+@import "@fontsource-variable/jetbrains-mono";
+
+:root {
+  --font-app-sans: "Onest Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-app-mono:
+    "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace;
+}

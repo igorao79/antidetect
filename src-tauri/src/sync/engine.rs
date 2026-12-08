@@ -242,6 +242,16 @@ fn is_safe_manifest_path(path: &str) -> bool {
     .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
+/// The profile whose sync manifest `key` is (`profiles/<id>/manifest.json`).
+/// A browser file can be named manifest.json too, such as an extension's
+/// under `profiles/<id>/files/`; that key names no profile.
+fn profile_manifest_id(key: &str) -> Option<&str> {
+  key
+    .strip_prefix("profiles/")?
+    .strip_suffix("/manifest.json")
+    .filter(|id| !id.is_empty() && !id.contains('/'))
+}
+
 /// Whether this machine syncs the profile's browser files, or only its
 /// metadata. Every Wayfern profile syncs its files, whichever OS created it;
 /// only a profile of a browser bound to another OS keeps to its metadata.
@@ -403,6 +413,14 @@ fn checkpoint_sqlite_wal_files(profile_dir: &Path) {
   }
 }
 
+/// A downloaded file in the resume state: its path and the content it was
+/// downloaded at. A later download of a newer copy of the same path must not
+/// count as done, or the older file stays (an old cookie jar logs the person
+/// out). Entries written by older versions, the bare path, never match.
+fn download_done_key(file: &super::manifest::ManifestFileEntry) -> String {
+  format!("{}\n{}", file.path, file.hash)
+}
+
 /// Resume state persisted to disk so interrupted syncs can continue
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct SyncResumeState {
@@ -540,6 +558,84 @@ impl SyncProgressTracker {
   }
 }
 
+/// How long a launch waits for the profile's newest copy before it starts
+/// with what this device has.
+const LAUNCH_PULL_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long a timed-out pull gets to stop, so no download runs under the
+/// browser.
+const LAUNCH_PULL_STOP: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Brings the profile up to date before its browser starts, so a device that
+/// starts after another one never opens an older cookie jar: the site would
+/// revoke the session on both. A normal sync with the download guard. A
+/// failure or a timeout launches with what this device has, unless the
+/// timed-out download is still writing into the profile: then the launch is
+/// refused (`launch_after_pull`).
+pub(super) async fn pull_before_launch(
+  app_handle: &tauri::AppHandle,
+  profile: &BrowserProfile,
+) -> Result<(), String> {
+  let started = Instant::now();
+  let profile_id = profile.id.to_string();
+  let engine = match SyncEngine::create_from_settings(app_handle).await {
+    Ok(engine) => engine,
+    Err(e) => {
+      log::warn!("Profile not pulled before launch profile={profile_id} err=\"{e}\"");
+      return Ok(());
+    }
+  };
+  let app = app_handle.clone();
+  let target = profile.clone();
+  let mut task = tauri::async_runtime::spawn(async move {
+    engine
+      .sync_profile_with_bias(&app, &target, DiffBias::Auto)
+      .await
+  });
+  match tokio::time::timeout(LAUNCH_PULL_LIMIT, &mut task).await {
+    Ok(Ok(Ok(outcome))) => log::info!(
+      "Profile pulled before launch profile={profile_id} result={} elapsed_ms={}",
+      outcome.row_status(),
+      started.elapsed().as_millis()
+    ),
+    Ok(Ok(Err(e))) => log::warn!(
+      "Profile pull before launch failed, launching profile={profile_id} err=\"{e}\" elapsed_ms={}",
+      started.elapsed().as_millis()
+    ),
+    Ok(Err(e)) => log::warn!("Profile pull before launch failed profile={profile_id} err=\"{e}\""),
+    Err(_) => {
+      request_sync_cancel(&profile_id);
+      let stopped = tokio::time::timeout(LAUNCH_PULL_STOP, task).await.is_ok();
+      let decision = launch_after_pull(stopped);
+      log::warn!(
+        "Profile pull before launch timed out profile={profile_id} stopped={stopped} launch={} elapsed_ms={}",
+        decision.is_ok(),
+        started.elapsed().as_millis()
+      );
+      return decision;
+    }
+  }
+  Ok(())
+}
+
+/// Whether a launch may go on after its pull timed out: never while the
+/// download can still write into the profile under the browser.
+fn launch_after_pull(stopped: bool) -> Result<(), String> {
+  if stopped {
+    Ok(())
+  } else {
+    Err(crate::backend_error("PROFILE_STILL_SYNCING"))
+  }
+}
+
+/// Notes the copy both sides hold now, and ends a taken-over session's hold
+/// on the profile: its next sync goes by what changed again.
+fn note_synced(profile_id: &str, profile_dir: &Path, manifest: &SyncManifest) {
+  if let Err(e) = super::manifest::save_synced(profile_dir, manifest) {
+    log::warn!("Synced state not saved profile={profile_id} err=\"{e}\"");
+  }
+  super::lease::clear_taken_over(profile_id);
+}
+
 /// Records the finished sync of `synced` on the stored profile, and returns
 /// the stored copy. The files can take minutes, and an edit saved meanwhile is
 /// newer than `synced`: it keeps the stored copy as it is, and its own queued
@@ -578,6 +674,13 @@ pub fn is_sync_configured() -> bool {
     return settings.sync_server_url.is_some();
   }
   false
+}
+
+/// Whether turning sync on would go to Donut cloud on a plan without cloud
+/// backup: signed in, and neither the plan nor a self-hosted server gives
+/// this device a place to sync.
+pub async fn sync_needs_cloud_backup_plan() -> bool {
+  crate::cloud_auth::CLOUD_AUTH.is_logged_in().await && !is_sync_configured()
 }
 
 #[derive(Clone)]
@@ -698,7 +801,7 @@ impl SyncEngine {
   }
 
   /// Check if this is a self-hosted sync (no cloud login).
-  async fn is_self_hosted_sync() -> bool {
+  pub(super) async fn is_self_hosted_sync() -> bool {
     !crate::cloud_auth::CLOUD_AUTH.is_logged_in().await
   }
 
@@ -778,6 +881,7 @@ impl SyncEngine {
       .client
       .upload_bytes_with_metadata(
         &presign.url,
+        presign.transfer.as_ref(),
         &payload,
         Some(content_type),
         presign.metadata.as_ref(),
@@ -1055,6 +1159,15 @@ impl SyncEngine {
       return Ok(outcome);
     }
 
+    let bias = match (&remote_manifest, bias, &pending_session) {
+      (Some(remote), DiffBias::Auto, None) => {
+        self
+          .direction_since_sync(profile, &profile_dir, &local_manifest, remote)
+          .await
+      }
+      _ => bias,
+    };
+
     // Compute diff
     let diff = compute_diff_with_bias(&local_manifest, remote_manifest.as_ref(), bias);
 
@@ -1067,6 +1180,7 @@ impl SyncEngine {
       if let Some(session_id) = &pending_session {
         crate::remote_handoff::clear_pending(&profile_id, session_id);
       }
+      note_synced(&profile_id, &profile_dir, &local_manifest);
       let _ = events::emit(
         "profile-sync-status",
         serde_json::json!({
@@ -1161,11 +1275,45 @@ impl SyncEngine {
         log::warn!("Unsafe manifest path, local delete skipped path={path:?}");
         continue;
       }
+      if pending_session.is_none() && super::manifest::is_key_material(path) {
+        continue;
+      }
       let file_path = profile_dir.join(path);
       if file_path.exists() {
         let _ = fs::remove_file(&file_path);
         log::debug!("Local file deleted path={path}");
       }
+    }
+
+    // The remote copy lacks a key file this device has. Deleting it would lose
+    // every encrypted cookie, so it stays and goes up with the rest.
+    let kept_keys: Vec<super::manifest::ManifestFileEntry> = local_manifest
+      .files
+      .iter()
+      .filter(|f| {
+        pending_session.is_none()
+          && super::manifest::is_key_material(&f.path)
+          && diff.files_to_delete_local.contains(&f.path)
+      })
+      .cloned()
+      .collect();
+    if !kept_keys.is_empty() {
+      log::warn!(
+        "Remote copy lacks key files, local kept profile={profile_id} files={}",
+        kept_keys.len()
+      );
+      self
+        .upload_profile_files(
+          app_handle,
+          &profile_id,
+          &profile.name,
+          &profile_dir,
+          &kept_keys,
+          encryption_key.as_ref(),
+          &key_prefix,
+          &cancel_flag,
+        )
+        .await?;
     }
 
     // Delete remote files that don't exist locally (when local is newer)
@@ -1182,6 +1330,8 @@ impl SyncEngine {
     // devices ping-pong re-uploads forever. Regenerate from the
     // actual on-disk files before uploading. When only uploads happened, the
     // on-disk state is unchanged and the original manifest is still accurate.
+    let key_files =
+      super::manifest::key_file_changes(&diff, &local_manifest, pending_session.is_none());
     let local_changed =
       !diff.files_to_download.is_empty() || !diff.files_to_delete_local.is_empty();
     let final_manifest = if local_changed {
@@ -1233,6 +1383,7 @@ impl SyncEngine {
 
     // Sync completed successfully — clean up resume state
     SyncResumeState::delete(&profile_dir);
+    note_synced(&profile_id, &profile_dir, &final_manifest);
 
     // Sync associated proxy, group, and VPN
     if pending_session.is_none() {
@@ -1266,7 +1417,7 @@ impl SyncEngine {
     crate::cookie_bot::report_profile_state(&updated_profile);
 
     log::info!(
-      "Profile synced profile={profile_id} uploaded={} downloaded={} deleted_local={} deleted_remote={} bytes_up={upload_bytes} bytes_down={download_bytes} elapsed_ms={}",
+      "Profile synced profile={profile_id} uploaded={} downloaded={} deleted_local={} deleted_remote={} key_files={key_files} bytes_up={upload_bytes} bytes_down={download_bytes} elapsed_ms={}",
       diff.files_to_upload.len(),
       diff.files_to_download.len(),
       diff.files_to_delete_local.len(),
@@ -1277,6 +1428,38 @@ impl SyncEngine {
       self.maybe_auto_restore_point(&updated_profile);
     }
     Ok(ProfileSyncOutcome::Completed)
+  }
+
+  /// Which way a sync goes when this device knows the copy both sides held
+  /// after the last sync: toward the side that changed since. When both
+  /// changed, the local copy is kept and goes up, and the remote copy is kept
+  /// in a restore point first. A profile whose lease another device took
+  /// over takes the remote copy.
+  async fn direction_since_sync(
+    &self,
+    profile: &BrowserProfile,
+    profile_dir: &Path,
+    local: &SyncManifest,
+    remote: &SyncManifest,
+  ) -> DiffBias {
+    let profile_id = profile.id.to_string();
+    if super::lease::was_taken_over(&profile_id) {
+      log::info!("Profile sync takes the remote copy, lease was taken over profile={profile_id}");
+      return DiffBias::PreferRemote;
+    }
+    let changed = super::manifest::changed_since_sync(profile_dir, local, remote);
+    if changed == super::manifest::Changed::Both {
+      log::warn!(
+        "Profile changed on both sides since the last sync conflict=kept_local profile={profile_id} key_files={}",
+        super::manifest::differing_key_files(local, remote)
+      );
+      if !self.read_only {
+        if let Err(e) = self.create_restore_point(profile, "auto").await {
+          log::warn!("Restore point of the remote copy failed profile={profile_id} err=\"{e}\"");
+        }
+      }
+    }
+    changed.bias()
   }
 
   pub(super) async fn download_manifest(
@@ -1343,7 +1526,12 @@ impl SyncEngine {
 
     self
       .client
-      .upload_bytes(&presign.url, &upload_data, Some(content_type))
+      .upload_bytes(
+        &presign.url,
+        presign.transfer.as_ref(),
+        &upload_data,
+        Some(content_type),
+      )
       .await?;
 
     Ok(())
@@ -1560,10 +1748,10 @@ impl SyncEngine {
     let batch_response = self.client.presign_upload_batch(items).await?;
 
     // Build URL map
-    let url_map: HashMap<String, String> = batch_response
+    let url_map: HashMap<String, (String, Option<SealedTransfer>)> = batch_response
       .items
       .into_iter()
-      .map(|item| (item.key, item.url))
+      .map(|item| (item.key, (item.url, item.transfer)))
       .collect();
 
     let total_bytes: u64 = files.iter().map(|f| f.size).sum();
@@ -1637,7 +1825,7 @@ impl SyncEngine {
         continue;
       }
 
-      let url = url.unwrap();
+      let (url, transfer) = url.unwrap();
       let client = client.clone();
       let tracker = tracker.clone();
       let resume_state = resume_state.clone();
@@ -1688,7 +1876,7 @@ impl SyncEngine {
         let mut last_err = String::new();
         for attempt in 0..MAX_FILE_RETRIES {
           match client
-            .upload_bytes(&url, &upload_data, content_type.as_deref())
+            .upload_bytes(&url, transfer.as_ref(), &upload_data, content_type.as_deref())
             .await
           {
             Ok(()) => {
@@ -1797,7 +1985,7 @@ impl SyncEngine {
 
     let files_to_process: Vec<_> = files
       .iter()
-      .filter(|f| !already_done.contains(&f.path))
+      .filter(|f| !already_done.contains(&download_done_key(f)))
       .collect();
     let skipped = files.len() - files_to_process.len();
 
@@ -1841,7 +2029,7 @@ impl SyncEngine {
     let total_bytes: u64 = files.iter().map(|f| f.size).sum();
     let already_bytes: u64 = files
       .iter()
-      .filter(|f| already_done.contains(&f.path))
+      .filter(|f| already_done.contains(&download_done_key(f)))
       .map(|f| f.size)
       .sum();
 
@@ -1888,6 +2076,7 @@ impl SyncEngine {
       let sem = semaphore.clone();
       let file_path = profile_dir.join(&file.path);
       let relative_path = file.path.clone();
+      let done_key = download_done_key(file);
       let file_size = file.size;
       let remote_key = format!(
         "{}profiles/{}/files/{}",
@@ -1958,7 +2147,7 @@ impl SyncEngine {
 
               {
                 let mut state = resume_state.lock().await;
-                state.completed_files.insert(relative_path.clone());
+                state.completed_files.insert(done_key);
                 let count = save_counter.fetch_add(1, Ordering::Relaxed);
                 if count.is_multiple_of(50) {
                   let _ = state.save(&profile_dir_clone);
@@ -2746,7 +2935,12 @@ impl SyncEngine {
       .await?;
     self
       .client
-      .upload_bytes(&file_presign.url, &file_payload, Some(file_content_type))
+      .upload_bytes(
+        &file_presign.url,
+        file_presign.transfer.as_ref(),
+        &file_payload,
+        Some(file_content_type),
+      )
       .await?;
     Ok(true)
   }
@@ -3134,6 +3328,7 @@ impl SyncEngine {
       profile_manager
         .save_profile(&profile)
         .map_err(|e| SyncError::IoError(format!("Failed to save cross-OS profile: {e}")))?;
+      crate::profile::origin::record_in(&profile_dir, crate::profile::origin::Origin::SyncedDown);
 
       let _ = events::emit("profiles-changed", ());
       let _ = events::emit(
@@ -3241,6 +3436,7 @@ impl SyncEngine {
     profile_manager
       .save_profile(&profile)
       .map_err(|e| SyncError::IoError(format!("Failed to save downloaded profile: {e}")))?;
+    crate::profile::origin::record_in(&profile_dir, crate::profile::origin::Origin::SyncedDown);
 
     let _ = events::emit("profiles-changed", ());
     let _ = events::emit(
@@ -3274,14 +3470,8 @@ impl SyncEngine {
     // Extract unique profile IDs with their key prefix
     let mut profiles_to_check: HashMap<String, String> = HashMap::new();
     for obj in all_objects {
-      if obj.key.starts_with("profiles/") && obj.key.ends_with("/manifest.json") {
-        if let Some(profile_id) = obj
-          .key
-          .strip_prefix("profiles/")
-          .and_then(|s| s.strip_suffix("/manifest.json"))
-        {
-          profiles_to_check.insert(profile_id.to_string(), String::new());
-        }
+      if let Some(profile_id) = profile_manifest_id(&obj.key) {
+        profiles_to_check.insert(profile_id.to_string(), String::new());
       }
     }
 
@@ -3292,14 +3482,8 @@ impl SyncEngine {
         let team_list_key = format!("{}profiles/", team_prefix);
         if let Ok(team_objects) = self.client.list_all(&team_list_key).await {
           for obj in team_objects {
-            if obj.key.starts_with("profiles/") && obj.key.ends_with("/manifest.json") {
-              if let Some(profile_id) = obj
-                .key
-                .strip_prefix("profiles/")
-                .and_then(|s| s.strip_suffix("/manifest.json"))
-              {
-                profiles_to_check.insert(profile_id.to_string(), team_prefix.clone());
-              }
+            if let Some(profile_id) = profile_manifest_id(&obj.key) {
+              profiles_to_check.insert(profile_id.to_string(), team_prefix.clone());
             }
           }
         }
@@ -3885,6 +4069,24 @@ pub async fn resume_profile_sync(
   apply_profile_sync_mode(app_handle, profile_id, mode, true).await
 }
 
+/// Another device reads the mode and the salt from the synced metadata, which
+/// uploads only when its `updated_at` is newer than the cloud copy's. Without
+/// the bump, the files go up encrypted under metadata that says Regular.
+fn switch_sync_mode(profile: &mut BrowserProfile, mode: SyncMode) {
+  let mut changed = profile.sync_mode != mode;
+  if mode == SyncMode::Encrypted && profile.encryption_salt.is_none() {
+    profile.encryption_salt = Some(encryption::generate_salt());
+    changed = true;
+  }
+  if changed {
+    // Strictly newer than the copy last synced, even within the same second
+    // or under a clock behind the other device's.
+    let edited = crate::proxy_manager::now_secs().max(profile.updated_at.unwrap_or(0) + 1);
+    profile.updated_at = Some(edited);
+  }
+  profile.sync_mode = mode;
+}
+
 async fn apply_profile_sync_mode(
   app_handle: tauri::AppHandle,
   profile_id: String,
@@ -3954,14 +4156,8 @@ async fn apply_profile_sync_mode(
     }
   }
 
-  // If switching to Encrypted, verify password is set and generate salt
-  if new_mode == SyncMode::Encrypted {
-    if !encryption::has_e2e_password() {
-      return Err(crate::backend_error("NO_E2E_PASSWORD_SET"));
-    }
-    if profile.encryption_salt.is_none() {
-      profile.encryption_salt = Some(encryption::generate_salt());
-    }
+  if new_mode == SyncMode::Encrypted && !encryption::has_e2e_password() {
+    return Err(crate::backend_error("NO_E2E_PASSWORD_SET"));
   }
 
   // If switching between Regular<->Encrypted, delete remote manifest to force full re-upload
@@ -4008,7 +4204,7 @@ async fn apply_profile_sync_mode(
   if enabling {
     crate::workspace::stamp_shared_by(&mut profile);
   }
-  profile.sync_mode = new_mode;
+  switch_sync_mode(&mut profile, new_mode);
 
   profile_manager
     .save_profile(&profile)
@@ -4927,6 +5123,46 @@ fn extension_file_key(ext: &crate::extension_manager::Extension) -> String {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn only_a_profile_manifest_names_a_remote_profile() {
+    let id = "d2410fc7-18e9-4312-b225-d24bf8bafea6";
+    assert_eq!(
+      super::profile_manifest_id(&format!("profiles/{id}/manifest.json")),
+      Some(id)
+    );
+    for key in [
+      format!("profiles/{id}/files/profile/Default/Extensions/abc/1.0_0/manifest.json"),
+      format!("profiles/{id}/metadata.json"),
+      "profiles//manifest.json".to_string(),
+      format!("teams/t/profiles/{id}/manifest.json"),
+    ] {
+      assert_eq!(super::profile_manifest_id(&key), None, "{key}");
+    }
+  }
+
+  #[test]
+  fn a_launch_waits_for_a_pull_that_is_still_writing() {
+    assert!(super::launch_after_pull(true).is_ok());
+    assert_eq!(
+      super::launch_after_pull(false).unwrap_err(),
+      r#"{"code":"PROFILE_STILL_SYNCING"}"#
+    );
+  }
+
+  #[test]
+  fn a_resumed_download_skips_a_file_only_at_the_same_content() {
+    let entry = |hash: &str| super::super::manifest::ManifestFileEntry {
+      path: "profile/Default/Network/Cookies".to_string(),
+      size: 12288,
+      mtime: 0,
+      hash: hash.to_string(),
+    };
+    let done = super::download_done_key(&entry("old"));
+    assert_eq!(done, super::download_done_key(&entry("old")));
+    assert_ne!(done, super::download_done_key(&entry("new")));
+    assert_ne!(super::download_done_key(&entry("old")), entry("old").path);
+  }
+
   use super::*;
 
   #[test]
@@ -5041,11 +5277,11 @@ mod tests {
   #[tokio::test]
   async fn an_unreachable_storage_host_survives_the_whole_way_to_the_message() {
     let client = SyncClient::new("http://127.0.0.1:1".to_string(), "unused".to_string());
-    let presigned = "http://donut-storage.invalid:9000/bucket/profiles/p1/Cookies\
+    let presigned = "https://donut-storage.invalid:9000/bucket/profiles/p1/Cookies\
                      ?X-Amz-Signature=deadbeef";
 
     let error = client
-      .upload_bytes(presigned, b"payload", None)
+      .upload_bytes(presigned, None, b"payload", None)
       .await
       .expect_err("a host that cannot resolve must not report a successful upload");
 
@@ -5631,6 +5867,60 @@ mod tests {
 
       assert_eq!(stored(&local).proxy_id.as_deref(), Some(PROXY));
       assert_eq!(reconciled.proxy_id.as_deref(), Some(PROXY));
+    }
+
+    #[tokio::test]
+    async fn a_switch_to_encrypted_publishes_the_mode_and_salt() {
+      let _dirs = isolated();
+      let synced = saved(200, None);
+      let mut local = synced.clone();
+      switch_sync_mode(&mut local, SyncMode::Encrypted);
+      ProfileManager::instance().save_profile(&local).unwrap();
+      let server = MockServer::start().await;
+      let engine = remote(
+        &server,
+        &synced,
+        200,
+        ResponseTemplate::new(200).set_body_bytes(uploaded(&synced)),
+      )
+      .await;
+      Mock::given(method("POST"))
+        .and(path("/v1/objects/presign-upload"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+          "url": format!("{}/bucket/upload", server.uri()),
+          "expiresAt": "2099-01-01T00:00:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+      Mock::given(method("PUT"))
+        .and(path("/bucket/upload"))
+        .and(body_partial_json(json!({
+          "sync_mode": "Encrypted",
+          "encryption_salt": local.encryption_salt,
+        })))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+      engine.reconcile_profile_metadata(&local).await.unwrap();
+
+      assert!(local.encryption_salt.is_some());
+      assert!(local.updated_at > synced.updated_at);
+    }
+
+    #[test]
+    fn the_same_mode_again_is_not_an_edit() {
+      let mut profile = BrowserProfile {
+        sync_mode: SyncMode::Encrypted,
+        encryption_salt: Some("salt".to_string()),
+        updated_at: Some(200),
+        ..BrowserProfile::default()
+      };
+      switch_sync_mode(&mut profile, SyncMode::Encrypted);
+      assert_eq!(profile.updated_at, Some(200));
+      assert_eq!(profile.encryption_salt.as_deref(), Some("salt"));
     }
 
     #[tokio::test]

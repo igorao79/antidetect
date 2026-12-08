@@ -434,7 +434,7 @@ pub fn is_launch_placeholder_pid(pid: u32) -> bool {
 /// read of the process table. A process that exited but is still listed
 /// (a zombie) is not alive.
 fn live_process_start_times(pids: &[u32]) -> HashMap<u32, u64> {
-  use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+  use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
   if pids.is_empty() {
     return HashMap::new();
   }
@@ -442,7 +442,7 @@ fn live_process_start_times(pids: &[u32]) -> HashMap<u32, u64> {
     .iter()
     .map(|&pid| sysinfo::Pid::from_u32(pid))
     .collect();
-  let mut system = System::new();
+  let mut system = crate::proxy_storage::process_table(sysinfo::RefreshKind::nothing());
   system.refresh_processes_specifics(
     ProcessesToUpdate::Some(&pids),
     true,
@@ -746,6 +746,11 @@ impl ProxyManager {
     };
     let content = serde_json::to_string_pretty(&cache)?;
     crate::app_dirs::write_owner_only(&cache_file, content.as_bytes())?;
+    // The page reads a receipt once; a check run by the API or an agent
+    // reaches it only through this event.
+    if let Err(e) = events::emit("proxy-check-saved", proxy_id) {
+      log::warn!("Event emit failed event=proxy-check-saved err=\"{e}\"");
+    }
     Ok(())
   }
 
@@ -1610,7 +1615,7 @@ impl ProxyManager {
         .unwrap_or(false)
     };
 
-    crate::entity_trash::refuse_in_use(crate::entity_trash::EntityKind::Proxy, proxy_id)?;
+    crate::entity_trash::refuse_in_use_now(crate::entity_trash::EntityKind::Proxy, proxy_id)?;
 
     let removed = {
       let mut stored_proxies = self.stored_proxies.lock().unwrap();
@@ -3425,13 +3430,17 @@ pub static PROXY_MANAGER: std::sync::LazyLock<ProxyManager> =
 
 /// A check result this recent stands in for a live check before a launch.
 pub const ROUTE_CHECK_FRESH_SECS: u64 = 120;
-/// One attempt of the live pre-launch check never takes longer than this. A
-/// proxy that fails to answer is asked once more after
+/// How long a proxy or VPN server may take to answer one attempt of the live
+/// pre-launch check. A proxy that fails to answer is asked once more after
 /// `ROUTE_PROBE_RETRY_PAUSE`, so a launch waits at most about twice as long.
 pub const ROUTE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 /// The pause before a proxy probe that timed out or could not connect is
 /// tried again: one slow answer does not refuse a launch.
 const ROUTE_PROBE_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(750);
+/// How long the request through a proxy that answered may take. A slower one
+/// gives no verdict: a residential exit, or a certificate lookup on Windows,
+/// can take longer than this while the proxy works.
+const ROUTE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A profile route the pre-launch check could not get through.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3471,9 +3480,8 @@ fn verdict_from_cached_check(result: &ProxyCheckResult, now: u64) -> Option<Opti
 }
 
 /// Whether the profile's proxy or VPN route answers, before a launch. Takes
-/// a recent result when there is one, else checks live within
-/// `ROUTE_CHECK_TIMEOUT`. `None` when the route answered or cannot be judged
-/// from here: the launch decides those.
+/// a recent result when there is one, else checks live. `None` when the route
+/// answered or cannot be judged from here: the launch decides those.
 pub async fn check_route_before_launch(
   proxy_id: Option<&str>,
   vpn_id: Option<&str>,
@@ -3653,14 +3661,7 @@ async fn probe_proxy_route_once(proxy_id: &str) -> Option<String> {
     if config.protocol() == crate::xray::XrayProtocol::Hysteria2 {
       return None;
     }
-    let dial = tokio::net::TcpStream::connect((config.address.as_str(), config.port));
-    return match tokio::time::timeout(ROUTE_CHECK_TIMEOUT, dial).await {
-      Ok(Ok(_)) => None,
-      Ok(Err(e)) => Some(
-        route_failure_code(e.kind() == std::io::ErrorKind::TimedOut, &[e.to_string()]).to_string(),
-      ),
-      Err(_) => Some(PROXY_UPSTREAM_TIMEOUT.to_string()),
-    };
+    return dial_proxy_server(&config.address, config.port).await;
   }
   if settings.host.is_empty() || settings.port == 0 {
     return None;
@@ -3669,11 +3670,46 @@ async fn probe_proxy_route_once(proxy_id: &str) -> Option<String> {
   if !crate::proxy_storage::reqwest_can_proxy(&url) {
     return None;
   }
-  let proxy = reqwest::Proxy::all(&url).ok()?;
+  probe_through_proxy(
+    crate::proxy_storage::bare_host(&settings.host),
+    settings.port,
+    &url,
+    ROUTE_REQUEST_TIMEOUT,
+  )
+  .await
+}
+
+/// A connection to a proxy's server. The failure code when the server does
+/// not take it within `ROUTE_CHECK_TIMEOUT`.
+async fn dial_proxy_server(host: &str, port: u16) -> Option<String> {
+  let dial = tokio::net::TcpStream::connect((host, port));
+  match tokio::time::timeout(ROUTE_CHECK_TIMEOUT, dial).await {
+    Ok(Ok(_)) => None,
+    Ok(Err(e)) => Some(
+      route_failure_code(e.kind() == std::io::ErrorKind::TimedOut, &[e.to_string()]).to_string(),
+    ),
+    Err(_) => Some(PROXY_UPSTREAM_TIMEOUT.to_string()),
+  }
+}
+
+/// A request through the proxy at `url`, whose server is `host:port`. A server
+/// that takes no connection does not answer. Through one that does, a refusal
+/// (credentials, payment, the destination) is a failure, and a request still
+/// running after `request_timeout` is no verdict.
+async fn probe_through_proxy(
+  host: &str,
+  port: u16,
+  url: &str,
+  request_timeout: std::time::Duration,
+) -> Option<String> {
+  if let Some(failure) = dial_proxy_server(host, port).await {
+    return Some(failure);
+  }
+  let proxy = reqwest::Proxy::all(url).ok()?;
   let client = reqwest::Client::builder()
     .no_proxy()
     .proxy(proxy)
-    .timeout(ROUTE_CHECK_TIMEOUT)
+    .timeout(request_timeout)
     .build()
     .ok()?;
   // Any answer from the site proves the route; only a failure to get one
@@ -3684,7 +3720,14 @@ async fn probe_proxy_route_once(proxy_id: &str) -> Option<String> {
     .await
   {
     Ok(_) => None,
-    Err(e) => Some(route_failure_code(e.is_timeout(), &error_causes(&e)).to_string()),
+    Err(e) if e.is_timeout() => {
+      log::debug!(
+        "Route check request slow, the launch decides timeout_ms={}",
+        request_timeout.as_millis()
+      );
+      None
+    }
+    Err(e) => Some(route_failure_code(false, &error_causes(&e)).to_string()),
   }
 }
 
@@ -3711,70 +3754,23 @@ async fn probe_vpn_route(vpn_id: &str) -> Option<String> {
 }
 
 /// Send handshake initiations until the server answers, within the check's
-/// time. `Err` carries the code when it never does.
+/// time, through the same link the tunnel uses (AmneziaWG included). `Err`
+/// carries the code when it never does.
 fn wireguard_handshake(config: &crate::vpn::WireGuardConfig) -> Result<(), String> {
-  use boringtun::noise::{Tunn, TunnResult};
-  use boringtun::x25519::{PublicKey, StaticSecret};
-  use std::net::ToSocketAddrs;
-
-  let key = |encoded: &str| -> Option<[u8; 32]> {
-    base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded.trim())
-      .ok()?
-      .try_into()
-      .ok()
-  };
   // A config that does not parse is the launch's to report.
-  let (Some(private), Some(public)) = (key(&config.private_key), key(&config.peer_public_key))
-  else {
+  let Ok(mut tunnel) = crate::vpn::new_tunnel(config) else {
     return Ok(());
   };
-  let preshared = config.preshared_key.as_deref().and_then(key);
-  let Some(peer) = config
-    .peer_endpoint
-    .to_socket_addrs()
-    .ok()
-    .and_then(|mut addresses| addresses.next())
-  else {
-    return Err("VPN_UNREACHABLE".to_string());
-  };
-  let mut tunnel = Tunn::new(
-    StaticSecret::from(private),
-    PublicKey::from(public),
-    preshared,
-    None,
-    0,
-    None,
-  );
-  let bind = if peer.is_ipv6() {
-    "[::]:0"
-  } else {
-    "0.0.0.0:0"
-  };
-  let socket = std::net::UdpSocket::bind(bind).map_err(|_| "VPN_UNREACHABLE".to_string())?;
-  socket
-    .set_read_timeout(Some(std::time::Duration::from_millis(1800)))
-    .map_err(|_| "VPN_UNREACHABLE".to_string())?;
-  for _ in 0..2 {
-    let mut packet = vec![0u8; 2048];
-    if let TunnResult::WriteToNetwork(initiation) =
-      tunnel.format_handshake_initiation(&mut packet, true)
-    {
-      if socket.send_to(initiation, peer).is_err() {
-        return Err("VPN_UNREACHABLE".to_string());
-      }
-    }
-    let mut reply = vec![0u8; 2048];
-    if let Ok((len, _)) = socket.recv_from(&mut reply) {
-      let mut out = vec![0u8; 2048];
-      if !matches!(
-        tunnel.decapsulate(None, &reply[..len], &mut out),
-        TunnResult::Err(_)
-      ) {
-        return Ok(());
-      }
-    }
-  }
-  Err("VPN_UNREACHABLE".to_string())
+  let unreachable = |_| "VPN_UNREACHABLE".to_string();
+  let mut link = crate::vpn::PeerLink::connect(config).map_err(unreachable)?;
+  crate::vpn::handshake(
+    &mut tunnel,
+    &mut link,
+    2,
+    std::time::Duration::from_millis(1800),
+  )
+  .map(drop)
+  .map_err(unreachable)
 }
 
 /// How often the route health of running profiles is read.
@@ -4407,6 +4403,76 @@ mod route_check_tests {
       "a later outage may stop the worker again"
     );
     forget_route_down_stop(&id);
+  }
+
+  /// A SOCKS5 server on this computer that runs `serve` on each connection.
+  async fn socks_server<F, Fut>(serve: F) -> u16
+  where
+    F: Fn(tokio::net::TcpStream) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+  {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+      while let Ok((socket, _)) = listener.accept().await {
+        tokio::spawn(serve(socket));
+      }
+    });
+    port
+  }
+
+  const SLOW_REQUEST: std::time::Duration = std::time::Duration::from_millis(300);
+
+  #[tokio::test]
+  async fn a_slow_request_through_a_proxy_that_answered_gives_no_verdict() {
+    // The server takes the connection and says nothing yet, as a residential
+    // gateway does while it picks an exit.
+    let port = socks_server(|socket| async move {
+      tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+      drop(socket);
+    })
+    .await;
+    let url = format!("socks5h://127.0.0.1:{port}");
+    assert_eq!(
+      probe_through_proxy("127.0.0.1", port, &url, SLOW_REQUEST).await,
+      None
+    );
+  }
+
+  #[tokio::test]
+  async fn a_proxy_server_that_takes_no_connection_fails_the_check() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+      .unwrap()
+      .local_addr()
+      .unwrap()
+      .port();
+    let url = format!("socks5h://127.0.0.1:{port}");
+    assert_eq!(
+      probe_through_proxy("127.0.0.1", port, &url, SLOW_REQUEST)
+        .await
+        .as_deref(),
+      Some("PROXY_UPSTREAM_UNREACHABLE")
+    );
+  }
+
+  #[tokio::test]
+  async fn a_proxy_that_refuses_the_credentials_fails_the_check() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let port = socks_server(|mut socket| async move {
+      let mut buf = [0u8; 512];
+      let _ = socket.read(&mut buf).await;
+      let _ = socket.write_all(&[0x05, 0x02]).await;
+      let _ = socket.read(&mut buf).await;
+      let _ = socket.write_all(&[0x01, 0x01]).await;
+    })
+    .await;
+    let url = format!("socks5h://user:wrong@127.0.0.1:{port}");
+    assert_eq!(
+      probe_through_proxy("127.0.0.1", port, &url, SLOW_REQUEST)
+        .await
+        .as_deref(),
+      Some("PROXY_AUTH_FAILED")
+    );
   }
 }
 

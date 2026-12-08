@@ -26,6 +26,12 @@ test("table views persist separately, migrate the old sort, and reject invalid s
         { id: "sync", desc: false },
       ],
       density: "comfortable",
+      pinned: ["3f2504e0-4f89-11d3-9a0c-0305e82c3301"],
+      // The dragged row order, kept on this device.
+      row_order: [
+        "9b2f3c1e-0d4a-4e5b-8c6d-7e8f9a0b1c2d",
+        "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+      ],
     };
     await app.invoke("save_table_preferences", {
       tableId: "proxies",
@@ -35,16 +41,28 @@ test("table views persist separately, migrate the old sort, and reject invalid s
       await app.invoke("get_table_preferences", { tableId: "proxies" }),
       preferences,
     );
-    assert.equal(
-      (await app.invoke("get_table_preferences", { tableId: "groups" }))
-        .density,
-      "compact",
+    const groups = await app.invoke("get_table_preferences", {
+      tableId: "groups",
+    });
+    assert.equal(groups.density, "compact");
+    assert.deepEqual(
+      groups.sorting,
+      [],
+      "the Groups page starts in the order of the group tabs",
     );
     for (const args of [
       { tableId: "../outside", preferences },
       {
         tableId: "proxies",
         preferences: { ...preferences, sizing: { name: -1 } },
+      },
+      {
+        tableId: "proxies",
+        preferences: { ...preferences, pinned: ["a", "a"] },
+      },
+      {
+        tableId: "proxies",
+        preferences: { ...preferences, row_order: ["a", "../b", "a"] },
       },
       {
         tableId: "proxies",
@@ -65,6 +83,10 @@ test("table views persist separately, migrate the old sort, and reject invalid s
       await app.invokeError("get_table_preferences", { tableId: "../outside" }),
       /TABLE_PREFERENCES_INVALID/,
     );
+    assert.equal(await app.invoke("set_interface_zoom", { zoom: 118 }), 125);
+    assert.equal((await app.invoke("get_app_settings")).interface_zoom, 125);
+    assert.equal(await app.invoke("set_interface_zoom", { zoom: 100 }), 100);
+    assert.equal(await app.invoke("take_whats_new"), null);
     await app.restart();
     assert.deepEqual(
       await app.invoke("get_table_preferences", { tableId: "proxies" }),

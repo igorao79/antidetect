@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import en from "../../src/i18n/locales/en.json" with { type: "json" };
-import { appFromEnvironment } from "../lib/app.mjs";
+import { appFromEnvironment, wayfernTermsPath } from "../lib/app.mjs";
 import { CdpClient } from "../lib/cdp.mjs";
 import {
   cachedFixtureVersion,
@@ -15,6 +16,7 @@ import {
   prepareWayfern,
   writeUnpackedExtension,
 } from "../lib/fixtures.mjs";
+import { mcpClient } from "../lib/mcp.mjs";
 
 const fixtureUrl = process.env.DONUT_E2E_FIXTURE_URL;
 
@@ -94,27 +96,12 @@ function assertIdleResourceBounds(pid) {
 }
 
 function realWayfernTermsPath() {
-  if (process.platform === "darwin") {
-    return path.join(
-      os.homedir(),
-      "Library",
-      "Application Support",
-      "Wayfern",
-      "license-accepted",
-    );
-  }
-  if (process.platform === "win32") {
-    return path.join(
-      process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"),
-      "Wayfern",
-      "license-accepted",
-    );
-  }
-  return path.join(
-    process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"),
-    "Wayfern",
-    "license-accepted",
-  );
+  const home = os.homedir();
+  return wayfernTermsPath({
+    home,
+    appData: process.env.APPDATA ?? path.join(home, "AppData", "Roaming"),
+    configHome: process.env.XDG_CONFIG_HOME ?? path.join(home, ".config"),
+  });
 }
 
 async function snapshotFile(file) {
@@ -136,8 +123,7 @@ async function snapshotFile(file) {
 }
 
 /**
- * The exit-derived fields `WayfernConfig.location` may hold. Mirrors
- * `LOCALE_CARRY_OVER_KEYS` in wayfern_manager.rs: anything outside this set is
+ * The exit-derived fields `WayfernConfig.location` may hold. Anything else is
  * a device field, and a device field never belongs to the location.
  */
 const LOCATION_KEYS = new Set([
@@ -149,59 +135,6 @@ const LOCATION_KEYS = new Set([
   "longitude",
   "accuracy",
 ]);
-
-/**
- * The MCP tools as an agent reaches them over the remote bridge, on one
- * initialized session. `tool` fails on an error answer; `toolError` expects one
- * and returns it.
- */
-async function mcpClient(base, token, profileId) {
-  let rpcId = 0;
-  let session = null;
-  const post = async (method, params) => {
-    const response = await fetch(`${base}/v1/e2e/mcp`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        ...(session ? { "mcp-session-id": session } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
-    });
-    assert.equal(response.status, 200, await response.clone().text());
-    const answer = await response.json();
-    session = answer.session_id ?? session;
-    return answer.body;
-  };
-  const mcp = async (method, params) => {
-    const body = await post(method, params);
-    assert.equal(body.error, undefined, JSON.stringify(body));
-    return body.result;
-  };
-  const call = (name, args) =>
-    post("tools/call", {
-      name,
-      arguments: { profile_id: profileId, ...args },
-    });
-  const tool = async (name, args = {}) => {
-    const body = await call(name, args);
-    assert.equal(body.error, undefined, JSON.stringify(body));
-    assert.notEqual(body.result.isError, true, JSON.stringify(body.result));
-    return body.result.content[0];
-  };
-  const toolJson = async (name, args) =>
-    JSON.parse((await tool(name, args)).text);
-  const toolError = async (name, args = {}) => {
-    const body = await call(name, args);
-    assert.ok(body.error, JSON.stringify(body));
-    return body.error;
-  };
-  await mcp("initialize", {
-    protocolVersion: "2025-06-18",
-    clientInfo: { name: "Donut E2E", version: "1" },
-  });
-  return { mcp, tool, toolJson, toolError };
-}
 
 /** `fingerprint` is the serialised fingerprint STRING, or null for a fresh one. */
 async function createRealProfile(app, version, name, fingerprint = null) {
@@ -336,21 +269,18 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
       Object.keys(fingerprint).length >= 10,
       "Wayfern returned an incomplete fingerprint",
     );
-    // A browser with the identity API must hand back the UUID the device was
-    // derived from. The device itself is a view to show once and discard: an
-    // identity-backed profile stores the id and the exit's location, never the
-    // payload, so no fingerprint sits on disk to be copied.
-    const identityCapable =
-      Number.parseInt(prepared.version.split(".")[0], 10) >= 151;
+    // The browser hands back the profile's identity id. The device itself is a
+    // view to show once and discard: the profile stores the id and the exit's
+    // location, never the payload.
     assert.equal(
-      typeof sample.identity_id === "string",
-      identityCapable,
-      "identity_id must be present exactly on browsers with the identity API",
+      typeof sample.identity_id,
+      "string",
+      "identity_id must be present",
     );
     assert.equal(
       sample.identity_baseline,
       undefined,
-      "the retired identity baseline must not be handed back",
+      "the sample must carry no identity_baseline",
     );
     assert.ok(
       sample.location === null || typeof sample.location === "string",
@@ -372,30 +302,46 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
       prepared.version,
       `Real Wayfern (${prepared.source})`,
     );
-    // An identity-backed profile stores the identity and the location and never
-    // the device: the browser rebuilds it from the id on every launch. A legacy
-    // browser stores the whole payload.
+    // A profile stores the identity and the location and never the device.
     assert.equal(
-      typeof profile.wayfern_config.identity_id === "string",
-      identityCapable,
-      "a created profile must carry the identity its device came from",
+      typeof profile.wayfern_config.identity_id,
+      "string",
+      "a created profile must carry its identity",
     );
     assert.equal(
-      profile.wayfern_config.fingerprint === undefined,
-      identityCapable,
-      "an identity-backed profile must store no device payload",
+      profile.wayfern_config.fingerprint,
+      undefined,
+      "a profile must store no device payload",
     );
-    if (!identityCapable) {
-      assert.ok(
-        Object.keys(JSON.parse(profile.wayfern_config.fingerprint)).length >=
-          10,
-      );
-    }
     assert.equal(await app.invoke("check_missing_geoip_database"), true);
     assert.equal(await app.invoke("is_geoip_database_available"), false);
     await app.invoke("download_geoip_database");
     assert.equal(await app.invoke("is_geoip_database_available"), true);
     assert.equal(await app.invoke("check_missing_geoip_database"), false);
+
+    // The screen sizes a new profile can have. Android lists none.
+    const hostOs =
+      { darwin: "macos", win32: "windows" }[process.platform] ?? "linux";
+    const screens = await app.invoke("get_wayfern_screen_options", {
+      version: prepared.version,
+      os: hostOs,
+    });
+    assert.equal(
+      await app.invoke("get_wayfern_screen_options", {
+        version: prepared.version,
+        os: "android",
+      }),
+      null,
+    );
+    assert.ok(
+      Array.isArray(screens) && screens.length > 0,
+      `the published browser lists screen sizes: ${JSON.stringify(screens)}`,
+    );
+    for (const size of screens) {
+      assert.deepEqual(Object.keys(size).sort(), ["height", "width"]);
+      assert.ok(Number.isInteger(size.width) && size.width > 0);
+      assert.ok(Number.isInteger(size.height) && size.height > 0);
+    }
 
     // The new-profile form (which needs a downloaded browser and its release
     // types, so it renders here and not in the UI suite): session restore is
@@ -403,6 +349,32 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
     // collapsed advanced options.
     await app.clickSelector('[aria-label="Profiles"]');
     await app.clickText("New");
+    const screenPill = () =>
+      app.execute(
+        `const pill = document.querySelector("[role='dialog'] #profile-screen");
+         return pill ? { busy: pill.getAttribute("aria-busy"), text: pill.textContent } : null;`,
+      );
+    await app.waitFor(async () => (await screenPill())?.busy === "false", {
+      description: "the screen picker with its sizes",
+    });
+    assert.equal((await screenPill()).text, en.createProfile.screen.anyScreen);
+    await app.clickSelector("#profile-screen");
+    const firstScreen = en.createProfile.screen.size
+      .replace("{{width}}", String(screens[0].width))
+      .replace("{{height}}", String(screens[0].height));
+    await app.clickText(firstScreen, { roles: ["option"] });
+    await app.waitFor(async () => (await screenPill())?.text === firstScreen, {
+      description: "the chosen screen on the picker",
+    });
+    // The closed menu must be gone before the next key: a hidden window runs
+    // the end of its exit late, and until then it takes Escape.
+    await app.waitFor(
+      () =>
+        app.execute(
+          `return !document.querySelector('[data-slot="popover-content"]');`,
+        ),
+      { description: "the screen menu to close" },
+    );
     await app.clickText(en.createProfile.advancedOptions, {
       roles: ["button"],
     });
@@ -430,6 +402,38 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
         ),
       { description: "the new-profile dialog to close" },
     );
+    // Closing the form lets its helper browser go; a second release is a no-op.
+    await app.invoke("release_wayfern_screen_helper");
+    // The created device has the chosen screen. The second size, when there
+    // is one, so the default cannot pass.
+    const chosen = screens[1] ?? screens[0];
+    const minted = JSON.parse(
+      (
+        await app.invoke("generate_sample_fingerprint", {
+          browser: "wayfern",
+          version: prepared.version,
+          configJson: JSON.stringify({
+            geoip: false,
+            os: hostOs,
+            screen: chosen,
+          }),
+        })
+      ).fingerprint,
+    );
+    assert.equal(minted.screenWidth, chosen.width);
+    assert.equal(minted.screenHeight, chosen.height);
+    assert.match(
+      await app.invokeError("generate_sample_fingerprint", {
+        browser: "wayfern",
+        version: prepared.version,
+        configJson: JSON.stringify({
+          geoip: false,
+          os: hostOs,
+          screen: { width: 1001, height: 703 },
+        }),
+      }),
+      /WAYFERN_SCREEN_NOT_OFFERED/,
+    );
 
     await app.invoke("update_wayfern_config", {
       profileId: profile.id,
@@ -439,31 +443,27 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
       profileId: profile.id,
       exitIp: "8.8.8.8",
     });
-    // The identity is internal state that neither call above sends back.
-    // Losing it would silently re-mint the device on the next launch and throw
-    // the user's edits away with it, so both paths must carry it forward
-    // unchanged. The exit re-match moves only the location: the profile comes
-    // out of it still identity-only, with the exit's timezone stored.
-    if (identityCapable) {
-      const stored = (await app.invoke("list_browser_profiles")).find(
-        (p) => p.id === profile.id,
-      );
-      assert.equal(
-        stored.wayfern_config.identity_id,
-        profile.wayfern_config.identity_id,
-        "the identity must survive update_wayfern_config and an exit re-match",
-      );
-      assert.equal(
-        stored.wayfern_config.fingerprint,
-        undefined,
-        "neither call may leave a device payload behind",
-      );
-      assert.equal(
-        typeof JSON.parse(stored.wayfern_config.location).timezone,
-        "string",
-        "an exit re-match stores the exit's timezone in the location",
-      );
-    }
+    // Neither call above sends the identity id back, and both must keep it
+    // unchanged: losing it would replace the device and the user's edits. The
+    // exit re-match changes only the location and stores the exit's timezone.
+    const stored = (await app.invoke("list_browser_profiles")).find(
+      (p) => p.id === profile.id,
+    );
+    assert.equal(
+      stored.wayfern_config.identity_id,
+      profile.wayfern_config.identity_id,
+      "the identity must survive update_wayfern_config and an exit re-match",
+    );
+    assert.equal(
+      stored.wayfern_config.fingerprint,
+      undefined,
+      "neither call may leave a device payload behind",
+    );
+    assert.equal(
+      typeof JSON.parse(stored.wayfern_config.location).timezone,
+      "string",
+      "an exit re-match stores the exit's timezone in the location",
+    );
     // The session-restore switch is profile configuration and round-trips
     // like the rest of it; `undefined` (the default) reads as on.
     await app.invoke("update_wayfern_config", {
@@ -483,9 +483,8 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
       "restore_session must persist through update_wayfern_config",
     );
 
-    // The persona the browser will offer in its fill menu: derived from the
-    // profile's own seed, so it is stable for this profile, unique to it, and
-    // never empty.
+    // The persona the browser will offer in its fill menu: stable for this
+    // profile, unique to it, and never empty.
     const persona = await app.invoke("get_profile_persona", {
       profileId: profile.id,
     });
@@ -509,7 +508,7 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
       }),
       /PROFILE_NOT_FOUND/,
     );
-    // An edit replaces one value and leaves the rest derived.
+    // An edit replaces one value and leaves the rest as they were.
     await app.invoke("update_wayfern_config", {
       profileId: profile.id,
       config: {
@@ -698,8 +697,49 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
       profileId: profile.id,
       url: `${fixtureUrl}/direct-open`,
     });
+    await app.invoke("show_profile_window", { profileId: profile.id });
+    const preview = await app.invoke("capture_profile_preview", {
+      profileId: profile.id,
+    });
+    assert.match(preview?.image ?? "", /^data:image\/jpeg;base64,/);
+    const previewSize = jpegSize(preview.image.split(",")[1]);
+    assert.ok(
+      previewSize.width > 0 &&
+        previewSize.width <= 720 &&
+        previewSize.height > 0,
+      `the whole window, scaled down to the preview width: ${JSON.stringify(previewSize)}`,
+    );
+    assert.equal(
+      preview.host,
+      new URL(fixtureUrl).hostname.replace(/^www\./, ""),
+      "the preview names the page's host",
+    );
+    const eye = `tr[data-table-row="${profile.id}"] [data-slot="row-window-eye"]`;
+    await app.waitFor(
+      () =>
+        app.execute(`return Boolean(document.querySelector(arguments[0]));`, [
+          eye,
+        ]),
+      { description: "the running row's window eye" },
+    );
+    await app.clickSelector(eye);
+    assert.equal(
+      await app.invoke("cancel_profile_launch", { profileId: profile.id }),
+      false,
+      "nothing is launching",
+    );
+    const running = await app.invoke("get_profile_activity", {
+      profileId: profile.id,
+    });
+    assert.ok(running.launches >= 1, "the launch is counted");
+    assert.ok(running.running_since, "the session is open while it runs");
     await app.invoke("kill_browser_profile", { profile: directLaunch });
     await waitForProcessExit(app, directLaunch.process_id);
+    const stopped = await app.invoke("get_profile_activity", {
+      profileId: profile.id,
+    });
+    assert.equal(stopped.launches, running.launches);
+    assert.equal(stopped.running_since, undefined, "a stop closes the session");
 
     const settings = await app.invoke("get_app_settings");
     const saved = await app.invoke("save_app_settings", {
@@ -803,7 +843,7 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
 
     // The MCP browser tools, through the engine an agent reaches over the
     // remote bridge. Each action says where the page is afterwards.
-    const { mcp, tool, toolJson, toolError } = await mcpClient(
+    const { mcp, call, tool, toolJson, toolError } = await mcpClient(
       base,
       saved.api_token,
       profile.id,
@@ -825,8 +865,7 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
     );
 
     // The device the profile presents, through each way it is read: the
-    // fingerprint form, REST and MCP. An identity-backed profile stores no
-    // device, so every read derives it, and it is what the running page reports.
+    // fingerprint form, REST and MCP. It is what the running page reports.
     const shown = JSON.parse(
       await app.invoke("get_profile_fingerprint", { profileId: profile.id }),
     );
@@ -1021,6 +1060,91 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
     });
     assert.match(oneFileOnly.message, /takes one file/);
 
+    // Downloads: what the page saved, without a path on this computer.
+    const firstList = await call("list_downloads", {});
+    assert.equal(firstList.error, undefined, JSON.stringify(firstList));
+    const firstDownloads = JSON.parse(firstList.result.content[0].text);
+    assert.deepEqual(Object.keys(firstDownloads).sort(), [
+      "awaiting",
+      "downloads",
+      "truncated",
+    ]);
+    await cdp.evaluate(`(() => {
+      const link = document.createElement('a');
+      link.href = '/download/donut-report.bin';
+      link.download = 'donut-report.bin';
+      document.body.append(link);
+      link.click();
+    })()`);
+    let lastListed = null;
+    const listedWhere = async (match, description) =>
+      app
+        .waitFor(
+          async () => {
+            lastListed = await toolJson("list_downloads");
+            return lastListed.downloads.find(match) ?? null;
+          },
+          { timeoutMs: 15_000, description },
+        )
+        .catch((error) => {
+          throw new Error(`${error.message}: ${JSON.stringify(lastListed)}`);
+        });
+    const started = await listedWhere(
+      (download) => download.file_name === "donut-report.bin",
+      "the started download",
+    );
+    // The browser asks where to save and waits for that answer; the agent
+    // gives it as a name, and the file goes in the suggested folder.
+    assert.equal(started.awaiting, "location", JSON.stringify(started));
+    assert.equal(lastListed.awaiting, 1, JSON.stringify(lastListed));
+    assert.deepEqual(
+      (await toolJson("list_downloads", { awaiting_only: true })).downloads.map(
+        (download) => download.id,
+      ),
+      [started.id],
+    );
+    const decided = await tool("confirm_download", {
+      id: started.id,
+      accept: true,
+      file_name: "donut-saved.bin",
+    });
+    assert.match(decided.text, /list_downloads/);
+    const finished = await listedWhere(
+      (download) =>
+        download.id === started.id && download.state === "completed",
+      "the saved download",
+    );
+    assert.equal(finished.file_name, "donut-saved.bin");
+    assert.equal(finished.received_bytes, 15);
+    assert.equal(typeof finished.tab_id, "string");
+    assert.equal(finished.awaiting, undefined);
+    for (const key of Object.keys(finished)) {
+      assert.ok(
+        [
+          "id",
+          "url",
+          "file_name",
+          "state",
+          "received_bytes",
+          "total_bytes",
+          "tab_id",
+        ].includes(key),
+        `${key} must not reach the agent`,
+      );
+    }
+    const nothingToDecide = await call("confirm_download", {
+      id: finished.id,
+      accept: true,
+    });
+    assert.ok(nothingToDecide.error, JSON.stringify(nothingToDecide));
+    assert.equal(nothingToDecide.error.data, undefined);
+    const pathRefused = await call("confirm_download", {
+      id: "none",
+      accept: true,
+      file_name: "../escape.bin",
+    });
+    assert.equal(pathRefused.error?.code, -32602, JSON.stringify(pathRefused));
+
     // Network capture: what the page fetches, with its bodies and without its
     // credentials, and nothing while the person holds the profile.
     const capture = await toolJson("start_network_capture");
@@ -1155,16 +1279,8 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
         new RegExp(app.dataRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
       );
       // An automation run starts clean: it never reopens a person's session.
-      // The crash-restore bubble stays hidden, and the retired switch that
-      // Chromium no longer reads is gone from the command line.
       assert.doesNotMatch(command, /--restore-last-session/);
-      assert.match(command, /--hide-crash-restore-bubble/);
       assert.doesNotMatch(command, /--disable-session-crashed-bubble/);
-      assert.match(
-        command,
-        /--enable-logging=stderr/,
-        "the browser's own verdicts reach the app through stderr",
-      );
     }
 
     // The window's DevTools endpoint and network inspector reach the same
@@ -1304,9 +1420,7 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
       },
     });
     assert.equal(batchRun.response.status, 200);
-    // A whole supplied device becomes an identity plus overrides. The browser
-    // refuses some override values and names each one; the launcher drops it
-    // and launches again, so the batch launches.
+    // A profile made from a whole supplied device launches in a batch.
     assert.equal(
       batchRun.value.results[0].ok,
       true,
@@ -1334,10 +1448,9 @@ test("real Wayfern fingerprinting, terms, API automation, CDP, cookies, and proc
       `batch stop reported ${JSON.stringify(batchStop.value.results[0])}`,
     );
 
-    // The recipe recorder's refusals, which are the whole contract a caller can
-    // rely on without a paid browser: what it will not start on, and that an
-    // idle recorder answers rather than throwing. The capture itself is a paid
-    // browser feature and is tested where that feature lives.
+    // The recipe recorder's refusals: what it will not start on, and that an
+    // idle recorder answers rather than throwing. The capture itself is tested
+    // where that feature lives.
     assert.deepEqual(await app.invoke("get_recipe_recording"), {
       profile_id: null,
       steps: [],
@@ -1698,6 +1811,28 @@ test("MCP locators and typing act on the field a person sees", async () => {
       "18",
     );
 
+    // The same grid by a point taken from a cell's bounds, and a point
+    // outside the viewport refused.
+    const cell = await cdp.evaluate(`(() => {
+      const day = document.querySelector('[data-day="19"]');
+      day.scrollIntoView({ block: "center" });
+      const box = day.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    })()`);
+    const at = await toolJson("click_at", cell);
+    assert.equal(at.clicked, true, JSON.stringify(at));
+    assert.deepEqual(at.point, cell);
+    assert.equal(
+      await cdp.evaluate("document.querySelector('#days').dataset.picked"),
+      "19",
+    );
+    const outside = await toolError("click_at", { x: cell.x, y: -1 });
+    assert.equal(
+      outside.data?.code,
+      "INVALID_ARGUMENT",
+      JSON.stringify(outside),
+    );
+
     // A field the page will not change: typing fails, and says what it holds.
     const locked = await toolError("type_locator", {
       locator: byId("locked"),
@@ -1751,6 +1886,425 @@ test("MCP locators and typing act on the field a person sees", async () => {
       /the field holds the text/,
     );
     assert.equal(await valueOf("#sb_form_q"), "by index");
+
+    await request(`${base}/v1/profiles/${profile.id}/kill`, {
+      method: "POST",
+      token: saved.api_token,
+    });
+    if (browserPid) await waitForProcessExit(app, browserPid);
+    await app.invoke("stop_api_server");
+    await app.invoke("delete_profile", { profileId: profile.id });
+  } catch (error) {
+    await app.capture("failure");
+    throw error;
+  } finally {
+    cdp?.close();
+    if (app.session && browserPid && processExists(browserPid)) {
+      const running = (
+        await app.invoke("list_browser_profiles").catch(() => [])
+      ).find((item) => item.process_id === browserPid);
+      if (running)
+        await app
+          .invoke("kill_browser_profile", { profile: running })
+          .catch(() => {});
+    }
+    await app.close();
+  }
+});
+
+test("a help request ends when the person closes the profile's window", async () => {
+  assert.ok(process.env.WAYFERN_TEST_TOKEN, "WAYFERN_TEST_TOKEN is required");
+  const localWayfernVersion = cachedFixtureVersion(
+    process.env.DONUT_E2E_PROJECT_ROOT,
+  );
+  const app = appFromEnvironment("browser-help-hold", {
+    seedVersionCache: localWayfernVersion ?? false,
+    wayfernTermsAccepted: false,
+  });
+  let browserPid;
+  try {
+    const prepared = await prepareWayfern(
+      app,
+      process.env.DONUT_E2E_PROJECT_ROOT,
+    );
+    if (!app.session) await app.start();
+    if (!(await app.invoke("check_wayfern_terms_accepted"))) {
+      await app.invoke("accept_wayfern_terms");
+    }
+    const profile = await createRealProfile(app, prepared.version, "Help");
+    const settings = await app.invoke("get_app_settings");
+    const saved = await app.invoke("save_app_settings", {
+      settings: {
+        ...settings,
+        api_enabled: true,
+        api_port: 0,
+        api_token: null,
+        onboarding_completed: true,
+      },
+    });
+    const port = await app.invoke("start_api_server", { port: 0 });
+    const base = `http://127.0.0.1:${port}`;
+    const launched = await request(`${base}/v1/profiles/${profile.id}/run`, {
+      method: "POST",
+      token: saved.api_token,
+      body: { url: `${fixtureUrl}/help`, headless: true },
+    });
+    assert.equal(launched.response.status, 200, JSON.stringify(launched.value));
+    browserPid = (await app.invoke("list_browser_profiles")).find(
+      (item) => item.id === profile.id,
+    )?.process_id;
+    const { toolJson, toolError } = await mcpClient(
+      base,
+      saved.api_token,
+      profile.id,
+    );
+
+    const asked = await toolJson("request_human_help", {
+      reason: "Pass the check",
+      wait_seconds: 0,
+    });
+    assert.equal(asked.status, "pending", JSON.stringify(asked));
+    const held = await toolJson("get_human_updates");
+    assert.deepEqual(
+      held.held_profiles.map((hold) => [hold.profile_id, hold.request_id]),
+      [[profile.id, asked.request_id]],
+    );
+    assert.equal(
+      (await toolError("navigate", { url: `${fixtureUrl}/again` })).data.code,
+      "PROFILE_HELD_BY_HUMAN",
+    );
+
+    // The hold ends only after its window was seen open.
+    await new Promise((resolve) => setTimeout(resolve, 7_000));
+    assert.equal((await toolJson("get_human_updates")).held_profiles.length, 1);
+    const debugging = `http://127.0.0.1:${launched.value.remote_debugging_port}`;
+    const targets = await (await fetch(`${debugging}/json/list`)).json();
+    for (const target of targets.filter((item) => item.type === "page")) {
+      await fetch(`${debugging}/json/close/${target.id}`).catch(() => {});
+    }
+
+    const outcome = await toolJson("wait_for_human", {
+      request_id: asked.request_id,
+      wait_seconds: 20,
+    });
+    assert.equal(outcome.status, "done", JSON.stringify(outcome));
+    assert.deepEqual((await toolJson("get_human_updates")).held_profiles, []);
+
+    await request(`${base}/v1/profiles/${profile.id}/kill`, {
+      method: "POST",
+      token: saved.api_token,
+    });
+    if (browserPid) await waitForProcessExit(app, browserPid);
+    await app.invoke("stop_api_server");
+    await app.invoke("delete_profile", { profileId: profile.id });
+  } catch (error) {
+    await app.capture("failure");
+    throw error;
+  } finally {
+    if (app.session && browserPid && processExists(browserPid)) {
+      const running = (
+        await app.invoke("list_browser_profiles").catch(() => [])
+      ).find((item) => item.process_id === browserPid);
+      if (running)
+        await app
+          .invoke("kill_browser_profile", { profile: running })
+          .catch(() => {});
+    }
+    await app.close();
+  }
+});
+
+test("MCP answers native dialogs and types into a background tab", async (t) => {
+  assert.ok(process.env.WAYFERN_TEST_TOKEN, "WAYFERN_TEST_TOKEN is required");
+  const localWayfernVersion = cachedFixtureVersion(
+    process.env.DONUT_E2E_PROJECT_ROOT,
+  );
+  const app = appFromEnvironment("browser-mcp-dialogs", {
+    seedVersionCache: localWayfernVersion ?? false,
+    wayfernTermsAccepted: false,
+  });
+  // On Linux the browser window opens on the suite's own display, where a tab
+  // in the background behaves as on a desktop. Elsewhere it stays headless,
+  // so no window shows on the desktop.
+  const headless = process.platform !== "linux";
+  let cdp;
+  let browserPid;
+  try {
+    const prepared = await prepareWayfern(
+      app,
+      process.env.DONUT_E2E_PROJECT_ROOT,
+    );
+    if (!app.session) await app.start();
+    if (!(await app.invoke("check_wayfern_terms_accepted"))) {
+      await app.invoke("accept_wayfern_terms");
+    }
+    const profile = await createRealProfile(
+      app,
+      prepared.version,
+      "MCP Dialogs",
+    );
+    const settings = await app.invoke("get_app_settings");
+    const saved = await app.invoke("save_app_settings", {
+      settings: {
+        ...settings,
+        api_enabled: true,
+        api_port: 0,
+        api_token: null,
+        onboarding_completed: true,
+      },
+    });
+    const port = await app.invoke("start_api_server", { port: 0 });
+    const base = `http://127.0.0.1:${port}`;
+    const launched = await request(`${base}/v1/profiles/${profile.id}/run`, {
+      method: "POST",
+      token: saved.api_token,
+      body: { url: `${fixtureUrl}/mcp-dialogs`, headless },
+    });
+    assert.equal(launched.response.status, 200, JSON.stringify(launched.value));
+    const debugPort = launched.value.remote_debugging_port;
+    browserPid = (await app.invoke("list_browser_profiles")).find(
+      (item) => item.id === profile.id,
+    )?.process_id;
+    cdp = await CdpClient.connect(debugPort);
+    await cdp.waitFor("window.__dialogsReady === true", {
+      description: "the MCP dialogs fixture",
+    });
+    const { tool, toolJson, toolError } = await mcpClient(
+      base,
+      saved.api_token,
+      profile.id,
+    );
+    const timed = async (call) => {
+      const started = Date.now();
+      const value = await call();
+      return { value, ms: Date.now() - started };
+    };
+
+    assert.deepEqual(await toolJson("get_dialog"), { open: false });
+
+    // An inline Save link that answers with a validation alert. The click
+    // says what opened, and every page tool after it fails at once.
+    const clicked = await timed(() =>
+      tool("click_element", { selector: "#save" }),
+    );
+    assert.match(
+      clicked.value.text,
+      /An alert dialog that says "Validation error: name is required" is open on the page/,
+    );
+    assert.ok(clicked.ms < 20_000, `the click took ${clicked.ms} ms`);
+    for (const [name, args] of [
+      ["evaluate_javascript", { expression: "1 + 1" }],
+      ["get_page_info", {}],
+      [
+        "type_locator",
+        { locator: { role: "textbox", name: "Later" }, text: "x" },
+      ],
+    ]) {
+      const refused = await timed(() => toolError(name, args));
+      assert.equal(
+        refused.value.data?.code,
+        "DIALOG_OPEN",
+        JSON.stringify(refused.value),
+      );
+      assert.equal(refused.value.data.dialog.type, "alert");
+      assert.equal(
+        refused.value.data.dialog.message,
+        "Validation error: name is required",
+      );
+      assert.match(refused.value.message, /get_dialog.*handle_dialog/);
+      assert.ok(refused.ms < 5_000, `${name} waited ${refused.ms} ms`);
+    }
+    const read = await toolJson("get_dialog");
+    assert.equal(read.open, true, JSON.stringify(read));
+    assert.equal(read.dialog.type, "alert");
+    assert.equal(read.dialog.message, "Validation error: name is required");
+    const answered = await tool("handle_dialog", { accept: true });
+    assert.match(
+      answered.text,
+      /^Accepted an alert dialog that says "Validation error: name is required"\./,
+    );
+    assert.match(answered.text, /Page: Donut E2E MCP Dialogs/);
+    assert.equal(
+      await cdp.evaluate("document.body.dataset.saved"),
+      "after-alert",
+    );
+    assert.equal(
+      (await toolJson("get_page_info")).title,
+      "Donut E2E MCP Dialogs",
+    );
+    const none = await toolError("handle_dialog", { accept: true });
+    assert.equal(none.data?.code, "NO_DIALOG_OPEN", JSON.stringify(none));
+
+    // A confirm dismissed, and a prompt answered with text.
+    await tool("click_locator", {
+      locator: { role: "button", name: "Delete" },
+    });
+    const confirm = await toolJson("get_dialog");
+    assert.equal(confirm.dialog.type, "confirm", JSON.stringify(confirm));
+    assert.match(
+      (await tool("handle_dialog", { accept: false })).text,
+      /^Dismissed a confirm dialog that says "Delete it\?"/,
+    );
+    assert.equal(await cdp.evaluate("document.body.dataset.deleted"), "false");
+    await tool("click_element", { selector: "#rename" });
+    const prompt = await toolJson("get_dialog");
+    assert.equal(prompt.dialog.type, "prompt", JSON.stringify(prompt));
+    assert.equal(prompt.dialog.default_prompt, "Ann");
+    await tool("handle_dialog", { accept: true, prompt_text: "Bob" });
+    assert.equal(await cdp.evaluate("document.body.dataset.renamed"), "Bob");
+
+    // The same over REST: reading is never refused, every other agent call is
+    // refused at once, and the answer reports what it answered.
+    const agentUrl = (action) =>
+      `${base}/v1/profiles/${profile.id}/agent/${action}`;
+    await tool("click_locator", {
+      locator: { role: "button", name: "Delete" },
+    });
+    const restRead = await request(agentUrl("dialog"), {
+      token: saved.api_token,
+    });
+    assert.equal(restRead.response.status, 200, JSON.stringify(restRead.value));
+    assert.equal(restRead.value.open, true);
+    assert.equal(restRead.value.dialog.type, "confirm");
+    const restRefused = await timed(() =>
+      request(agentUrl("type"), {
+        method: "POST",
+        token: saved.api_token,
+        body: { locator: { role: "textbox", name: "Later" }, text: "x" },
+      }),
+    );
+    assert.equal(
+      restRefused.value.response.status,
+      409,
+      JSON.stringify(restRefused.value.value),
+    );
+    assert.equal(restRefused.value.value.code, "DIALOG_OPEN");
+    assert.equal(restRefused.value.value.dialog.message, "Delete it?");
+    assert.ok(restRefused.ms < 5_000, `REST type waited ${restRefused.ms} ms`);
+    const restAnswered = await request(agentUrl("handle-dialog"), {
+      method: "POST",
+      token: saved.api_token,
+      body: { accept: true },
+    });
+    assert.equal(
+      restAnswered.response.status,
+      200,
+      JSON.stringify(restAnswered.value),
+    );
+    assert.equal(restAnswered.value.accepted, true);
+    assert.equal(restAnswered.value.dialog.message, "Delete it?");
+    assert.equal(await cdp.evaluate("document.body.dataset.deleted"), "true");
+    const restNone = await request(agentUrl("handle-dialog"), {
+      method: "POST",
+      token: saved.api_token,
+      body: { accept: true },
+    });
+    assert.equal(restNone.response.status, 409);
+    assert.equal(restNone.value.code, "NO_DIALOG_OPEN");
+
+    // The person brings another tab to the front, and the agent's tab loads
+    // again behind it. The text still reaches the field, and the answer says
+    // how.
+    const { tabs } = await toolJson("list_tabs");
+    const agentTab = tabs.find((tab) => tab.url.includes("/mcp-dialogs"));
+    assert.ok(agentTab, JSON.stringify(tabs));
+    await toolJson("switch_tab", { tab_id: agentTab.id });
+    const front = await fetch(
+      `http://127.0.0.1:${debugPort}/json/new?about:blank`,
+      { method: "PUT" },
+    );
+    assert.equal(front.status, 200);
+    await tool("navigate", { url: `${fixtureUrl}/mcp-dialogs?again` });
+    // A tab an agent drives stays a foreground page behind the other tab, so
+    // it reads visible and its timers keep running.
+    assert.equal(
+      (
+        await toolJson("evaluate_javascript", {
+          expression: "document.visibilityState",
+        })
+      ).value,
+      "visible",
+    );
+    const typed = await toolJson("type_locator", {
+      locator: { role: "textbox", name: "Later" },
+      text: "typed behind",
+    });
+    assert.equal(typed.verified, true, JSON.stringify(typed));
+    assert.ok(
+      ["browser_keyboard", "key_events"].includes(typed.typed_with),
+      JSON.stringify(typed),
+    );
+    t.diagnostic(
+      `background tab typed_with=${typed.typed_with} headless=${headless}`,
+    );
+    assert.equal(
+      (
+        await toolJson("evaluate_javascript", {
+          expression: "document.querySelector('#later').value",
+        })
+      ).value,
+      "typed behind",
+    );
+
+    // A menu that closes when its page loses focus stays open after the click
+    // that opened it: the page keeps its focus between the agent's commands.
+    await tool("click_locator", {
+      locator: { role: "button", name: "Actions" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    assert.equal(
+      (
+        await toolJson("evaluate_javascript", {
+          expression: "document.querySelector('#actions').ariaExpanded",
+        })
+      ).value,
+      "true",
+    );
+    await tool("click_locator", {
+      locator: { role: "menuitem", name: "Edit" },
+    });
+    assert.equal(
+      (
+        await toolJson("evaluate_javascript", {
+          expression: "document.body.dataset.menu",
+        })
+      ).value,
+      "edit",
+    );
+
+    // A tab that opens an alert while it loads, before anything watched it.
+    // A browser that announces an open dialog to a new watcher shows it; an
+    // older one answers nothing until a navigation ends the dialog.
+    await toolJson("open_tab", {
+      url: `${fixtureUrl}/mcp-dialogs?alert-on-load`,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const early = await toolJson("get_dialog");
+    const stuck = await timed(() => toolError("get_page_info"));
+    assert.ok(stuck.ms < 10_000, `get_page_info waited ${stuck.ms} ms`);
+    if (early.open === true) {
+      assert.equal(early.dialog?.type, "alert", JSON.stringify(early));
+      assert.equal(
+        stuck.value.data?.code,
+        "DIALOG_OPEN",
+        JSON.stringify(stuck.value),
+      );
+      await tool("handle_dialog", { accept: true });
+    } else {
+      assert.equal(early.page_responding, false, JSON.stringify(early));
+      assert.equal(
+        stuck.value.data?.code,
+        "PAGE_NOT_RESPONDING",
+        JSON.stringify(stuck.value),
+      );
+    }
+    t.diagnostic(`alert on load seen=${early.open === true}`);
+    await tool("navigate", { url: `${fixtureUrl}/mcp-dialogs` });
+    assert.equal(
+      (await toolJson("get_page_info")).title,
+      "Donut E2E MCP Dialogs",
+    );
+    assert.deepEqual(await toolJson("get_dialog"), { open: false });
 
     await request(`${base}/v1/profiles/${profile.id}/kill`, {
       method: "POST",
@@ -1897,8 +2451,7 @@ test("a proxy worker recovers for a live browser and dies with its browser", asy
   );
   const app = appFromEnvironment("browser-worker-lifecycle", {
     seedVersionCache: localWayfernVersion ?? false,
-    // Let the app run the real acceptance flow below; the pre-seeded marker is
-    // not what the Wayfern binary itself honours, and it would exit on launch.
+    // Let the app run the real acceptance flow below.
     wayfernTermsAccepted: false,
     // The worker polls its owner every 15s in production; shorten it so a reap
     // is observable without padding the suite by minutes.
@@ -2203,6 +2756,8 @@ test("an assigned extension group reaches Wayfern and each profile stages its ow
         extension.id,
         "manifest.json",
       );
+    // Wayfern 158 runs a component extension of its own (`thunk.js`), so
+    // only the assigned extension's worker counts.
     const extensionWorkers = async (debuggingPort) => {
       const targets = await fetch(
         `http://127.0.0.1:${debuggingPort}/json`,
@@ -2210,7 +2765,7 @@ test("an assigned extension group reaches Wayfern and each profile stages its ow
       return targets.filter(
         (target) =>
           target.type === "service_worker" &&
-          String(target.url).startsWith("chrome-extension://"),
+          /^chrome-extension:\/\/\w+\/background\.js$/.test(String(target.url)),
       );
     };
     const launchWithExtension = async (name) => {
@@ -2335,7 +2890,7 @@ async function targetUrls(port) {
     .map((target) => target.url);
 }
 
-test("an interactive launch continues the last session once the identity travels at launch", async () => {
+test("an interactive launch continues the last session", async () => {
   assert.ok(process.env.WAYFERN_TEST_TOKEN, "WAYFERN_TEST_TOKEN is required");
   const localWayfernVersion = cachedFixtureVersion(
     process.env.DONUT_E2E_PROJECT_ROOT,
@@ -2351,25 +2906,14 @@ test("an interactive launch continues the last session once the identity travels
       process.env.DONUT_E2E_PROJECT_ROOT,
     );
     if (!app.session) await app.start();
-    // The browser itself refuses to start until its terms marker exists, and
-    // only its own acceptance run writes one it recognises.
     await app.invoke("accept_wayfern_terms");
-    const major = Number.parseInt(prepared.version.split(".")[0], 10);
-    if (major < 152) {
-      // Older builds take no launch identity, so Donut starts them on a fresh
-      // tab and there is nothing to continue.
-      console.log(
-        `[donut-e2e] Wayfern ${prepared.version} takes no launch identity; session restore is off by design, skipping the restore assertions`,
-      );
-      return;
-    }
 
     const profile = await createRealProfile(
       app,
       prepared.version,
       "Session Restore",
     );
-    // A launch identity needs the exit's timezone; the geoip match writes it.
+    // The geoip match stores the exit's timezone.
     await app.invoke("download_geoip_database");
     await app.invoke("match_profile_fingerprint_to_exit", {
       profileId: profile.id,
@@ -2440,8 +2984,7 @@ test("an interactive launch continues the last session once the identity travels
     );
     assert.equal(identityFile.identityId, stored.wayfern_config.identity_id);
     assert.equal(identityFile.timezone, location.timezone);
-    // No claimed OS means the host, which is what an omitted operatingSystem
-    // means over CDP as well; the document has to spell it out.
+    // A profile with no OS set names the host OS.
     assert.equal(
       identityFile.operatingSystem,
       stored.wayfern_config.os ?? currentHostOs(),
@@ -2525,7 +3068,7 @@ test("an interactive launch continues the last session once the identity travels
   }
 });
 
-test("a payload profile an older version stored launches and is stored as an identity", async () => {
+test("a profile an older app version stored still launches", async () => {
   assert.ok(process.env.WAYFERN_TEST_TOKEN, "WAYFERN_TEST_TOKEN is required");
   const localWayfernVersion = cachedFixtureVersion(
     process.env.DONUT_E2E_PROJECT_ROOT,
@@ -2542,13 +3085,6 @@ test("a payload profile an older version stored launches and is stored as an ide
     );
     if (!app.session) await app.start();
     await app.invoke("accept_wayfern_terms");
-    const major = Number.parseInt(prepared.version.split(".")[0], 10);
-    if (major < 152) {
-      console.log(
-        `[donut-e2e] Wayfern ${prepared.version} converts no stored payload; skipping the legacy launch`,
-      );
-      return;
-    }
 
     const profile = await createRealProfile(
       app,
@@ -2557,9 +3093,7 @@ test("a payload profile an older version stored launches and is stored as an ide
     );
 
     // The file as v0.30 wrote it: the whole device payload, no identity, and
-    // none of the fields added since. Its raw JSON never equals the profile it
-    // parses to, and comparing the two raw once refused every launch of such
-    // a profile as WAYFERN_BROWSER_BUSY.
+    // none of the fields added since.
     const metadataFile = path.join(
       app.dataRoot,
       "data",
@@ -2620,12 +3154,12 @@ test("a payload profile an older version stored launches and is stored as an ide
     assert.equal(
       typeof converted.wayfern_config.identity_id,
       "string",
-      "the launch must store the payload profile as an identity",
+      "the launch must give the profile an identity id",
     );
     assert.equal(
       converted.wayfern_config.fingerprint,
       undefined,
-      "a converted profile must store no device payload",
+      "after the launch the profile must store no device payload",
     );
     await app.invoke("kill_browser_profile", { profile: converted });
     await waitForProcessExit(app, browserPid);
@@ -2641,6 +3175,40 @@ test("a payload profile an older version stored launches and is stored as an ide
       if (profile)
         await app.invoke("kill_browser_profile", { profile }).catch(() => {});
     }
+    await app.close();
+  }
+});
+
+test("a profile asked for on a build too old to run is created on the newest one", async () => {
+  assert.ok(process.env.WAYFERN_TEST_TOKEN, "WAYFERN_TEST_TOKEN is required");
+  const localWayfernVersion = cachedFixtureVersion(
+    process.env.DONUT_E2E_PROJECT_ROOT,
+  );
+  const app = appFromEnvironment("browser-older-build", {
+    seedVersionCache: localWayfernVersion ?? false,
+    wayfernTermsAccepted: false,
+  });
+  try {
+    const prepared = await prepareWayfern(
+      app,
+      process.env.DONUT_E2E_PROJECT_ROOT,
+    );
+    if (!app.session) await app.start();
+    await app.invoke("accept_wayfern_terms");
+
+    // The create dialog sends an older build when that is the one it lists.
+    const profile = await createRealProfile(
+      app,
+      "156.0.8078.80",
+      "Asked For 156",
+    );
+    assert.equal(profile.version, prepared.version);
+    assert.equal(typeof profile.wayfern_config.identity_id, "string");
+    await app.invoke("delete_profile", { profileId: profile.id });
+  } catch (error) {
+    await app.capture("failure");
+    throw error;
+  } finally {
     await app.close();
   }
 });
@@ -3106,9 +3674,7 @@ test("custom launch arguments reach only their Wayfern profile", async () => {
     }
     const disabled = processArgs.match(/--disable-features=(\S+)/g) ?? [];
     assert.equal(disabled.length, 1, "one merged --disable-features switch");
-    assert.ok(disabled[0].includes("DonutLaunchArgsTest"));
-    assert.ok(disabled[0].includes("AsyncDns"));
-    assert.ok(disabled[0].includes("Prefetch"));
+    assert.equal(disabled[0], "--disable-features=DonutLaunchArgsTest");
     assert.ok(
       processArgs.includes(
         `--user-data-dir=${path.join(app.dataRoot, "data", "profiles", profile.id, "profile")}`,
@@ -3163,6 +3729,117 @@ test("custom launch arguments reach only their Wayfern profile", async () => {
       }
     }
     await app.close();
+  }
+});
+
+// An HTTP proxy on loopback that tunnels CONNECT straight out, so the route's
+// exit is this machine's own public address.
+async function startConnectProxy() {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(405);
+    response.end();
+  });
+  server.on("connect", (request, client, head) => {
+    const [host, port] = request.url.split(":");
+    const upstream = net.connect(Number(port) || 443, host, () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) upstream.write(head);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+    upstream.on("error", () => client.destroy());
+    client.on("error", () => upstream.destroy());
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return server;
+}
+
+// Wayfern reports the route's exit as the public WebRTC address. A launch from
+// the API on a cold app must hand it over the way a launch from the app does,
+// with nothing measured before.
+test("a launch from the API gives WebRTC the proxy's exit on a cold app", async () => {
+  assert.ok(process.env.WAYFERN_TEST_TOKEN, "WAYFERN_TEST_TOKEN is required");
+  const app = appFromEnvironment("browser-webrtc-exit", {
+    seedVersionCache:
+      cachedFixtureVersion(process.env.DONUT_E2E_PROJECT_ROOT) ?? false,
+    wayfernTermsAccepted: false,
+  });
+  const proxyServer = await startConnectProxy();
+  let cdp;
+  try {
+    const exitIp = (await (await fetch("https://api.ipify.org")).text()).trim();
+    assert.ok(net.isIP(exitIp), `this machine's exit: ${exitIp}`);
+    const prepared = await prepareWayfern(
+      app,
+      process.env.DONUT_E2E_PROJECT_ROOT,
+    );
+    if (!app.session) await app.start();
+    await app.invoke("accept_wayfern_terms");
+    const proxy = await app.invoke("create_stored_proxy", {
+      name: "Loopback CONNECT",
+      proxySettings: {
+        proxy_type: "http",
+        host: "127.0.0.1",
+        port: proxyServer.address().port,
+      },
+    });
+    const created = await createRealProfile(
+      app,
+      prepared.version,
+      "WebRTC Exit",
+    );
+    await app.invoke("update_profile_proxy", {
+      profileId: created.id,
+      proxyId: proxy.id,
+    });
+    const profile = (await app.invoke("list_browser_profiles")).find(
+      (p) => p.id === created.id,
+    );
+    await app.invoke("update_wayfern_config", {
+      profileId: profile.id,
+      config: { ...profile.wayfern_config, webrtc_mode: "tcp_only" },
+    });
+    const settings = await app.invoke("get_app_settings");
+    const savedSettings = await app.invoke("save_app_settings", {
+      settings: {
+        ...settings,
+        api_enabled: true,
+        api_port: 0,
+        api_token: null,
+      },
+    });
+    const port = await app.invoke("start_api_server", { port: 0 });
+    const result = await request(
+      `http://127.0.0.1:${port}/v1/profiles/${profile.id}/run`,
+      {
+        method: "POST",
+        token: savedSettings.api_token,
+        body: { url: "about:blank", headless: true },
+      },
+    );
+    assert.equal(result.response.status, 200, JSON.stringify(result.value));
+    cdp = await CdpClient.connect(result.value.remote_debugging_port);
+    const running = (await app.invoke("list_browser_profiles")).find(
+      (p) => p.id === profile.id,
+    );
+    const args = processCommandLine(running.process_id);
+    assert.ok(args.includes("--wayfern-webrtc-mode=tcp_only"), args);
+    assert.ok(args.includes(`--wayfern-webrtc-exit-ip=${exitIp}`), args);
+  } catch (error) {
+    await app.capture("failure");
+    throw error;
+  } finally {
+    cdp?.close();
+    if (app.session) {
+      const profiles = await app
+        .invoke("list_browser_profiles")
+        .catch(() => []);
+      for (const profile of profiles.filter((p) => p.process_id)) {
+        await app.invoke("kill_browser_profile", { profile }).catch(() => {});
+      }
+    }
+    await app.close();
+    proxyServer.close();
   }
 });
 
@@ -3267,7 +3944,10 @@ test("a password-protected profile keeps what each session saved", async () => {
           .map((n) => readFile(path.join(logDir, n), "utf8")),
       )
     ).join("\n");
-    assert.doesNotMatch(logText, /Cookie decryption check failed/);
+    assert.doesNotMatch(
+      logText,
+      /Cookie store before launch .*(undecryptable=[1-9]|newest_ok=false|key_changed=yes)/,
+    );
     assert.doesNotMatch(logText, /Profile re-encryption failed/);
     assert.equal(
       logText.match(
@@ -3292,3 +3972,25 @@ test("a password-protected profile keeps what each session saved", async () => {
     await app.close();
   }
 });
+
+/** Width and height from a JPEG's frame header. */
+function jpegSize(base64) {
+  const bytes = Buffer.from(base64, "base64");
+  let at = 2;
+  while (at + 9 < bytes.length) {
+    const marker = bytes[at + 1];
+    const length = bytes.readUInt16BE(at + 2);
+    if (
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      ![0xc4, 0xc8, 0xcc].includes(marker)
+    ) {
+      return {
+        height: bytes.readUInt16BE(at + 5),
+        width: bytes.readUInt16BE(at + 7),
+      };
+    }
+    at += 2 + length;
+  }
+  return { width: 0, height: 0 };
+}

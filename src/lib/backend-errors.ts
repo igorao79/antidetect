@@ -65,9 +65,13 @@ export type BackendErrorCode =
   | "INCORRECT_PASSWORD"
   | "LOCKED_OUT"
   | "PROFILE_NOT_FOUND"
+  | "PROFILE_OTHER_OS"
   | "PROFILE_NOT_PROTECTED"
   | "PROFILE_ALREADY_PROTECTED"
   | "PROFILE_RUNNING"
+  | "SITE_STORAGE_NOT_FOUND"
+  | "SITE_STORAGE_UNSAFE_PATH"
+  | "SITE_STORAGE_IO_FAILED"
   | "PROFILE_PAIRED_TWICE"
   | "URL_SCHEME_NOT_ALLOWED"
   | "TOOL_IS_LOCAL_ONLY"
@@ -89,6 +93,7 @@ export type BackendErrorCode =
   | "PROXY_ROTATION_TIMEOUT"
   | "PROXY_ROTATION_UNREACHABLE"
   | "PROXY_ROTATION_FAILED"
+  | "BYPASS_RULE_INVALID"
   | "START_URL_INVALID"
   | "START_URLS_TOO_MANY"
   | "TOTP_KEY_INVALID"
@@ -173,6 +178,7 @@ export type BackendErrorCode =
   | "PROFILE_ROUTE_UNAVAILABLE"
   | "UPDATE_PROFILES_RUNNING"
   | "UPDATE_PREPARATION_FAILED"
+  | "PORTABLE_UPDATE_FAILED"
   | "PROFILE_NAME_EXISTS"
   | "IMPORT_SOURCE_NOT_FOUND"
   | "IMPORT_SOURCE_NOT_CHROMIUM"
@@ -243,6 +249,7 @@ export type BackendErrorCode =
   | "CLOUD_NOT_SIGNED_IN"
   | "CLOUD_UNREACHABLE"
   | "CLOUD_REQUEST_FAILED"
+  | "CLOUD_BROWSER_UPDATING"
   | "REMOTE_RATE_LIMITED"
   | "REMOTE_NO_CAPACITY"
   // The deployment has no fleet credential at all, which is not the same as a
@@ -293,6 +300,12 @@ export type BackendErrorCode =
   | "PROFILE_LOCKED_BY_MEMBER"
   | "PROFILE_LOCKED_ELSEWHERE"
   | "PROFILE_LOCK_UNAVAILABLE"
+  // Another device of the account, or a teammate, runs this synced profile.
+  // `params.device` names it, `params.expiresAt` is when its lease ends,
+  // `params.canTakeOver` is "true" for this account's own device.
+  | "PROFILE_LEASE_HELD"
+  // The pull before a launch timed out and its download had not stopped.
+  | "PROFILE_STILL_SYNCING"
   | "NOT_TEAM_MEMBER"
   | "COOKIE_BOT_NOT_ENTITLED"
   | "COOKIE_BOT_NOT_ENROLLED"
@@ -319,6 +332,7 @@ export type BackendErrorCode =
   // user is not being asked for a different address, they are being asked for a
   // different kind of exit. `params.kind` names it.
   | "COOKIE_BOT_PROXY_KIND_UNSUPPORTED"
+  | "COOKIE_BOT_CUSTOM_DNS_UNSUPPORTED"
   // The server's own names for two refusals the schedule, profile-state and
   // run-now routes can return. `COOKIE_BOT_REQUIRES_PROXY` is the
   // server-side twin of the local `COOKIE_BOT_REQUIRES_EXIT_NODE` precondition;
@@ -339,6 +353,59 @@ export type BackendErrorCode =
   | "AGENT_NOTE_EMPTY"
   | "AGENT_TEXT_TOO_LONG"
   | "AGENT_SESSION_NOT_FOUND"
+  | "AGENT_NOT_ENTITLED"
+  | "NO_CREDITS"
+  | "AGENT_PLAN_REQUIRED"
+  | "TASK_BUDGET"
+  | "AGENT_UNSUPPORTED"
+  | "AGENT_BUSY"
+  | "AGENT_TOKEN_REQUIRED"
+  | "AGENT_ENGINE_FAILED"
+  | "AGENT_API_BASE_REFUSED"
+  | "AGENT_INVALID_PARAMS"
+  | "AGENT_TASK_UNKNOWN"
+  | "AGENT_TASK_ENDED"
+  | "AGENT_APPROVAL_UNKNOWN"
+  | "AGENT_ENGINE_RESTARTED"
+  | "AGENT_BROWSER_UNREACHABLE"
+  | "AGENT_BROWSER_CLOSED"
+  | "AGENT_TASK_SILENT"
+  | "AGENT_PROMPT_EMPTY"
+  | "AGENT_START_URL_INVALID"
+  | "AGENT_ROUTINE_INVALID"
+  | "AGENT_ROUTINE_NOT_FOUND"
+  | "AGENT_ROUTINE_LIMIT"
+  | "AGENT_SCHEDULE_TOO_OFTEN"
+  | "AGENT_NOT_ENABLED"
+  | "DESKTOP_OFFLINE"
+  | "DESKTOP_REFUSED"
+  | "RUN_LOST"
+  | "AGENT_NO_PROFILES"
+  | "AGENT_TOO_MANY_PROFILES"
+  | "AGENT_TASK_NOT_FOUND"
+  | "AGENT_BATCH_NOT_FOUND"
+  | "AGENT_ACTION_INVALID"
+  | "AGENT_CHAT_NOT_FOUND"
+  | "AGENT_COLUMN_DUPLICATE"
+  | "AGENT_EXPORT_FAILED"
+  | "AGENT_SETTINGS_NOT_SAVED"
+  | "AGENT_MEMORY_UNREADABLE"
+  | "AGENT_NOTE_NOT_FOUND"
+  | "AGENT_PLAYBOOK_INVALID"
+  | "AGENT_PLAYBOOK_READ_ONLY"
+  | "AGENT_PLAYBOOK_NOT_FOUND"
+  | "AGENT_PLAYBOOK_LIMIT"
+  | "AGENT_PLAYBOOK_SITE_INVALID"
+  | "AGENT_SUBSCRIPTION_INVALID"
+  | "AGENT_SUBSCRIPTION_URL_INVALID"
+  | "AGENT_SUBSCRIPTION_NOT_FOUND"
+  | "AGENT_SUBSCRIPTION_LIMIT"
+  | "AGENT_INTEGRATIONS_NOT_ENTITLED"
+  | "AGENT_FIELD_INVALID"
+  | "AGENT_HOOK_NOT_FOUND"
+  | "AGENT_HOOK_BUSY"
+  | "AGENT_ROUTINE_DISABLED"
+  | "AGENT_ACTION_CAP"
   | "FEEDBACK_MESSAGE_EMPTY"
   | "FEEDBACK_MESSAGE_TOO_LONG"
   | "FEEDBACK_EMAIL_INVALID"
@@ -347,28 +414,27 @@ export type BackendErrorCode =
   | "FEEDBACK_SEND_FAILED"
   | "FEEDBACK_LOGS_UNREADABLE"
   | "FINGERPRINT_EXIT_MISMATCH"
-  // The launch refuses instead of opening a window on an unmanaged device: a
-  // silent fallback would leave the user browsing a random fingerprint while
-  // the UI reported success, which is the worst failure an anti-detect product
-  // can have. `detail` carries the underlying browser error for support.
+  // `detail` carries the browser's error for support.
   | "WAYFERN_FINGERPRINT_APPLY_FAILED"
   | "WAYFERN_FINGERPRINT_GENERATION_FAILED"
   | "WAYFERN_GENERATION_LIMIT_REACHED"
-  // A cross-OS claim needs an active signed-in session, so an expired or
-  // offline one cannot apply it. Distinct from the generic apply failure because
-  // signing in again is the fix; `detail` names the claimed OS.
+  // Signing in again is the fix; `detail` names the profile's OS.
   | "WAYFERN_CROSS_OS_REQUIRES_PLAN"
+  // `detail` names the profile's OS.
+  | "WAYFERN_CROSS_OS_PRIMARY_DEVICE"
   | "WAYFERN_IDENTITY_REFUSED"
   | "WAYFERN_INSTANCE_LIMIT_REACHED"
   | "TOO_MANY_BROWSERS_RUNNING"
   | "WAYFERN_PLAN_CHECK_UNAVAILABLE"
   | "WAYFERN_CUSTOM_FINGERPRINT_REQUIRES_PLAN"
   | "WAYFERN_GENERATION_UNAVAILABLE"
-  // Donut's own hourly cap on Pro accounts, refused locally before the request
-  // reaches Wayfern. `retryAfterSeconds` says when the window reopens.
+  // `retryAfterSeconds` says when creation is possible again.
   | "PROFILE_GENERATION_LIMIT_REACHED"
   | "WAYFERN_BROWSER_BUSY"
   | "WAYFERN_BROWSER_EXITED"
+  | "WAYFERN_SCREEN_NOT_OFFERED"
+  | "WAYFERN_SCREEN_NOT_FOUND"
+  | "WAYFERN_SCREEN_OPTIONS_FAILED"
   | "PROFILE_EXPORT_FAILED"
   | "PROFILE_EXPORT_TOO_LARGE"
   | "PROFILE_IMPORT_FAILED"
@@ -378,9 +444,15 @@ export type BackendErrorCode =
   | "PROFILE_NOT_RUNNING"
   | "NETWORK_CAPTURE_FAILED"
   | "NETWORK_CAPTURE_NOT_RUNNING"
-  | "WAYFERN_152_REQUIRED"
+  | "BROWSER_UPDATE_REQUIRED"
   | "RECORDING_FAILED"
   | "LAUNCH_CONSENT_EXPIRED"
+  | "LAUNCH_CANCELLED"
+  | "EXTENSION_UPDATE_CHECK_FAILED"
+  | "EXTENSION_NOT_FROM_STORE"
+  | "EXTENSION_UPDATE_NEEDS_CONSENT"
+  | "PREVIEWS_NOT_ENTITLED"
+  | "BOOKMARKS_FILE_INVALID"
   | "VPN_WORKER_START_FAILED"
   | "EXIT_PROBE_FAILED"
   | "CAMOUFOX_REMOVED"
@@ -483,6 +555,13 @@ export interface BackendError {
   params?: Record<string, string>;
 }
 
+/** The local time a sync lease ends, e.g. "14:05". */
+export function leaseExpiryTime(expiresAt: string | undefined): string {
+  const date = expiresAt ? new Date(expiresAt) : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 /**
  * Try to parse a backend error string as a structured `{code, params}` payload.
  * Returns null if the string isn't structured (e.g. raw error from a command
@@ -490,6 +569,8 @@ export interface BackendError {
  */
 export function parseBackendError(err: unknown): BackendError | null {
   const raw = err instanceof Error ? err.message : String(err);
+  // The agent engine and run reports carry a bare code ("AGENT_BUSY").
+  if (/^[A-Z][A-Z0-9_]{2,63}$/.test(raw)) return { code: raw } as BackendError;
   // Some commands still put their own context before a coded error
   // ("Failed to load VPN config: {"code":...}"); the code is what counts.
   const start = raw.startsWith("{") ? 0 : raw.indexOf('{"code":');
@@ -559,6 +640,10 @@ export function translateBackendError(t: TFunction, err: unknown): string {
     }
     case "PROFILE_NOT_FOUND":
       return t("backendErrors.profileNotFound");
+    case "PROFILE_OTHER_OS":
+      return parsed.params?.os
+        ? t("crossOs.cannotLaunch", { os: remoteOsLabel(parsed.params.os) })
+        : t("crossOs.cannotLaunchUnknown");
     case "PROFILE_NOT_PROTECTED":
       return t("backendErrors.profileNotProtected");
     case "PROFILE_ALREADY_PROTECTED":
@@ -574,6 +659,14 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.urlSchemeNotAllowed");
     case "PROFILE_RUNNING":
       return t("backendErrors.profileRunning");
+    case "SITE_STORAGE_NOT_FOUND":
+      return t("backendErrors.siteStorageNotFound");
+    case "SITE_STORAGE_UNSAFE_PATH":
+      return t("backendErrors.siteStorageUnsafePath");
+    case "SITE_STORAGE_IO_FAILED":
+      return t("backendErrors.siteStorageIoFailed", {
+        detail: parsed.params?.detail ?? "",
+      });
     case "PROFILE_PAIRED_TWICE":
       return t("backendErrors.profilePairedTwice");
     case "PROFILE_EPHEMERAL":
@@ -613,6 +706,10 @@ export function translateBackendError(t: TFunction, err: unknown): string {
     case "PROXY_ROTATION_FAILED":
       return t("backendErrors.proxyRotationFailed", {
         status: parsed.params?.status ?? "",
+      });
+    case "BYPASS_RULE_INVALID":
+      return t("backendErrors.bypassRuleInvalid", {
+        rule: parsed.params?.rule ?? "",
       });
     case "START_URL_INVALID":
       return t("backendErrors.startUrlInvalid", {
@@ -820,6 +917,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.updateProfilesRunning");
     case "UPDATE_PREPARATION_FAILED":
       return t("backendErrors.updatePreparationFailed");
+    case "PORTABLE_UPDATE_FAILED":
+      return t("backendErrors.portableUpdateFailed");
     case "PROFILE_NAME_EXISTS":
       return t("backendErrors.profileNameExists", {
         name: parsed.params?.name ?? "",
@@ -1007,6 +1106,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.cloudUnreachable");
     case "CLOUD_REQUEST_FAILED":
       return t("backendErrors.cloudRequestFailed");
+    case "CLOUD_BROWSER_UPDATING":
+      return t("backendErrors.cloudBrowserUpdating");
     case "REMOTE_RATE_LIMITED":
       return t("backendErrors.remoteRateLimited");
     case "REMOTE_NO_CAPACITY": {
@@ -1091,6 +1192,13 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       });
     case "PROFILE_LOCKED_ELSEWHERE":
       return t("backendErrors.profileLockedElsewhere");
+    case "PROFILE_LEASE_HELD":
+      return t("backendErrors.profileLeaseHeld", {
+        device: parsed.params?.device ?? "",
+        time: leaseExpiryTime(parsed.params?.expiresAt),
+      });
+    case "PROFILE_STILL_SYNCING":
+      return t("backendErrors.profileStillSyncing");
     case "PROFILE_LOCK_UNAVAILABLE":
       return t("backendErrors.profileLockUnavailable");
     case "NOT_TEAM_MEMBER":
@@ -1148,6 +1256,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.cookieBotProxyKindUnsupported", {
         kind: parsed.params?.kind ?? "",
       });
+    case "COOKIE_BOT_CUSTOM_DNS_UNSUPPORTED":
+      return t("backendErrors.cookieBotCustomDnsUnsupported");
     case "COOKIE_BOT_TOUCH_FINGERPRINT_UNSUPPORTED":
       return t("backendErrors.cookieBotTouchFingerprintUnsupported");
     case "RECIPES_NOT_ENTITLED":
@@ -1178,6 +1288,111 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       });
     case "AGENT_SESSION_NOT_FOUND":
       return t("backendErrors.agentSessionNotFound");
+    case "AGENT_NOT_ENTITLED":
+    case "AGENT_NOT_ENABLED":
+      return t("backendErrors.agentNotEntitled");
+    case "DESKTOP_OFFLINE":
+      return t("backendErrors.desktopOffline");
+    case "DESKTOP_REFUSED":
+      return t("backendErrors.desktopRefused");
+    case "RUN_LOST":
+      return t("backendErrors.runLost");
+    case "NO_CREDITS":
+      return t("backendErrors.noCredits");
+    case "AGENT_PLAN_REQUIRED":
+      return t("backendErrors.agentPlanRequired");
+    case "TASK_BUDGET":
+      return t("backendErrors.taskBudget");
+    case "AGENT_UNSUPPORTED":
+      return t("backendErrors.agentUnsupported");
+    case "AGENT_BUSY":
+      return t("backendErrors.agentBusy");
+    case "AGENT_TOKEN_REQUIRED":
+      return t("backendErrors.agentTokenRequired");
+    case "AGENT_ENGINE_FAILED":
+    case "AGENT_INVALID_PARAMS":
+      return t("backendErrors.agentEngineFailed");
+    case "AGENT_API_BASE_REFUSED":
+      return t("backendErrors.agentUnsupported");
+    case "AGENT_TASK_UNKNOWN":
+    case "AGENT_TASK_ENDED":
+      return t("backendErrors.agentTaskEnded");
+    case "AGENT_ENGINE_RESTARTED":
+      return t("backendErrors.agentEngineRestarted");
+    case "AGENT_APPROVAL_UNKNOWN":
+      return t("backendErrors.agentApprovalClosed");
+    case "AGENT_BROWSER_UNREACHABLE":
+      return t("backendErrors.agentBrowserUnreachable");
+    case "AGENT_BROWSER_CLOSED":
+      return t("backendErrors.agentBrowserClosed");
+    case "AGENT_TASK_SILENT":
+      return t("backendErrors.agentTaskSilent");
+    case "AGENT_PROMPT_EMPTY":
+      return t("backendErrors.agentPromptEmpty");
+    case "AGENT_START_URL_INVALID":
+      return t("backendErrors.agentStartUrlInvalid");
+    case "AGENT_ROUTINE_INVALID":
+      return t("backendErrors.agentRoutineInvalid");
+    case "AGENT_ROUTINE_NOT_FOUND":
+      return t("backendErrors.agentRoutineNotFound");
+    case "AGENT_ROUTINE_LIMIT":
+      return t("backendErrors.agentRoutineLimit");
+    case "AGENT_SCHEDULE_TOO_OFTEN":
+      return t("backendErrors.agentScheduleTooOften");
+    case "AGENT_NO_PROFILES":
+      return t("backendErrors.agentNoProfiles");
+    case "AGENT_TOO_MANY_PROFILES":
+      return t("backendErrors.agentTooManyProfiles", {
+        max: parsed.params?.max ?? "500",
+      });
+    case "AGENT_TASK_NOT_FOUND":
+      return t("backendErrors.agentTaskNotFound");
+    case "AGENT_BATCH_NOT_FOUND":
+      return t("backendErrors.agentBatchNotFound");
+    case "AGENT_ACTION_INVALID":
+      return t("backendErrors.agentActionInvalid");
+    case "AGENT_CHAT_NOT_FOUND":
+      return t("backendErrors.agentChatNotFound");
+    case "AGENT_COLUMN_DUPLICATE":
+      return t("backendErrors.agentColumnDuplicate");
+    case "AGENT_EXPORT_FAILED":
+      return t("backendErrors.agentExportFailed");
+    case "AGENT_SETTINGS_NOT_SAVED":
+      return t("backendErrors.agentSettingsNotSaved");
+    case "AGENT_MEMORY_UNREADABLE":
+      return t("backendErrors.agentMemoryUnreadable");
+    case "AGENT_NOTE_NOT_FOUND":
+      return t("backendErrors.agentNoteNotFound");
+    case "AGENT_PLAYBOOK_INVALID":
+      return t("backendErrors.agentPlaybookInvalid");
+    case "AGENT_PLAYBOOK_READ_ONLY":
+      return t("backendErrors.agentPlaybookReadOnly");
+    case "AGENT_PLAYBOOK_NOT_FOUND":
+      return t("backendErrors.agentPlaybookNotFound");
+    case "AGENT_PLAYBOOK_LIMIT":
+      return t("backendErrors.agentPlaybookLimit");
+    case "AGENT_PLAYBOOK_SITE_INVALID":
+      return t("backendErrors.agentPlaybookSiteInvalid");
+    case "AGENT_SUBSCRIPTION_INVALID":
+      return t("backendErrors.agentSubscriptionInvalid");
+    case "AGENT_SUBSCRIPTION_URL_INVALID":
+      return t("backendErrors.agentSubscriptionUrlInvalid");
+    case "AGENT_SUBSCRIPTION_NOT_FOUND":
+      return t("backendErrors.agentSubscriptionNotFound");
+    case "AGENT_SUBSCRIPTION_LIMIT":
+      return t("backendErrors.agentSubscriptionLimit");
+    case "AGENT_INTEGRATIONS_NOT_ENTITLED":
+      return t("backendErrors.agentIntegrationsNotEntitled");
+    case "AGENT_FIELD_INVALID":
+      return t("backendErrors.agentFieldInvalid");
+    case "AGENT_HOOK_NOT_FOUND":
+      return t("backendErrors.agentHookNotFound");
+    case "AGENT_HOOK_BUSY":
+      return t("backendErrors.agentHookBusy");
+    case "AGENT_ROUTINE_DISABLED":
+      return t("backendErrors.agentRoutineDisabled");
+    case "AGENT_ACTION_CAP":
+      return t("backendErrors.agentActionCap");
     case "FEEDBACK_MESSAGE_EMPTY":
       return t("backendErrors.feedbackMessageEmpty");
     case "FEEDBACK_MESSAGE_TOO_LONG":
@@ -1213,6 +1428,10 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.wayfernCrossOsRequiresPlan", {
         detail: remoteOsLabel(parsed.params?.detail ?? ""),
       });
+    case "WAYFERN_CROSS_OS_PRIMARY_DEVICE":
+      return t("backendErrors.wayfernCrossOsPrimaryDevice", {
+        detail: remoteOsLabel(parsed.params?.detail ?? ""),
+      });
     case "WAYFERN_IDENTITY_REFUSED":
       return t("backendErrors.wayfernIdentityRefused", {
         detail: parsed.params?.detail ?? "",
@@ -1233,7 +1452,6 @@ export function translateBackendError(t: TFunction, err: unknown): string {
         10,
       );
       return t("backendErrors.profileGenerationLimitReached", {
-        limit: parsed.params?.limit ?? "",
         minutes: Number.isFinite(seconds)
           ? Math.max(1, Math.ceil(seconds / 60))
           : 60,
@@ -1243,6 +1461,14 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.wayfernBrowserBusy");
     case "WAYFERN_BROWSER_EXITED":
       return t("backendErrors.wayfernBrowserExited", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "WAYFERN_SCREEN_NOT_OFFERED":
+      return t("backendErrors.wayfernScreenNotOffered");
+    case "WAYFERN_SCREEN_NOT_FOUND":
+      return t("backendErrors.wayfernScreenNotFound");
+    case "WAYFERN_SCREEN_OPTIONS_FAILED":
+      return t("backendErrors.wayfernScreenOptionsFailed", {
         detail: parsed.params?.detail ?? "",
       });
     case "PROFILE_EXPORT_FAILED":
@@ -1269,12 +1495,26 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       });
     case "NETWORK_CAPTURE_NOT_RUNNING":
       return t("backendErrors.networkCaptureNotRunning");
-    case "WAYFERN_152_REQUIRED":
-      return t("backendErrors.wayfern152Required");
+    case "BROWSER_UPDATE_REQUIRED":
+      return t("backendErrors.browserUpdateRequired");
     case "RECORDING_FAILED":
       return t("backendErrors.recordingFailed", {
         detail: parsed.params?.detail ?? "",
       });
+    case "LAUNCH_CANCELLED":
+      return t("backendErrors.launchCancelled");
+    case "EXTENSION_UPDATE_CHECK_FAILED":
+      return t("backendErrors.extensionUpdateCheckFailed");
+    case "EXTENSION_NOT_FROM_STORE":
+      return t("backendErrors.extensionNotFromStore");
+    case "EXTENSION_UPDATE_NEEDS_CONSENT":
+      return t("backendErrors.extensionUpdateNeedsConsent", {
+        permissions: parsed.params?.permissions ?? "",
+      });
+    case "PREVIEWS_NOT_ENTITLED":
+      return t("backendErrors.previewsNotEntitled");
+    case "BOOKMARKS_FILE_INVALID":
+      return t("backendErrors.bookmarksFileInvalid");
     case "LAUNCH_CONSENT_EXPIRED":
       return t("backendErrors.launchConsentExpired");
     case "VPN_WORKER_START_FAILED":

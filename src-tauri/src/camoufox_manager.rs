@@ -701,9 +701,9 @@ impl CamoufoxManager {
     &self,
     target_path: &std::path::Path,
   ) -> Option<(u32, String, Option<u16>)> {
-    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    use sysinfo::{ProcessRefreshKind, RefreshKind};
 
-    let system = System::new_with_specifics(
+    let system = crate::proxy_storage::process_table(
       RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
     );
 
@@ -811,9 +811,9 @@ impl CamoufoxManager {
   /// Check if a Camoufox server is running with the given process ID
   async fn is_server_running(&self, process_id: u32) -> bool {
     // Check if the process is still running
-    use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
+    use sysinfo::{Pid, ProcessRefreshKind, RefreshKind};
 
-    let system = System::new_with_specifics(
+    let system = crate::proxy_storage::process_table(
       RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
     );
     if let Some(process) = system.process(Pid::from(process_id as usize)) {

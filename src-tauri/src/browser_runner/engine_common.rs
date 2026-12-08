@@ -82,7 +82,9 @@ pub(super) async fn exit_ip(profile: &BrowserProfile, local_proxy_url: &str) -> 
 }
 
 pub(super) fn process_is_gone(pid: u32) -> bool {
-  let system = sysinfo::System::new_all();
+  let system = crate::proxy_storage::process_table(
+    sysinfo::RefreshKind::nothing().with_processes(sysinfo::ProcessRefreshKind::nothing()),
+  );
   system.process(sysinfo::Pid::from(pid as usize)).is_none()
 }
 
@@ -118,6 +120,7 @@ impl BrowserRunner {
     profile.process_id = Some(process_id);
     profile.last_launch = Some(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
     self.save_process_info(profile)?;
+    crate::profile::activity::launched(&profile.id.to_string());
     let _ = crate::tag_manager::TAG_MANAGER.lock().map(|tm| {
       let _ = tm.rebuild_from_profiles(&self.profile_manager.list_profiles().unwrap_or_default());
     });
@@ -187,6 +190,7 @@ impl BrowserRunner {
       log::warn!("Warning: Failed to emit profile update event: {e}");
     }
     emit_running_changed(&updated_profile, false);
+    crate::profile::activity::stopped(&updated_profile.id.to_string());
 
     if profile.password_protected {
       crate::profile::password::complete_after_quit_and_wait(profile).await;

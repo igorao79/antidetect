@@ -1,5 +1,3 @@
-"use client";
-
 import { motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +10,7 @@ import {
   LuEllipsis,
   LuInfo,
   LuKeyboard,
+  LuLayoutGrid,
   LuLightbulb,
   LuMessageSquareHeart,
   LuPlug,
@@ -24,7 +23,7 @@ import {
   LuWifi,
 } from "react-icons/lu";
 import { useMotionAllowed } from "@/hooks/use-motion-allowed";
-import { CLOUD_ONLY_PAGES, DONUT_CLOUD } from "@/lib/cloud-only-pages";
+import { CLOUD_ONLY_PAGES, DONUT_CLOUD, WAYFERN } from "@/lib/cloud-only-pages";
 import { type CoachAnchorId, tipAnchor } from "@/lib/coach-mark";
 import { launchDonutClone } from "@/lib/donut-physics";
 import { FOLDED_PAGES, railPageOf } from "@/lib/folded-pages";
@@ -55,6 +54,7 @@ export type AppPage =
   | "workspace"
   | "import"
   | "shortcuts"
+  | "previews"
   | "trash";
 
 const CLICK_THRESHOLD = 5;
@@ -247,6 +247,7 @@ export const PAGE_ICONS: Record<AppPage, PageIcon> = {
   workspace: LuServer,
   import: LuDownload,
   shortcuts: LuKeyboard,
+  previews: LuLayoutGrid,
   trash: LuTrash2,
   settings: LuSettings,
 };
@@ -265,6 +266,7 @@ const PAGE_ORDER: AppPage[] = [
   "account",
   "import",
   "shortcuts",
+  "previews",
   "trash",
   "settings",
 ];
@@ -300,9 +302,10 @@ interface RailNavProps {
 const BADGE_SPRING = { type: "spring" as const, stiffness: 600, damping: 26 };
 
 /** One destination: a square icon in the rail, an icon and its name in the
- *  sidebar (fork). */
+ *  sidebar (fork). Under 460 px of height (the minimum window is 400) the
+ *  rail packs tighter, so every item stays on screen. */
 export const RAIL_BUTTON = cn(
-  "relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-md transition-colors duration-100 lg:flex lg:h-8 lg:w-full lg:items-center lg:justify-start lg:gap-2.5 lg:px-2.5",
+  "relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-md transition-colors duration-100 lg:flex lg:h-8 lg:w-full lg:items-center lg:justify-start lg:gap-2.5 lg:px-2.5 max-lg:[@media(max-height:460px)]:size-6",
   FOCUS_RING,
 );
 
@@ -325,7 +328,7 @@ function ActivePill() {
       layoutId={animate ? "rail-active-pill" : undefined}
       transition={animate ? MOTION_SPRING_POSITION : { duration: 0 }}
       data-slot="rail-active-pill"
-      className="absolute inset-0 rounded-md bg-foreground/8"
+      className="pointer-events-none absolute inset-0 rounded-md bg-foreground/8"
     >
       <span className="absolute inset-y-1.5 left-[-7px] w-[2px] rounded-full bg-primary lg:inset-y-2 lg:left-[-8px] lg:w-[3px]" />
     </motion.span>
@@ -454,7 +457,7 @@ interface MoreMenuItem {
   slot?: string;
 }
 
-const MORE_PAGES: Array<MoreMenuItem & { page: AppPage }> = [
+const ALL_MORE_PAGES: Array<MoreMenuItem & { page: AppPage }> = [
   {
     id: "import",
     page: "import",
@@ -470,6 +473,13 @@ const MORE_PAGES: Array<MoreMenuItem & { page: AppPage }> = [
     hintKey: "rail.more.keyboardShortcutsHint",
   },
   {
+    id: "previews",
+    page: "previews",
+    Icon: PAGE_ICONS.previews,
+    labelKey: "rail.more.previews",
+    hintKey: "rail.more.previewsHint",
+  },
+  {
     id: "trash",
     page: "trash",
     Icon: PAGE_ICONS.trash,
@@ -477,6 +487,12 @@ const MORE_PAGES: Array<MoreMenuItem & { page: AppPage }> = [
     hintKey: "rail.more.trashHint",
   },
 ];
+
+/** Live previews are pictures taken over DevTools, which only Wayfern speaks
+ *  (Camoufox has WebDriver BiDi), so the fork leaves the page out with it. */
+const MORE_PAGES = ALL_MORE_PAGES.filter(
+  (item) => WAYFERN || item.page !== "previews",
+);
 
 const MORE_ITEM_CLASS =
   "gap-2 px-2 py-1.5 focus:bg-foreground/5 focus:text-foreground";
@@ -543,7 +559,7 @@ export function RailNav({
   return (
     // A rail of icons in a narrow window; from 1024px it opens into a sidebar
     // that names every destination (fork).
-    <nav className="relative flex w-10 shrink-0 flex-col items-center gap-1 border-r border-border bg-sidebar py-2 lg:w-52 lg:items-stretch lg:px-2 lg:py-3">
+    <nav className="relative flex w-10 shrink-0 flex-col items-center gap-1 border-r border-border bg-sidebar py-2 lg:w-52 lg:items-stretch lg:px-2 lg:py-3 [@media(max-height:460px)]:gap-0.5 [@media(max-height:460px)]:py-1">
       <div className="flex shrink-0 items-center gap-2 lg:px-1">
         {!isHidden ? (
           <button
@@ -551,7 +567,7 @@ export function RailNav({
             type="button"
             aria-label={t("header.donutLogo")}
             className={cn(
-              "grid size-7 shrink-0 cursor-pointer place-items-center rounded-md bg-transparent text-primary-text select-none",
+              "grid size-7 shrink-0 cursor-pointer place-items-center rounded-md bg-transparent text-primary-text select-none [@media(max-height:460px)]:size-6",
               FOCUS_RING,
             )}
             onClick={handleClick}
@@ -592,7 +608,7 @@ export function RailNav({
             </span>
           </button>
         ) : (
-          <div className="size-7 shrink-0" />
+          <div className="size-7 shrink-0 [@media(max-height:460px)]:size-6" />
         )}
         <span
           aria-hidden="true"
@@ -602,9 +618,9 @@ export function RailNav({
         </span>
       </div>
 
-      <div className="my-1 h-px w-5 shrink-0 bg-border lg:my-2 lg:w-auto" />
+      <div className="my-1 h-px w-5 shrink-0 bg-border lg:my-2 lg:w-auto [@media(max-height:460px)]:my-0.5" />
 
-      <div className="flex min-h-0 w-full scrollbar-none flex-col items-center gap-1 overflow-y-auto [-ms-overflow-style:none] lg:items-stretch lg:overflow-visible [&::-webkit-scrollbar]:hidden">
+      <div className="flex min-h-0 w-full scrollbar-none flex-col items-center gap-1 overflow-y-auto [-ms-overflow-style:none] lg:items-stretch lg:overflow-visible [&::-webkit-scrollbar]:hidden [@media(max-height:460px)]:gap-0.5">
         {TOP_ITEMS.map(({ page, labelKey, anchor }) => {
           const Icon = PAGE_ICONS[page];
           const active =

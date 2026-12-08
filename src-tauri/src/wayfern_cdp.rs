@@ -1,6 +1,4 @@
-//! Typed wrappers over the Wayfern 152 automation surface.
-//!
-//! Wayfern 152 answers four things an older build cannot: a native page
+//! Typed wrappers over the Wayfern automation surface: a native page
 //! perception snapshot (`Wayfern.capturePagePerception`), a locator resolver
 //! that refuses to guess (`Wayfern.resolveLocator`), structured extraction
 //! (`Wayfern.extractStructured`) and an element picker driven by the user's own
@@ -14,12 +12,8 @@
 //! from the session's own frame and `surface` is never sent. The browser-target
 //! form, which needs `surface`, is deliberately not used: it would mean a second
 //! connection model for one feature.
-//!
-//! Nothing in this module decides WHICH engine a profile gets. That is
-//! [`Engine::for_version`], read from the profile at the point of use, and the
-//! pre-152 fallbacks live with the tools that own them.
 
-use crate::cdp_target::{CdpConnection, CdpError, CdpTarget};
+use crate::cdp_target::{self, CdpError, CdpTarget, PooledConnection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
@@ -62,28 +56,15 @@ const MIN_PERCEPTION_BYTE_CAP: u64 = 1024;
 pub enum Engine {
   /// The browser's native domains: no script in the page, real input path.
   Wayfern,
-  /// The script-and-`Input.dispatch*` path an older Wayfern is driven with.
+  /// The page's own DOM, when the browser's answer is incomplete.
   Fallback,
 }
 
 impl Engine {
-  /// The engine a profile on `version` gets, read at the point of use.
-  pub fn for_version(version: &str) -> Self {
-    if crate::wayfern_manager::supports_wayfern_152(version) {
-      Self::Wayfern
-    } else {
-      Self::Fallback
-    }
-  }
-
   /// Serde default for results the browser produced: they are, by definition,
   /// the native engine's.
   fn wayfern() -> Self {
     Self::Wayfern
-  }
-
-  pub fn is_wayfern(self) -> bool {
-    self == Self::Wayfern
   }
 }
 
@@ -595,28 +576,24 @@ pub struct PickedElement {
 
 /// One open page session, with command ids handed out in order.
 ///
-/// [`CdpConnection`] leaves id allocation to its caller because the one-shot
-/// runners in `cdp_target` never send more than three commands. A gesture here
-/// sends five or more on one socket, and a reply matched to the wrong id is a
-/// silent wrong answer, so the ids are owned in one place.
+/// A gesture sends five or more commands on one socket, and a reply matched to
+/// the wrong id is a silent wrong answer, so the socket hands out the ids. The
+/// socket is the page's pooled one ([`cdp_target::lease`]): the page stays the
+/// one the agent drives between its commands.
 pub struct WayfernSession {
-  connection: CdpConnection,
-  next_id: u64,
+  socket: PooledConnection,
 }
 
 impl WayfernSession {
   /// Open a page session on `target`.
   pub async fn open(target: &CdpTarget) -> Result<Self, WayfernError> {
     Ok(Self {
-      connection: target.connect().await?,
-      next_id: 1,
+      socket: cdp_target::lease(target).await?,
     })
   }
 
   fn allocate_id(&mut self) -> u64 {
-    let id = self.next_id;
-    self.next_id += 1;
-    id
+    self.socket.allocate_id()
   }
 
   /// Send `method` without waiting for its reply: for a command that only
@@ -625,7 +602,11 @@ impl WayfernSession {
   /// message that is not awaited.
   pub async fn send(&mut self, method: &str, params: Value) -> Result<u64, WayfernError> {
     let id = self.allocate_id();
-    self.connection.send_command(id, method, params).await?;
+    self
+      .socket
+      .connection
+      .send_command(id, method, params)
+      .await?;
     Ok(id)
   }
 
@@ -644,8 +625,12 @@ impl WayfernSession {
     timeout: Duration,
   ) -> Result<Value, WayfernError> {
     let id = self.allocate_id();
-    self.connection.send_command(id, method, params).await?;
-    Ok(self.connection.await_reply(id, timeout).await?)
+    self
+      .socket
+      .connection
+      .send_command(id, method, params)
+      .await?;
+    Ok(self.socket.connection.await_reply(id, timeout).await?)
   }
 
   /// Send an action that may navigate (a click), then wait as long as the
@@ -667,7 +652,11 @@ impl WayfernSession {
       .ok()
       .and_then(|tree| main_frame_of(&tree));
     let id = self.allocate_id();
-    self.connection.send_command(id, method, params).await?;
+    self
+      .socket
+      .connection
+      .send_command(id, method, params)
+      .await?;
 
     let deadline = tokio::time::Instant::now() + timeout;
     let mut watch = NavigationWatch::new(main_frame, false);
@@ -679,7 +668,9 @@ impl WayfernSession {
         break;
       }
       let text =
-        match tokio::time::timeout_at(watch.wake_at(deadline), self.connection.next_text()).await {
+        match tokio::time::timeout_at(watch.wake_at(deadline), self.socket.connection.next_text())
+          .await
+        {
           Ok(Some(Ok(text))) => text,
           Ok(Some(Err(e))) => {
             if reply.is_none() {
@@ -691,6 +682,7 @@ impl WayfernSession {
             if reply.is_none() {
               return Err(
                 self
+                  .socket
                   .connection
                   .closed_error("no response received from CDP")
                   .into(),
@@ -705,7 +697,7 @@ impl WayfernSession {
       let message: Value = serde_json::from_str(&text).unwrap_or_default();
       if message.get("id") == Some(&Value::from(id)) {
         if let Some(error) = message.get("error") {
-          return Err(CdpError::Protocol(error.to_string()).into());
+          return Err(self.socket.connection.reply_error(error).into());
         }
         reply = Some(
           message
@@ -743,12 +735,13 @@ impl WayfernSession {
       if remaining.is_zero() {
         return Ok(None);
       }
-      let text = match tokio::time::timeout(remaining, self.connection.next_text()).await {
+      let text = match tokio::time::timeout(remaining, self.socket.connection.next_text()).await {
         Ok(Some(Ok(text))) => text,
         Ok(Some(Err(e))) => return Err(e.into()),
         Ok(None) => {
           return Err(
             self
+              .socket
               .connection
               .closed_error("the browser closed the session while an event was awaited")
               .into(),
@@ -770,9 +763,9 @@ impl WayfernSession {
     }
   }
 
-  /// Hang up politely.
+  /// Done with the session: the socket goes back to the pool, or hangs up.
   pub async fn close(self) {
-    self.connection.close().await;
+    cdp_target::give_back(self.socket).await;
   }
 }
 
@@ -1291,6 +1284,37 @@ pub mod vellum {
       .map_err(|e| WayfernError::Malformed(format!("Vellum.inscribe: {e}")))
   }
 
+  /// Press `button` (left by default) where the pointer is and keep it down.
+  /// Glides made while it is down carry it.
+  pub async fn clasp(
+    session: &mut WayfernSession,
+    pointer: &VellumPointer,
+    button: Option<&str>,
+  ) -> Result<(), WayfernError> {
+    let mut params = serde_json::json!({ "pointer": pointer.id });
+    if let Some(button) = button {
+      params["button"] = Value::from(button);
+    }
+    session.call("Vellum.clasp", params).await.map(|_| ())
+  }
+
+  /// Let go of the held button where the pointer is, then wait up to
+  /// `load_timeout` for a page load. Returns whether a load was seen.
+  pub async fn unclasp_awaiting_load(
+    session: &mut WayfernSession,
+    pointer: &VellumPointer,
+    load_timeout: Duration,
+  ) -> Result<bool, WayfernError> {
+    let (_, navigated) = session
+      .call_then_await_navigation(
+        "Vellum.unclasp",
+        serde_json::json!({ "pointer": pointer.id }),
+        load_timeout,
+      )
+      .await?;
+    Ok(navigated)
+  }
+
   /// Destroy the pointer.
   pub async fn release(
     session: &mut WayfernSession,
@@ -1405,6 +1429,12 @@ pub(crate) mod test_support {
     CrowdedPerception,
     /// The page resets the field after typing: it reads back empty.
     TypingLost,
+    /// A background tab whose page loaded there: `Vellum.inscribe` reports
+    /// every key and none arrives; key events arrive.
+    BackgroundTab,
+    /// `Vellum.inscribe` answers that the keys did not reach the page, as a
+    /// browser does that checks; key events arrive.
+    KeysRefused,
     /// The field never takes the focus.
     FieldUnfocusable,
     /// The node has no box: the page aims at nothing and the DOM has no quads.
@@ -1524,9 +1554,14 @@ pub(crate) mod test_support {
                 }
                 ok(serde_json::json!({ "dwellMs": 71.0 }))
               }
+              "Vellum.inscribe" if behaviour == Fake::KeysRefused => {
+                error("Keys did not reach the page: the page has not painted yet")
+              }
               "Vellum.inscribe" => {
                 let text = params.get("text").and_then(Value::as_str).unwrap_or("");
-                typed.lock().unwrap().push_str(text);
+                if behaviour != Fake::BackgroundTab {
+                  typed.lock().unwrap().push_str(text);
+                }
                 ok(serde_json::json!({
                   "characters": text.chars().count(), "corrections": 1, "durationMs": 900.0
                 }))
@@ -1571,6 +1606,7 @@ pub(crate) mod test_support {
                 }
                 ok(serde_json::json!({}))
               }
+              "Vellum.clasp" | "Vellum.unclasp" => ok(serde_json::json!({})),
               "Vellum.release"
               | "Page.enable"
               | "Page.disable"
@@ -1677,7 +1713,8 @@ pub(crate) mod test_support {
                       typed.lock().unwrap().clone()
                     };
                     serde_json::json!({
-                      "kind": "value", "type": "text", "value": value, "secret": false, "focusMoved": false
+                      "kind": "value", "type": "text", "value": value, "secret": false, "focusMoved": false,
+                      "hidden": behaviour == Fake::BackgroundTab
                     })
                   }
                   _ => Value::Bool(true),
@@ -1801,14 +1838,7 @@ mod tests {
   use super::*;
 
   #[test]
-  fn the_engine_follows_the_profile_version() {
-    // An older build takes the fallback path; a 152 or newer one takes the
-    // native domains. An unparsable version takes the older path, which is
-    // the one that cannot be refused by the browser.
-    assert_eq!(Engine::for_version("151.0.7922.76"), Engine::Fallback);
-    assert_eq!(Engine::for_version("152.0.7977.64"), Engine::Wayfern);
-    assert_eq!(Engine::for_version("153.0.1.1"), Engine::Wayfern);
-    assert_eq!(Engine::for_version("garbage"), Engine::Fallback);
+  fn the_engine_is_named_on_the_wire() {
     assert_eq!(
       serde_json::to_value(Engine::Wayfern).unwrap(),
       Value::from("wayfern")

@@ -1,5 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { listen } from "@tauri-apps/api/event";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
+import {
+  type CheckFacts,
+  checkFacts,
+  keepSameFacts,
+  throttledSubscribe,
+} from "@/lib/entity-checks";
 import {
   diagnoseRouteFailure,
   type RouteDiagnosis,
@@ -11,8 +24,8 @@ import type { ProxyCheckResult, StoredProxy } from "@/types";
  *
  * The profile table renders a check button per row, so two profiles on the
  * same proxy are two buttons. A check run from one row is a fact about the
- * proxy, not the row, and the other row must show it too; the backend cache
- * is only re-read on mount, so it cannot carry that update by itself.
+ * proxy, not the row, and the other row must show it too. The backend cache
+ * is read on mount and again when the backend saves a check it ran itself.
  */
 export interface ProxyCheckEntry {
   /** The route the receipt and the in-flight check belong to. */
@@ -35,8 +48,59 @@ const IDLE: ProxyCheckEntry = {
 
 const entries = new Map<string, ProxyCheckEntry>();
 const listeners = new Map<string, Set<() => void>>();
+/** Told about every receipt; `version` counts them. */
+const anyListeners = new Set<() => void>();
+let version = 0;
 /** Cache reads in flight, keyed by route, so N rows cost one invoke. */
 const cacheReads = new Map<string, Promise<void>>();
+/** The route each proxy was last shown with, where a saved check goes. */
+const routes = new Map<string, string>();
+/** Checks saved per proxy; only the read after the newest one publishes. */
+const savedChecks = new Map<string, number>();
+let watchingSaves = false;
+
+/**
+ * A check the backend saved (the API, an agent, a launch): read its receipt
+ * again. A check this store runs publishes its own result.
+ */
+function onCheckSaved(proxyId: string) {
+  const routeKey = routes.get(proxyId);
+  if (!routeKey || entries.get(proxyId)?.checking) return;
+  const saved = nextSave(proxyId);
+  invoke<ProxyCheckResult | null>("get_cached_proxy_check", { proxyId })
+    .then((result) => {
+      const current = entries.get(proxyId);
+      if (savedChecks.get(proxyId) !== saved || current?.checking) return;
+      // A failed receipt keeps the words of the failure this store saw.
+      const kept =
+        !result?.is_valid && current?.routeKey === routeKey ? current : null;
+      publish(proxyId, {
+        routeKey,
+        result,
+        checking: false,
+        failure: kept?.failure ?? null,
+        diagnosis: kept?.diagnosis ?? null,
+      });
+    })
+    .catch(() => {});
+}
+
+/** Counts a saved check; reads of the receipt from before it are dropped. */
+function nextSave(proxyId: string): number {
+  const saved = (savedChecks.get(proxyId) ?? 0) + 1;
+  savedChecks.set(proxyId, saved);
+  return saved;
+}
+
+function watchSavedChecks() {
+  if (watchingSaves) return;
+  watchingSaves = true;
+  listen<string>("proxy-check-saved", (event) =>
+    onCheckSaved(event.payload),
+  ).catch(() => {
+    watchingSaves = false;
+  });
+}
 
 /** Credentials and the endpoint decide whether an old receipt still applies. */
 export function proxyRouteKey(proxy: StoredProxy): string {
@@ -45,7 +109,91 @@ export function proxyRouteKey(proxy: StoredProxy): string {
 
 function publish(proxyId: string, next: ProxyCheckEntry) {
   entries.set(proxyId, next);
+  version += 1;
   for (const listener of listeners.get(proxyId) ?? []) listener();
+  for (const listener of anyListeners) listener();
+}
+
+function subscribeAny(listener: () => void) {
+  watchSavedChecks();
+  anyListeners.add(listener);
+  return () => {
+    anyListeners.delete(listener);
+  };
+}
+
+const readVersion = () => version;
+
+/** Proxy id to the ISO code of the exit its last good check found. */
+function exitCountries(
+  proxies: readonly StoredProxy[],
+  _version: number,
+): ReadonlyMap<string, string> {
+  const countries = new Map<string, string>();
+  for (const proxy of proxies) {
+    const entry = entries.get(proxy.id);
+    const checked =
+      entry?.routeKey === proxyRouteKey(proxy) && entry.result?.is_valid
+        ? entry.result.country_code
+        : undefined;
+    const code = checked ?? proxy.geo_country;
+    if (code) countries.set(proxy.id, code.toUpperCase());
+  }
+  return countries;
+}
+
+/**
+ * The exit country of every proxy, from its last check; a cloud location
+ * proxy names its own. Reads each proxy's cached receipt once.
+ */
+export function useProxyCountries(
+  proxies: readonly StoredProxy[],
+): ReadonlyMap<string, string> {
+  const seen = useSyncExternalStore(subscribeAny, readVersion, readVersion);
+  useEffect(() => {
+    for (const proxy of proxies)
+      void loadCached(proxy.id, proxyRouteKey(proxy));
+  }, [proxies]);
+  return useMemo(() => exitCountries(proxies, seen), [proxies, seen]);
+}
+
+function proxyFacts(
+  proxies: readonly StoredProxy[],
+  _version: number,
+): Map<string, CheckFacts> {
+  const facts = new Map<string, CheckFacts>();
+  for (const proxy of proxies) {
+    const entry = entries.get(proxy.id);
+    facts.set(
+      proxy.id,
+      checkFacts(
+        entry?.routeKey === proxyRouteKey(proxy) ? entry.result : null,
+      ),
+    );
+  }
+  return facts;
+}
+
+/** A bulk check publishes hundreds of results; the filters hear a few. */
+const subscribeFacts = throttledSubscribe(subscribeAny, 1000);
+
+/**
+ * What the last check of each proxy found, for the table's filters. Reads
+ * the saved receipt of every proxy, shown or not.
+ */
+export function useProxyCheckFacts(
+  proxies: readonly StoredProxy[],
+): ReadonlyMap<string, CheckFacts> {
+  const seen = useSyncExternalStore(subscribeFacts, readVersion, readVersion);
+  useEffect(() => {
+    for (const proxy of proxies)
+      void loadCached(proxy.id, proxyRouteKey(proxy));
+  }, [proxies]);
+  const last = useRef<ReadonlyMap<string, CheckFacts>>(new Map());
+  return useMemo(() => {
+    last.current = keepSameFacts(last.current, proxyFacts(proxies, seen));
+    return last.current;
+  }, [proxies, seen]);
 }
 
 function entryFor(proxyId: string, routeKey: string): ProxyCheckEntry {
@@ -54,6 +202,7 @@ function entryFor(proxyId: string, routeKey: string): ProxyCheckEntry {
 }
 
 function subscribe(proxyId: string, listener: () => void) {
+  watchSavedChecks();
   const set = listeners.get(proxyId) ?? new Set();
   set.add(listener);
   listeners.set(proxyId, set);
@@ -64,6 +213,7 @@ function subscribe(proxyId: string, listener: () => void) {
 }
 
 async function loadCached(proxyId: string, routeKey: string) {
+  routes.set(proxyId, routeKey);
   const known = entries.get(proxyId);
   if (known?.routeKey === routeKey) return;
   const pending = cacheReads.get(routeKey);
@@ -114,6 +264,7 @@ export async function runProxyCheck(
       proxyId: proxy.id,
       proxySettings: proxy.proxy_settings,
     });
+    nextSave(proxy.id);
     publish(proxy.id, {
       routeKey,
       result,
@@ -123,6 +274,7 @@ export async function runProxyCheck(
     });
     return result;
   } catch (error) {
+    nextSave(proxy.id);
     publish(proxy.id, {
       routeKey,
       result: {

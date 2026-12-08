@@ -1,5 +1,3 @@
-"use client";
-
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -179,6 +177,15 @@ export function ShortcutsPage({
     keys: shortcutKeys(s),
     mods: { mod: !!s.mod, shift: !!s.shift, alt: !!s.alt },
   });
+  // Alt+Shift+Arrow on a focused group tab or table row moves it one place.
+  const arrow = (glyph: string): KeyToken => ({ glyph, name: null });
+  const reorderRow = (id: string, keys: KeyToken[]): Row => ({
+    id,
+    label: t(`shortcutsPage.${id}`),
+    keywords: [],
+    keys: [keyToken("alt"), keyToken("shift"), ...keys],
+    mods: { mod: false, shift: true, alt: true },
+  });
   const paletteRow = (id: string, keys: KeyToken[]): Row => ({
     id: `palette-${id}`,
     label: t(`shortcutsPage.paletteKeys.${id}`),
@@ -196,7 +203,10 @@ export function ShortcutsPage({
     {
       id: "profiles",
       title: t("commandPalette.groups.profiles"),
-      rows: SHORTCUTS.filter((s) => s.group === "profiles").map(shortcutRow),
+      rows: [
+        ...SHORTCUTS.filter((s) => s.group === "profiles").map(shortcutRow),
+        reorderRow("reorderRow", [keyToken("up"), keyToken("down")]),
+      ],
     },
     {
       id: "actions",
@@ -206,13 +216,16 @@ export function ShortcutsPage({
     {
       id: "groups",
       title: t("commandPalette.groups.profileGroups"),
-      rows: groupTargets.slice(0, 9).map((target, index) => ({
-        id: `group-${index + 1}`,
-        label: target.name,
-        keywords: [],
-        keys: groupShortcutKeys(index + 1),
-        mods: { mod: true, shift: false, alt: false },
-      })),
+      rows: [
+        ...groupTargets.slice(0, 9).map((target, index) => ({
+          id: `group-${index + 1}`,
+          label: target.name,
+          keywords: [],
+          keys: groupShortcutKeys(index + 1),
+          mods: { mod: true, shift: false, alt: false },
+        })),
+        reorderRow("reorderTab", [arrow("←"), arrow("→")]),
+      ],
     },
     {
       id: "palette",
@@ -250,9 +263,6 @@ export function ShortcutsPage({
       >
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-1">
-            <h1 className="text-lg font-semibold">
-              {t("shortcutsPage.title")}
-            </h1>
             <p className="text-xs text-muted-foreground">
               {t("shortcutsPage.description")}
             </p>
@@ -262,7 +272,7 @@ export function ShortcutsPage({
             data-slot="shortcuts-open-palette"
             onClick={onOpenPalette}
             onPointerEnter={playDemo}
-            className="flex shrink-0 cursor-pointer items-center gap-3 rounded-lg bg-foreground/5 px-3 py-2 text-left transition-colors hover:bg-foreground/10"
+            className="flex shrink-0 cursor-pointer items-center gap-3 rounded-lg bg-foreground/5 px-3 py-2 text-left transition-colors hover:bg-foreground/12"
           >
             <KbdGroup
               keys={paletteKeys}

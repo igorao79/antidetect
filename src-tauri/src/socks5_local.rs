@@ -1,28 +1,29 @@
-//! Local SOCKS5 server served to the browser (Wayfern/Chromium).
+//! Local SOCKS5 server served to the browser.
 //!
 //! The HTTP front-end (`proxy_server::handle_proxy_connection`) can only tunnel
-//! TCP, so QUIC and WebRTC — which are UDP — would be forced direct and leak the
-//! real IP. Serving SOCKS5 instead lets Chromium proxy UDP via SOCKS5 UDP
-//! ASSOCIATE (RFC 1928). TCP CONNECT reuses the exact same upstream-dial and
-//! tunnel code as the HTTP path, so every upstream type (direct, HTTP/HTTPS
-//! CONNECT, SOCKS4/5, Shadowsocks) behaves identically.
+//! TCP. Through SOCKS5 the browser sends its TCP with CONNECT and its WebRTC
+//! UDP with UDP ASSOCIATE (RFC 1928); QUIC is not used through the proxy. TCP
+//! CONNECT reuses the exact same upstream-dial and tunnel code as the HTTP
+//! path, so every upstream type (direct, HTTP/HTTPS CONNECT, SOCKS4/5,
+//! Shadowsocks) behaves identically.
 //!
 //! UDP ASSOCIATE is leak-safe by construction: UDP is only relayed where it
 //! cannot expose the host IP — directly when there is no upstream proxy, or
 //! tunneled through a UDP-capable SOCKS5 upstream. For upstreams that cannot
 //! carry UDP (HTTP/HTTPS/SOCKS4/Shadowsocks, or a SOCKS5 upstream that refuses
-//! the association) the request is refused, so Chromium falls back to proxied
-//! TCP rather than sending UDP from the real IP.
+//! the association) the request is refused, so the browser falls back to
+//! proxied TCP rather than sending UDP from the real IP.
 //!
 //! Both commands enforce the same DNS blocklist and feed the same traffic
 //! tracker as the HTTP front-end: CONNECT via `handle_connect`, and every UDP
-//! datagram via [`UdpRelayContext`]. Without that, QUIC and WebRTC would be an
+//! datagram via [`UdpRelayContext`]. Without that, WebRTC would be an
 //! unfiltered, unmetered side channel around the TCP filter.
 
+use crate::bypass_rules::BypassMatcher;
 use crate::profile_dns::ProfileResolver;
 use crate::proxy_server::{
   connect_to_target_via_upstream, redacted_upstream, tunnel_streams, upstream_endpoint,
-  BlocklistMatcher, BypassMatcher,
+  BlocklistMatcher,
 };
 use crate::traffic_stats::{get_traffic_tracker, LiveTrafficTracker};
 use async_socks5::{AddrKind, Auth, SocksDatagram};
@@ -703,6 +704,10 @@ async fn run_udp_relay_direct(
           Some(d) => d,
           None => continue,
         };
+        if !may_relay_named(&header.dst, dst) {
+          log::debug!("SOCKS5 UDP datagram to {host} resolved to a non-public address, dropped");
+          continue;
+        }
         if out.send_to(payload, dst).await.is_ok() {
           ctx.record_sent(&host, dst.to_string(), payload.len() as u64);
         }
@@ -760,8 +765,13 @@ async fn run_udp_relay_socks5(
         // With a profile DNS server the upstream gets the address, as on TCP.
         let dst = match (header.dst, resolver.as_ref()) {
           (AddrKind::Domain(domain, port), Some(resolver)) => {
-            match resolve_addr(&AddrKind::Domain(domain, port), Some(resolver)).await {
-              Some(address) => AddrKind::Ip(address),
+            let named = AddrKind::Domain(domain, port);
+            match resolve_addr(&named, Some(resolver)).await {
+              Some(address) if may_relay_named(&named, address) => AddrKind::Ip(address),
+              Some(_) => {
+                log::debug!("SOCKS5 UDP datagram to {host} resolved to a non-public address, dropped");
+                continue;
+              }
               None => continue,
             }
           }
@@ -818,6 +828,46 @@ async fn resolve_addr(addr: &AddrKind, resolver: Option<&ProfileResolver>) -> Op
   }
 }
 
+/// A datagram addressed by name goes only to a public address. The client
+/// cannot see what the name resolves to here, so a name pointing at this
+/// machine, its LAN or another non-public range must not let it reach or
+/// probe that network. A datagram addressed by IP is the client's own choice.
+fn may_relay_named(requested: &AddrKind, resolved: SocketAddr) -> bool {
+  matches!(requested, AddrKind::Ip(_)) || is_public_ip(resolved.ip())
+}
+
+fn is_public_ip(ip: IpAddr) -> bool {
+  match ip {
+    IpAddr::V4(v4) => {
+      let o = v4.octets();
+      !(v4.is_unspecified()
+        || v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || o[0] == 0
+        || o[0] >= 240
+        || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        || (o[0] == 198 && (o[1] & 0xfe) == 18))
+    }
+    IpAddr::V6(v6) => {
+      if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_public_ip(IpAddr::V4(v4));
+      }
+      let s = v6.segments();
+      !(v6.is_unspecified()
+        || v6.is_loopback()
+        || v6.is_multicast()
+        || (s[0] & 0xfe00) == 0xfc00
+        || (s[0] & 0xffc0) == 0xfe80
+        || (s[0] == 0x2001 && s[1] == 0x0db8))
+    }
+  }
+}
+
 /// Best-effort conversion of an upstream-reported source address into a
 /// `SocketAddr` for the response header. A domain (rare for UDP) collapses to
 /// `0.0.0.0:port`, which clients treat as "from the proxy".
@@ -831,6 +881,38 @@ fn addrkind_to_socketaddr(addr: &AddrKind) -> SocketAddr {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn named_datagrams_reach_only_public_addresses() {
+    let named = AddrKind::Domain("stun.example".to_string(), 3478);
+    let at = |ip: &str| SocketAddr::new(ip.parse().unwrap(), 3478);
+    for ip in [
+      "127.0.0.1",
+      "10.1.2.3",
+      "172.16.0.1",
+      "192.168.1.1",
+      "169.254.1.1",
+      "100.64.0.1",
+      "0.0.0.0",
+      "255.255.255.255",
+      "224.0.0.1",
+      "198.18.0.1",
+      "192.0.2.1",
+      "::1",
+      "fd00::1",
+      "fe80::1",
+      "::ffff:192.168.1.1",
+      "2001:db8::1",
+    ] {
+      assert!(!may_relay_named(&named, at(ip)), "{ip} must be refused");
+    }
+    for ip in ["1.1.1.1", "141.101.90.1", "2606:4700::1111"] {
+      assert!(may_relay_named(&named, at(ip)), "{ip} must be allowed");
+    }
+    // An address the client chose itself is not this rule's business.
+    let literal = AddrKind::Ip(at("192.168.1.1"));
+    assert!(may_relay_named(&literal, at("192.168.1.1")));
+  }
 
   #[test]
   fn udp_mode_direct_for_none_and_direct() {
@@ -945,7 +1027,7 @@ mod tests {
   #[test]
   fn udp_relay_context_allowlist_mode_blocks_unlisted_ip_destinations() {
     // Parity check: allowlist mode blocks a bare IP destination over UDP the
-    // same way is_blocked does for a CONNECT to an IP literal — otherwise QUIC
+    // same way is_blocked does for a CONNECT to an IP literal — otherwise UDP
     // to a hardcoded IP would walk straight through a strict allowlist.
     let dir = std::env::temp_dir().join(format!("donut-udp-allowlist-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

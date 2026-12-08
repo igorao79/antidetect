@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import en from "../../src/i18n/locales/en.json" with { type: "json" };
+import { installWayfernStatusStub, TEST_BROWSER_VERSION } from "./fixtures.mjs";
 import { WebDriverClient } from "./webdriver.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -58,6 +59,20 @@ function isolatedEnvironment(root, extra = {}) {
   };
 }
 
+export function wayfernTermsPath({ home, appData, configHome }) {
+  if (process.platform === "darwin") {
+    return path.join(
+      home,
+      "Library",
+      "Application Support",
+      "Wayfern",
+      "license-accepted",
+    );
+  }
+  const base = process.platform === "win32" ? appData : configHome;
+  return path.join(base, "Wayfern", "license-accepted");
+}
+
 export class AppSession {
   constructor({
     name,
@@ -95,28 +110,12 @@ export class AppSession {
     return path.join(this.root, "donut");
   }
 
-  /** Where this session's app looks for the Wayfern terms marker. */
   get wayfernTermsFile() {
-    if (process.platform === "darwin") {
-      return path.join(
-        this.root,
-        "home",
-        "Library",
-        "Application Support",
-        "Wayfern",
-        "license-accepted",
-      );
-    }
-    if (process.platform === "win32") {
-      return path.join(
-        this.root,
-        "windows",
-        "roaming",
-        "Wayfern",
-        "license-accepted",
-      );
-    }
-    return path.join(this.root, "xdg", "config", "Wayfern", "license-accepted");
+    return wayfernTermsPath({
+      home: path.join(this.root, "home"),
+      appData: path.join(this.root, "windows", "roaming"),
+      configHome: path.join(this.root, "xdg", "config"),
+    });
   }
 
   async start() {
@@ -186,7 +185,7 @@ export class AppSession {
       const seededVersion =
         typeof this.seedVersionCache === "string"
           ? this.seedVersionCache
-          : "150.0.7871.100";
+          : TEST_BROWSER_VERSION;
       const versionCache = path.join(
         this.root,
         "donut",
@@ -209,14 +208,15 @@ export class AppSession {
       });
     }
     if (this.seedDownloadedBrowser) {
-      // Registers a Wayfern version as "downloaded" without installing a
-      // binary. Profile import derives its version from this registry and
-      // fails with BROWSER_NOT_DOWNLOADED otherwise, so suites that exercise
-      // import but never launch a browser need the entry and nothing else.
+      // Registers a Wayfern version as "downloaded" with a stand-in that only
+      // answers the terms query. Profile import derives its version from this
+      // registry and fails with BROWSER_NOT_DOWNLOADED otherwise, and the
+      // terms gate asks the browser, so suites that never launch a browser
+      // need the entry and the stand-in.
       const seededVersion =
         typeof this.seedDownloadedBrowser === "string"
           ? this.seedDownloadedBrowser
-          : "150.0.7871.100";
+          : TEST_BROWSER_VERSION;
       const installDir = path.join(
         this.dataRoot,
         "data",
@@ -225,6 +225,7 @@ export class AppSession {
         seededVersion,
       );
       await mkdir(installDir, { recursive: true });
+      await installWayfernStatusStub(installDir, this.cwd);
       const registryPath = path.join(
         this.dataRoot,
         "data",
@@ -285,10 +286,11 @@ export class AppSession {
       env,
       cwd: this.cwd,
       startupTimeout: 120_000,
-      // Set by run.mjs for every suite. The driver keeps the Donut window off
-      // the user's screen (on macOS transparent, click-through and never key,
-      // with the app as an accessory; hidden elsewhere), so a suite never
-      // pops a window or steals focus.
+      // Set by run.mjs on macOS and Windows. The driver keeps the Donut window
+      // off the user's screen (on macOS transparent, click-through and never
+      // key, with the app as an accessory; hidden on Windows), so a suite
+      // never pops a window or steals focus. Linux runs show the window on a
+      // private display instead, because a hidden GTK window has no size.
       headless: process.env.DONUT_E2E_HEADLESS === "1",
     });
     await this.session.setTimeouts();

@@ -1,5 +1,3 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -354,9 +352,6 @@ export function ProxyCheckButton({
               <CheckPill
                 state={state}
                 resultKey={result?.timestamp}
-                compact={
-                  state !== "ok" || typeof result?.latency_ms !== "number"
-                }
                 onClick={() => {
                   if (!result) void handleCheck();
                 }}

@@ -27,8 +27,6 @@
       "export": "Exporter",
       "refresh": "Actualiser",
       "loading": "Chargement...",
-      "saveSettings": "Enregistrer les paramètres",
-      "moreInfo": "En savoir plus",
       "downloading": "Téléchargement...",
       "minimize": "Réduire",
       "saving": "Enregistrement…",
@@ -122,13 +120,14 @@
     "appearance": {
       "title": "Apparence",
       "theme": "Thème",
-      "themeDescription": "Choisissez votre thème préféré ou suivez les paramètres du système. Les modifications de thème personnalisé ne sont appliquées qu'à l'enregistrement.",
+      "themeDescription": "Choisissez un thème ou suivez les réglages du système.",
       "themePreset": "Thème prédéfini",
       "customColors": "Couleurs personnalisées",
       "yourOwn": "Le vôtre",
       "light": "Clair",
       "dark": "Sombre",
-      "system": "Système"
+      "system": "Système",
+      "interfaceSize": "Taille de l'interface"
     },
     "language": {
       "title": "Langue",
@@ -191,10 +190,10 @@
     "commercial": {
       "title": "Licence commerciale",
       "trialActive": "Essai: {{days}} jours, {{hours}} heures restantes",
-      "trialActiveDescription": "L'utilisation commerciale est gratuite pendant l'essai. À l'expiration, toutes les fonctionnalités continuent de fonctionner — l'utilisation personnelle reste gratuite, seule l'utilisation commerciale nécessitera une licence.",
+      "trialActiveDescription": "L'utilisation commerciale est gratuite pendant l'essai. À l'expiration, toutes les fonctionnalités continuent de fonctionner. L'utilisation personnelle reste gratuite. Seule l'utilisation commerciale nécessitera une licence.",
       "trialExpired": "Essai expiré",
       "trialExpiredDescription": "L'utilisation personnelle reste gratuite. L'utilisation commerciale nécessite une licence.",
-      "subscriptionActive": "Abonné — formule {{plan}}",
+      "subscriptionActive": "L'offre {{plan}} est active",
       "subscriptionActiveDescription": "Votre abonnement Donut Browser est actif. L'usage commercial est licencié pendant toute la durée de votre formule."
     },
     "advanced": {
@@ -222,7 +221,9 @@
       "requireRoute": "Bloquer les lancements sans proxy ni VPN",
       "requireRouteDescription": "Avec cette option, un profil ne démarre jamais depuis votre propre adresse IP : ni sans proxy ni VPN, ni lorsque son proxy ou VPN a disparu ou ne répond pas. Un proxy ou VPN configuré est vérifié à chaque lancement dans tous les cas.",
       "recordSites": "Enregistrer les sites visités",
-      "recordSitesDescription": "Les statistiques de trafic listent les sites atteints par chaque profil. Désactivé, seuls les volumes de données sont conservés. Les profils protégés par mot de passe et éphémères n'enregistrent jamais de sites."
+      "recordSitesDescription": "Les statistiques de trafic listent les sites atteints par chaque profil. Désactivé, seuls les volumes de données sont conservés. Les profils protégés par mot de passe et éphémères n'enregistrent jamais de sites.",
+      "askRoute": "Demander avant un lancement sans proxy ni VPN",
+      "askRouteDescription": "Vous choisissez à chaque fois : lancer ou annuler."
     },
     "trashRetention": "Conserver les profils supprimés pendant",
     "trashRetentionDescription": "Les profils supprimés attendent dans la corbeille et peuvent être restaurés jusque-là. Ensuite, ils sont supprimés définitivement.",
@@ -230,34 +231,12 @@
     "trashRetentionDays_other": "{{count}} jours",
     "trashRetentionDays_many": "{{count}} jours",
     "dataRoot": {
-      "title": "Répertoire de données",
-      "current": "Emplacement actuel",
-      "usage": "{{size}} répartis sur {{files}} fichiers",
-      "description": "Les profils, les navigateurs téléchargés et les réglages sont tous ici. Déplacez-les sur un autre disque quand le disque système se remplit.",
-      "choose": "Choisir un dossier",
-      "chooseTitle": "Choisissez un dossier pour le répertoire de données",
-      "move": "Déplacer",
-      "willMoveTo": "Tout est déplacé vers",
       "moved": "Répertoire de données déplacé. Redémarrez Owl pour l'utiliser.",
-      "reading": "Lecture du répertoire de données...",
-      "restartRequired": "Redémarrez Owl pour utiliser le nouvel emplacement. En attendant, il continue de travailler depuis l'ancien.",
-      "environmentOverride": "DONUTBROWSER_DATA_DIR est défini : l'application utilise cet emplacement quel que soit celui choisi ici.",
-      "missing": "Le répertoire de données choisi est absent. S'il est sur un disque amovible, rebranchez-le et redémarrez.",
-      "useDefault": "Revenir à l'emplacement par défaut",
-      "usingDefault": "L'emplacement par défaut sera utilisé au prochain démarrage.",
-      "copiedCount": "{{copied}} fichiers sur {{total}}",
-      "phase": {
-        "scanning": "Mesure du répertoire actuel",
-        "copying": "Copie",
-        "verifying": "Vérification de la copie",
-        "cleaning": "Suppression de l'ancien répertoire",
-        "done": "Terminé"
-      }
+      "restartRequired": "Redémarrez Owl pour utiliser le nouvel emplacement. En attendant, il continue de travailler depuis l'ancien."
     },
     "trashRetentionOff": "Supprimer aussitôt",
     "scrollSectionsLeft": "Faire défiler les sections vers la gauche",
     "scrollSectionsRight": "Faire défiler les sections vers la droite",
-    "changed": "Modifié",
     "open": "Ouvrir",
     "manage": "Gérer",
     "clear": "Effacer",
@@ -312,7 +291,7 @@
       "notificationsDescription": "Quand Owl est en arrière-plan, votre système d'exploitation vous signale des événements comme un lancement échoué ou une question d'un agent."
     },
     "launches": {
-      "title": "Lancements groupés",
+      "title": "Lancements",
       "delay": "Pause entre les lancements",
       "delayDescription": "Le temps que Owl attend avant de lancer le profil suivant quand vous en lancez plusieurs.",
       "concurrency": "Profils lancés en même temps",
@@ -348,13 +327,15 @@
       "chart-4": "Graphique 4",
       "chart-5": "Graphique 5",
       "accent": "Accent"
+    },
+    "network": {
+      "title": "Réseau"
     }
   },
   "header": {
     "searchPlaceholder": "Rechercher des profils...",
     "clearSearch": "Effacer la recherche",
     "moreActions": "Plus d'actions",
-    "createProfile": "Créer un nouveau profil",
     "menu": {
       "settings": "Paramètres",
       "proxies": "Proxys et VPNs",
@@ -400,7 +381,8 @@
       "ephemeral": "Profil éphémère",
       "created": "Date de création",
       "launched": "Date du dernier lancement",
-      "state": "Statut du profil"
+      "state": "Statut du profil",
+      "country": "Pays du proxy"
     },
     "operators": {
       "negate": "Exclut ce qui correspond",
@@ -477,7 +459,8 @@
       "emptyFilteredTitle": "Aucun profil trouvé",
       "emptyFilteredHint": "Aucun profil ne correspond à ce groupe ou à cette recherche. Essayez un autre filtre ou créez-en un.",
       "bot": "Bot",
-      "profileId": "ID"
+      "profileId": "ID",
+      "runningFor": "Lancé depuis {{duration}}"
     },
     "actions": {
       "launch": "Lancer",
@@ -486,16 +469,10 @@
       "delete": "Supprimer",
       "copyCookies": "Copier les cookies",
       "configure": "Configurer",
-      "clone": "Cloner le profil",
-      "viewNetwork": "Voir le Réseau",
       "syncSettings": "Paramètres de Synchronisation",
       "assignToGroup": "Assigner au Groupe",
       "changeFingerprint": "Changer l'Empreinte",
-      "copyCookiesToProfile": "Copier les Cookies vers le Profil",
-      "launchHook": "URL du hook de lancement",
-      "setPassword": "Définir un mot de passe",
-      "changePassword": "Changer le mot de passe",
-      "removePassword": "Supprimer le mot de passe"
+      "copyCookiesToProfile": "Copier les Cookies vers le Profil"
     },
     "synchronizer": {
       "launchWithSync": "Lancer avec le synchroniseur",
@@ -562,7 +539,8 @@
       "distributeProxies": "Répartir les proxys",
       "runCount": "Lancer {{count}}",
       "stopCount": "Arrêter {{count}}",
-      "enableSync": "Activer la synchronisation"
+      "enableSync": "Activer la synchronisation",
+      "runTask": "Lancer une tâche de l’agent"
     },
     "passwordProtectedBadge": "Protégé par mot de passe",
     "launchHook": {
@@ -612,7 +590,6 @@
     "lockedToast": "« {{name}} » est verrouillé"
   },
   "createProfile": {
-    "title": "Créer un nouveau profil",
     "configureTitle": "Créer un nouveau profil {{browser}}",
     "antiDetect": {
       "title": "Navigateur anti-détection",
@@ -642,14 +619,14 @@
     },
     "version": {
       "fetching": "Récupération des versions disponibles...",
-      "fetchError": "Échec de la récupération des versions du navigateur. Veuillez vérifier votre connexion Internet et réessayer.",
+      "fetchError": "Échec de la récupération des versions du navigateur. Vérifiez votre connexion Internet et réessayez.",
       "needsDownload": "La version de {{browser}} ({{version}}) doit être téléchargée",
       "available": "La version de {{browser}} ({{version}}) est disponible",
-      "downloading": "Téléchargement de la version de {{browser}} ({{version}})...",
       "latestNeedsDownload": "La dernière version ({{version}}) doit être téléchargée",
       "latestAvailable": "La dernière version ({{version}}) est disponible",
       "latestDownloading": "Téléchargement de la version ({{version}})...",
-      "upgradeAvailable": "Une version plus récente ({{version}}) de {{browser}} est disponible."
+      "upgradeAvailable": "Une version plus récente ({{version}}) de {{browser}} est disponible.",
+      "createWhenReady": "Le profil sera créé à la fin du téléchargement de {{browser}}."
     },
     "chromiumLabel": "Chromium",
     "chromiumSubtitle": "Propulsé par Wayfern",
@@ -663,8 +640,7 @@
     "advancedOptions": "Options avancées",
     "moreOptions": "Plus d'options",
     "hourlyLimit": {
-      "reached": "Votre offre permet {{limit}} nouveaux profils par heure. Vous pourrez créer le suivant dans environ {{minutes}} min.",
-      "warningTitle": "Vous créez des profils trop rapidement",
+      "reached": "Vous avez atteint la limite de nouveaux profils de votre offre. Vous pourrez créer le suivant dans environ {{minutes}} min.",
       "warning": "Patientez un peu. Créer trop de profils en une heure entraîne un blocage temporaire de 24 heures ou plus, pendant lequel vous ne pourrez pas générer de nouvelles identités. Si vous avez besoin d'une limite horaire plus élevée, pensez à soutenir Owl avec une offre payante."
     },
     "engine": {
@@ -675,7 +651,16 @@
     "group": {
       "notFound": "Aucun groupe trouvé."
     },
-    "extensionGroupWrongEngine": "pas pour {{engine}}"
+    "extensionGroupWrongEngine": "pas pour {{engine}}",
+    "defaultName": "Profil {{n}}",
+    "screen": {
+      "label": "Taille d'écran",
+      "any": "Toutes",
+      "anyScreen": "Tout écran",
+      "size": "{{width}} × {{height}}",
+      "search": "Rechercher une taille d'écran...",
+      "notFound": "Aucune taille d'écran trouvée."
+    }
   },
   "deleteDialog": {
     "title": "Supprimer le profil",
@@ -839,7 +824,7 @@
       "dropzonePrompt": "Déposez un fichier de configuration de proxy",
       "dropzoneFormats": "(.json, .txt)",
       "pasteHint": "Coller depuis le presse-papiers avec {{modKey}}+V",
-      "wrongFileType": "Veuillez déposer un fichier .json ou .txt",
+      "wrongFileType": "Déposez un fichier .json ou .txt",
       "fileReadError": "Échec de la lecture du fichier",
       "fileProcessError": "Échec du traitement du fichier",
       "noValidProxies": "Aucun proxy valide trouvé dans le fichier",
@@ -861,9 +846,9 @@
     },
     "bulkDelete": {
       "proxiesTitle": "Supprimer les proxys sélectionnés",
-      "proxiesDescription": "Cette action est irréversible. {{count}} proxy(s) seront définitivement supprimés : {{names}}.",
+      "proxiesDescription": "Cette action est irréversible. {{count}} proxy(s) seront définitivement supprimés.",
       "vpnsTitle": "Supprimer les VPN sélectionnés",
-      "vpnsDescription": "Cette action est irréversible. {{count}} VPN(s) seront définitivement supprimés : {{names}}.",
+      "vpnsDescription": "Cette action est irréversible. {{count}} VPN(s) seront définitivement supprimés.",
       "confirmButton": "Supprimer {{count}}",
       "skippedProxies_one": "{{count}} proxy ignoré car encore utilisé par un profil",
       "skippedProxies_many": "{{count}} proxys ignorés car encore utilisés par des profils",
@@ -1002,8 +987,8 @@
       "disabledDescription": "Pas de synchronisation pour ce profil",
       "regularDescription": "Synchronisation rapide, non chiffrée",
       "encryptedDescription": "Chiffré avant l'envoi. Le serveur ne voit jamais les données en clair.",
-      "noPasswordWarning": "Mot de passe E2E non défini. Veuillez définir un mot de passe dans les Paramètres.",
-      "passwordRequired": "Mot de passe E2E non défini. Veuillez d'abord définir un mot de passe dans les Paramètres.",
+      "noPasswordWarning": "Mot de passe E2E non défini. Définissez un mot de passe dans les Paramètres.",
+      "passwordRequired": "Mot de passe E2E non défini. Définissez d'abord un mot de passe dans les Paramètres.",
       "enabledToast": "Synchronisation activée",
       "disabledToast": "Synchronisation désactivée",
       "syncQueued": "Synchronisation en file d'attente",
@@ -1014,8 +999,8 @@
     },
     "title": "Service de synchronisation",
     "config": {
-      "serverUrlRequired": "Veuillez saisir une URL de serveur",
-      "connectionSuccess": "Connexion réussie !",
+      "serverUrlRequired": "Saisissez une URL de serveur",
+      "connectionSuccess": "Connexion réussie",
       "serverError": "Le serveur a répondu avec une erreur",
       "connectFailed": "Échec de la connexion au serveur",
       "storageEndpoint": "Stockage : {{endpoint}}",
@@ -1055,7 +1040,7 @@
       "manageAccount": "Gérer le compte",
       "logout": "Se déconnecter",
       "logoutConfirm": "Êtes-vous sûr de vouloir vous déconnecter ? La synchronisation cloud sera arrêtée.",
-      "loginSuccess": "Connexion réussie !",
+      "loginSuccess": "Connexion réussie",
       "logoutSuccess": "Déconnexion réussie.",
       "server": "Serveur"
     },
@@ -1069,7 +1054,7 @@
       "manageOnWeb": "Gérer l'équipe sur le tableau de bord web",
       "profileLocked": "Utilisé par {{email}}",
       "profileLockedShort": "En cours d'utilisation",
-      "cannotLaunchLocked": "Impossible de lancer — le profil est utilisé par {{email}}",
+      "cannotLaunchLocked": "Impossible de lancer: le profil est utilisé par {{email}}",
       "createdBy": "Créé par {{email}}",
       "roleLauncher": "Lanceur"
     },
@@ -1260,7 +1245,7 @@
       "toggleFailed": "Impossible de modifier le contrôle à distance",
       "endpointLabel": "Point de terminaison MCP distant",
       "endpointCopied": "Point de terminaison copié",
-      "endpointDescription": "Dirigez un client MCP ici avec l'identifiant ci-dessus comme jeton bearer. Une instance par compte : la première application connectée garde la place.",
+      "endpointDescription": "Dirigez un client MCP ici. Un client compatible OAuth, comme Claude ou ChatGPT, vous demande de vous connecter ; les autres clients envoient l'identifiant ci-dessus comme jeton bearer. Une instance par compte : la première application connectée garde la place.",
       "exampleRequest": "Exemple de requête",
       "credentialLabel": "Identifiant",
       "credentialPrefix": "{{prefix}}…",
@@ -1559,7 +1544,7 @@
       "settingsSaved": "Paramètres enregistrés avec succès",
       "copied": "Copié dans le presse-papiers",
       "permissionRequested": "Accès au {{permission}} demandé",
-      "downloadComplete": "{{browser}} {{version}} téléchargé avec succès !",
+      "downloadComplete": "{{browser}} {{version}} téléchargé avec succès",
       "importSuccess": "{{count}} éléments importés avec succès",
       "exportSuccess": "{{count}} éléments exportés avec succès",
       "syncSuccess": "Synchronisation terminée avec succès",
@@ -1599,21 +1584,22 @@
     "progress": {
       "remaining": "{{time}} restant",
       "filesProgress": "{{completed}}/{{total}} fichiers",
-      "filesFailed": "Échec de {{count}} fichier(s)"
+      "filesFailed": "Échec de {{count}} fichier(s)",
+      "starting": "Démarrage…"
     },
     "region": "Notifications"
   },
   "errors": {
     "required": "Ce champ est requis",
-    "invalidUrl": "Veuillez entrer une URL valide",
-    "invalidPort": "Veuillez entrer un numéro de port valide (1-65535)",
-    "invalidEmail": "Veuillez entrer une adresse e-mail valide",
+    "invalidUrl": "Entrez une URL valide",
+    "invalidPort": "Entrez un numéro de port valide (1-65535)",
+    "invalidEmail": "Entrez une adresse e-mail valide",
     "minLength": "Doit contenir au moins {{min}} caractères",
     "maxLength": "Doit contenir au maximum {{max}} caractères",
-    "networkError": "Erreur réseau. Veuillez vérifier votre connexion.",
-    "serverError": "Erreur serveur. Veuillez réessayer plus tard.",
-    "unknownError": "Une erreur inconnue s'est produite. Veuillez réessayer.",
-    "noProfilesForUrl": "Aucun profil disponible. Veuillez créer un profil avant d’ouvrir des URL.",
+    "networkError": "Erreur réseau. Vérifiez votre connexion.",
+    "serverError": "Erreur serveur. Réessayez plus tard.",
+    "unknownError": "Une erreur inconnue s'est produite. Réessayez.",
+    "noProfilesForUrl": "Aucun profil disponible. Créez un profil avant d’ouvrir des URL.",
     "createProfileFailed": "Échec de la création du profil : {{error}}",
     "launchBrowserFailed": "Échec du lancement de {{name}} : {{error}}",
     "cannotDeleteRunningProfile": "Impossible de supprimer le profil pendant que le navigateur est en cours d’exécution. Arrêtez d’abord le navigateur.",
@@ -1641,8 +1627,6 @@
     "wayfern": "Wayfern"
   },
   "fingerprint": {
-    "crossOsWarning": "L'usurpation d'empreinte pour un système d'exploitation différent est moins fiable car il est impossible d'imiter parfaitement tous les composants sous-jacents. À utiliser avec précaution.",
-    "crossOsLimitations": "L'usurpation d'empreinte inter-OS a des limitations. Les APIs au niveau du système peuvent toujours refléter votre système d'exploitation réel et certaines fonctionnalités peuvent avoir des performances réduites.",
     "osLabel": "Empreinte du système d'exploitation",
     "selectOSPlaceholder": "Sélectionner le système d'exploitation",
     "generateRandomOnLaunch": "Générer une empreinte aléatoire à chaque lancement",
@@ -1655,15 +1639,15 @@
       "tcp_only": "Sortie du proxy uniquement",
       "block": "Bloqué"
     },
-    "webrtcModeDescription": "Automatique laisse les sites voir l'adresse de sortie du proxy lorsque la route transporte WebRTC, et masque tout le reste. Sortie du proxy uniquement publie toujours une seule adresse : la sortie du proxy. Bloqué ne donne aux sites aucune adresse WebRTC.",
+    "webrtcModeDescription": "Automatique montre aux sites l'adresse de sortie du proxy lorsque la route transporte WebRTC, et aucune adresse sinon. Sortie du proxy uniquement montre toujours aux sites l'adresse de sortie du proxy. Bloqué ne montre aux sites aucune adresse WebRTC.",
     "personaLabel": "Persona",
-    "personaDescription": "La personne avec laquelle ce profil remplit les formulaires. Chaque valeur vient de la graine du profil, elle est donc identique à chaque lancement et différente pour chaque profil. Modifiez un champ pour fixer votre propre valeur.",
+    "personaDescription": "La personne avec laquelle ce profil remplit les formulaires. Elle est identique à chaque lancement et différente pour chaque profil. Modifiez un champ pour fixer votre propre valeur.",
     "personaReset": "Rétablir la valeur générée",
     "cameraLabel": "Caméra",
     "cameraChoose": "Choisir une source",
     "cameraFileFilter": "Image ou vidéo",
     "cameraCrop": "Recadrage (x, y, largeur, hauteur en pixels source)",
-    "cameraDescription": "Ce que montre la caméra déclarée. Un PNG sert d'image fixe, un clip Y4M ou MJPEG tourne en boucle. Sans source, la caméra renvoie des images noires et n'ouvre jamais la vraie.",
+    "cameraDescription": "Ce que montre la caméra du profil. Un PNG sert d'image fixe, un clip Y4M ou MJPEG tourne en boucle. Sans source, la caméra renvoie des images noires et n'ouvre jamais la vraie.",
     "generateRandomDescriptionAuto": "Lorsque cette option est activée, une nouvelle empreinte sera générée à chaque lancement du navigateur. L'empreinte générée est sauvegardée pour référence.",
     "autoLocationDescription": "Configurer automatiquement les informations de localisation en fonction de la configuration du proxy ou de votre connexion si aucun proxy n'est fourni",
     "editingDisabledRunning": "La modification de l'empreinte est désactivée car le profil est en cours d'exécution. Arrêtez le profil pour effectuer des modifications.",
@@ -1731,7 +1715,7 @@
     "webgl2ShaderPrecisionFormats": "Formats de précision shader WebGL2",
     "canvasFingerprint": "Empreinte canvas",
     "canvasNoiseSeed": "Graine de bruit Canvas",
-    "canvasNoiseSeedDescription": "Cette graine est utilisée pour générer une empreinte Canvas cohérente mais unique. Chaque profil doit avoir une graine différente.",
+    "canvasNoiseSeedDescription": "Chaque profil doit avoir une graine différente.",
     "fonts": "Polices",
     "fontsJson": "Polices (JSON array)",
     "battery": "Batterie",
@@ -1767,7 +1751,9 @@
     "launchArgsDescription": "Saisissez un argument par ligne, sous la forme --name ou --name=value. Seuls les arguments pris en charge sont acceptés, par exemple --disable-gpu, --mute-audio ou --disable-features=Name. Owl gère les arguments de profil, de proxy, de fenêtre et de débogage.",
     "launchArgsSkipped": "Les arguments de lancement personnalisés n'ont pas été utilisés pour {{profile}}. {{reason}}",
     "refreshFingerprint": "Actualiser l'empreinte",
-    "readingDevice": "Lecture de l’empreinte de ce profil…"
+    "readingDevice": "Lecture de l’empreinte de ce profil…",
+    "crossOsWarning": "L'usurpation d'empreinte pour un système d'exploitation différent est moins fiable car il est impossible d'imiter parfaitement tous les composants sous-jacents. À utiliser avec précaution.",
+    "crossOsLimitations": "L'usurpation d'empreinte inter-OS a des limitations. Les APIs au niveau du système peuvent toujours refléter votre système d'exploitation réel et certaines fonctionnalités peuvent avoir des performances réduites."
   },
   "warnings": {
     "windowResizeTitle": "Dimensions de fenêtre personnalisées",
@@ -1824,12 +1810,13 @@
       "localDataTransfer": "Transfert de données local",
       "created": "Créé le",
       "windowColor": "Couleur de la fenêtre",
-      "dns": "DNS"
+      "dns": "DNS",
+      "runTime": "Durée d'exécution"
     },
     "values": {
       "none": "Aucun",
       "never": "Jamais",
-      "copied": "Copié !",
+      "copied": "Copié",
       "yes": "Oui",
       "activeNow": "Actif maintenant",
       "direct": "Direct",
@@ -1837,22 +1824,14 @@
       "unknown": "Inconnu"
     },
     "network": {
-      "bypassRules": "Règles de Contournement du Proxy",
       "bypassRulesTitle": "Règles de contournement du proxy",
-      "bypassRulesDescription": "Les requêtes correspondant à ces règles se connecteront directement, contournant le proxy.",
-      "addRule": "Ajouter une règle",
-      "rulePlaceholder": "ex. example.com, 192.168.1.*, .*\\.local",
-      "noRules": "Aucune règle de contournement configurée.",
-      "ruleTypes": "Prend en charge les noms d'hôte, les adresses IP et les expressions régulières.",
+      "bypassRulesDescription": "Les requêtes vers ces hôtes se connectent directement, sans le proxy. Une règle par ligne : un domaine (avec ses sous-domaines), une adresse IP, une plage comme 10.0.0.0/8 ou une expression régulière pour le nom d'hôte entier.",
+      "rulePlaceholder": "example.com\n10.0.0.0/8\n.*\\.local",
       "vpnLabel": "VPN : {{name}}",
-      "proxyLabel": "Proxy : {{name}}",
-      "removeRule": "Retirer {{rule}}"
+      "proxyLabel": "Proxy : {{name}}"
     },
     "launchHook": {
-      "title": "URL du hook de lancement",
-      "label": "URL du hook de lancement",
       "description": "Owl enverra une requête GET à cette URL à chaque lancement du profil.",
-      "placeholder": "https://example.com/hooks/profile-launch",
       "invalidUrlHint": "Saisissez une URL valide http:// ou https://."
     },
     "actions": {
@@ -1871,7 +1850,6 @@
       "maxHint": "Jusqu'à {{max}} copies à la fois"
     },
     "duplicate": "Dupliquer",
-    "breadcrumbRoot": "Profil",
     "openDialog": "Ouvrir les paramètres",
     "sections": {
       "overview": "Aperçu",
@@ -1890,7 +1868,9 @@
       "twoFactor": "Codes 2FA",
       "requests": "Requêtes",
       "logs": "Journaux",
-      "tasks": "Tâches"
+      "tasks": "Tâches",
+      "launch": "Lancement",
+      "data": "Données"
     },
     "sectionDesc": {
       "fingerprint": "Configurez l’apparence de ce profil pour les scripts de fingerprinting.",
@@ -1922,14 +1902,15 @@
     "fingerprint": {
       "notSupported": "L'édition des empreintes n'est disponible que pour les profils Wayfern.",
       "lockedTitle": "Afficher et modifier l'empreinte est une fonctionnalité Pro",
-      "lockedDescription": "Les informations de votre appareil sont protégées dans chaque profil. Afficher et modifier l'empreinte d'un profil nécessite un forfait payant actif.",
+      "lockedDescription": "Afficher et modifier l'empreinte d'un profil nécessite un forfait payant actif.",
       "customValuesKept": "Vos valeurs d'empreinte personnalisées sont conservées. Elles s'appliquent quand le compte a un forfait Pro actif."
     },
     "syncStatusValue": {
       "waiting": "En attente",
       "syncing": "Synchronisation",
       "synced": "Synchronisé",
-      "error": "Erreur"
+      "error": "Erreur",
+      "disabled": "Désactivé"
     },
     "ephemeral": {
       "cookiesUnavailable": "Les profils éphémères sont supprimés à la fermeture du navigateur : il n'y a donc aucun cookie à gérer ici.",
@@ -2098,7 +2079,17 @@
     "fetchSuccess": "Extension téléchargée. Vérifiez le nom, puis ajoutez-la.",
     "fetchFailed": "Échec du téléchargement de l'extension",
     "searchExtensions": "Rechercher des extensions",
-    "membersSelected": "{{selected}} sur {{total}} sélectionnées"
+    "membersSelected": "{{selected}} sur {{total}} sélectionnées",
+    "updates": {
+      "check": "Rechercher des mises à jour",
+      "none": "Toutes les extensions sont à jour",
+      "found": "Mises à jour disponibles : {{count}}",
+      "updateTo": "Mettre à jour vers {{version}}",
+      "updated": "{{name}} mis à jour vers {{version}}",
+      "consentTitle": "Mettre à jour {{name}} ?",
+      "consentBody": "La nouvelle version demande plus d'accès : {{permissions}}",
+      "update": "Mettre à jour"
+    }
   },
   "pro": {
     "badge": "PRO",
@@ -2106,7 +2097,8 @@
     "cookieCopyLocked": "La copie de cookies est une fonctionnalité Pro",
     "cookieImportLocked": "L'importation de cookies est une fonctionnalité Pro",
     "cookieExportLocked": "L'exportation de cookies est une fonctionnalité Pro",
-    "cookieManagementLocked": "La gestion des cookies est une fonctionnalité Pro"
+    "cookieManagementLocked": "La gestion des cookies est une fonctionnalité Pro",
+    "seePlans": "Fonction Pro. Voir les offres"
   },
   "dnsBlocklist": {
     "title": "Liste de blocage DNS",
@@ -2232,9 +2224,9 @@
     "fewer": "Moins",
     "more": "Plus",
     "namesHint": "Les profils s'appellent {{name}} 1, {{name}} 2 et ainsi de suite, après les numéros déjà utilisés.",
-    "allowanceLeft_one": "Vous pouvez encore en créer {{count}} cette heure-ci.",
-    "allowanceLeft_many": "Vous pouvez encore en créer {{count}} cette heure-ci.",
-    "allowanceLeft_other": "Vous pouvez encore en créer {{count}} cette heure-ci.",
+    "allowanceLeft_one": "Vous pouvez encore en créer {{count}} pour le moment.",
+    "allowanceLeft_many": "Vous pouvez encore en créer {{count}} pour le moment.",
+    "allowanceLeft_other": "Vous pouvez encore en créer {{count}} pour le moment.",
     "progress": "Création de {{done}} sur {{total}}",
     "stop": "Arrêter",
     "created_one": "{{count}} profil créé",
@@ -2249,7 +2241,7 @@
     "form": {
       "titleEdit": "Modifier le VPN",
       "titleCreate": "Créer un VPN WireGuard",
-      "descEdit": "Mettez à jour le nom de votre configuration VPN.",
+      "descEdit": "Modifiez le nom et les paramètres WireGuard de votre configuration VPN.",
       "descCreate": "Saisissez les détails de l'interface et du pair WireGuard.",
       "name": "Nom",
       "namePlaceholder": "ex. WireGuard Maison",
@@ -2285,14 +2277,14 @@
     },
     "import": {
       "title": "Importer la Configuration VPN",
-      "descDropzone": "Importez un fichier de configuration WireGuard (.conf)",
+      "descDropzone": "Importez un fichier de configuration WireGuard/AmneziaWG (.conf)",
       "descPreview": "Vérifiez la configuration VPN à importer",
       "descResult": "Importation VPN terminée",
-      "dropzonePrompt": "Déposez un fichier .conf WireGuard ici ou cliquez pour parcourir",
+      "dropzonePrompt": "Déposez un fichier .conf WireGuard/AmneziaWG ici ou cliquez pour parcourir",
       "pasteHint": "Coller depuis le presse-papiers avec {{modKey}}+V",
       "invalidContent": "Le contenu ne semble pas être une configuration VPN valide",
       "fileReadError": "Échec de la lecture du fichier",
-      "wrongFileType": "Veuillez déposer un fichier .conf WireGuard",
+      "wrongFileType": "Déposez un fichier .conf WireGuard/AmneziaWG",
       "configurationLabel": "Configuration {{type}}",
       "endpointLabel": "Endpoint : {{endpoint}}",
       "vpnNameLabel": "Nom du VPN",
@@ -2410,7 +2402,8 @@
     "enable": "Activer la synchronisation",
     "disable": "Désactiver la synchronisation",
     "lockedInUse": "La synchronisation est verrouillée tant qu'un profil synchronisé l'utilise",
-    "bulkToggle": "Basculer la synchronisation"
+    "bulkToggle": "Basculer la synchronisation",
+    "column": "Activé : cet élément reste identique sur vos autres appareils. Un voyant à côté de l'interrupteur signale une synchronisation en cours, en attente ou en échec."
   },
   "groupManagement": {
     "description": "Gérez vos groupes de profils",
@@ -2480,8 +2473,8 @@
     "selectButton": "Sélectionner",
     "launching": "Lancement...",
     "openLink": "Ouvrir le lien",
-    "urlCopied": "URL copiée dans le presse-papiers !",
-    "noneAvailableShort": "Aucun profil disponible. Veuillez d'abord créer un profil.",
+    "urlCopied": "URL copiée dans le presse-papiers",
+    "noneAvailableShort": "Aucun profil disponible. Créez d'abord un profil.",
     "noneAvailableLong": "Fermez cette boîte de dialogue et créez un profil depuis la fenêtre principale pour commencer.",
     "badgeRunning": "En cours",
     "openButton": "Ouvrir",
@@ -2495,12 +2488,12 @@
   "wayfernTerms": {
     "title": "Conditions générales de Wayfern",
     "description": "Avant d'utiliser Owl, vous devez lire et accepter les Conditions Générales de Wayfern.",
-    "reviewLabel": "Veuillez consulter les Conditions Générales sur :",
+    "reviewLabel": "Consultez les Conditions Générales sur :",
     "agreeNotice": "En cliquant sur « J'accepte », vous acceptez ces conditions.",
     "acceptButton": "J'accepte",
     "acceptSuccess": "Conditions acceptées avec succès",
     "acceptFailed": "Échec de l'acceptation des conditions",
-    "tryAgain": "Veuillez réessayer"
+    "tryAgain": "Réessayez"
   },
   "commercialTrial": {
     "title": "Période d'essai commerciale expirée",
@@ -2508,7 +2501,7 @@
     "body": "Si vous utilisez Donut Browser à des fins professionnelles, vous devez acheter une licence commerciale pour continuer. Vous pouvez toujours l'utiliser gratuitement à des fins personnelles.",
     "understandButton": "J'ai compris",
     "failed": "Échec de l'enregistrement de la confirmation",
-    "tryAgain": "Veuillez réessayer"
+    "tryAgain": "Réessayez"
   },
   "permissionDialog": {
     "titleMicrophone": "Accès au microphone requis",
@@ -2643,7 +2636,8 @@
       "sync": "Synchronisation de {{name}} : {{status}}",
       "launchError": "Le dernier lancement a échoué : {{error}}",
       "health": "Connexion de {{name}} : {{status}}",
-      "traffic": "Détails du trafic de {{name}}"
+      "traffic": "Détails du trafic de {{name}}",
+      "cancelLaunch": "Annuler le lancement de {{name}}"
     },
     "menu": {
       "openDetails": "Ouvrir les détails",
@@ -2657,7 +2651,9 @@
       "unpin": "Désépingler",
       "bulkLock": "Protéger des actions groupées",
       "bulkUnlock": "Autoriser les actions groupées",
-      "copyProxy": "Copier le proxy"
+      "copyProxy": "Copier le proxy",
+      "askAgent": "Demander à l’agent",
+      "showWindow": "Afficher la fenêtre"
     },
     "emptyGroupTitle": "Ce groupe est vide",
     "emptyGroupHint": "Créez un profil dans ce groupe ou déplacez-y des profils existants.",
@@ -2677,8 +2673,6 @@
     "pin": {
       "pin": "Épingler {{name}}",
       "unpin": "Désépingler {{name}}",
-      "pinSelected": "Épingler la sélection en haut",
-      "unpinSelected": "Désépingler la sélection",
       "filter": "Épinglés",
       "filterPinned": "Épinglés",
       "filterUnpinned": "Non épinglés"
@@ -2693,6 +2687,16 @@
       "action": "Vérifier les proxys des profils sélectionnés",
       "none": "Aucun des profils sélectionnés n'a de proxy à vérifier",
       "summary": "Proxys vérifiés : {{ok}} fonctionnent, {{failed}} en échec"
+    },
+    "pinned": "Épinglé",
+    "agent": {
+      "header": "Agent",
+      "ask": "Demander",
+      "aria": "Agent dans {{name}} : {{status}}",
+      "openChat": "Ouvrir la discussion",
+      "openRun": "Ouvrir l’exécution",
+      "loadingRoutines": "Chargement des routines…",
+      "noRoutines": "Aucune routine pour l’instant"
     }
   },
   "dataTableActionBar": {
@@ -2719,7 +2723,7 @@
   "browserDownload": {
     "toast": {
       "fetchVersionsFailed": "Échec de la récupération des versions de {{browser}}",
-      "foundNewVersions": "{{count}} nouvelles versions de {{browser}} trouvées !",
+      "foundNewVersions": "{{count}} nouvelles versions de {{browser}} trouvées",
       "totalAvailableVersions": "Total disponible : {{count}} versions",
       "downloadFailed": "Échec du téléchargement de {{browser}} {{version}}",
       "calculating": "calcul en cours...",
@@ -2729,8 +2733,9 @@
       "verifying": "Vérification des fichiers du navigateur...",
       "downloadingRolling": "Téléchargement de la version rolling release...",
       "geoipDownloading": "Téléchargement de la base de données GeoIP",
-      "geoipDownloaded": "Base de données GeoIP téléchargée avec succès !",
-      "downloadFailedDescription": "Le téléchargement n'a pas pu être terminé. Vérifiez votre connexion et réessayez."
+      "geoipDownloaded": "Base de données GeoIP téléchargée avec succès",
+      "downloadFailedDescription": "Le téléchargement n'a pas pu être terminé. Vérifiez votre connexion et réessayez.",
+      "geoipFailed": "Échec du téléchargement de la base de données GeoIP"
     }
   },
   "versionUpdater": {
@@ -2758,25 +2763,10 @@
     }
   },
   "profilePassword": {
-    "set": {
-      "title": "Définir un mot de passe de profil",
-      "description": "Chiffre les données sur disque de {{name}}. Vous devrez saisir ce mot de passe à chaque lancement du profil.",
-      "button": "Chiffrer le profil"
-    },
     "unlock": {
       "title": "Déverrouiller le profil",
       "description": "Saisissez le mot de passe pour déverrouiller {{name}}.",
       "button": "Déverrouiller"
-    },
-    "change": {
-      "title": "Changer le mot de passe du profil",
-      "description": "Re-chiffre {{name}} avec un nouveau mot de passe.",
-      "button": "Changer le mot de passe"
-    },
-    "remove": {
-      "title": "Supprimer le mot de passe du profil",
-      "description": "Déchiffre les données sur disque de {{name}}. Le profil ne sera plus protégé par mot de passe.",
-      "button": "Supprimer le mot de passe"
     },
     "fields": {
       "password": "Mot de passe",
@@ -2786,7 +2776,6 @@
       "confirmPassword": "Confirmer le nouveau mot de passe"
     },
     "errors": {
-      "oldPasswordRequired": "Le mot de passe actuel est requis",
       "passwordRequired": "Le mot de passe est requis",
       "tooShort": "Le mot de passe doit comporter au moins 8 caractères",
       "mismatch": "Les mots de passe ne correspondent pas"
@@ -2797,7 +2786,6 @@
       "removed": "Mot de passe du profil supprimé"
     },
     "warnings": {
-      "forgetWarningTitle": "Important : ce mot de passe ne peut pas être récupéré",
       "forgetWarningBody": "Owl ne peut ni réinitialiser, ni récupérer, ni contourner ce mot de passe. Si vous l'oubliez, vous perdrez définitivement l'accès aux données de ce profil."
     },
     "modes": {
@@ -2825,7 +2813,7 @@
     "profileNotProtected": "Le profil n'est pas protégé par mot de passe",
     "profileAlreadyProtected": "Le profil est déjà protégé par mot de passe",
     "profileRunning": "Impossible d'effectuer cette action pendant que le profil est en cours d'exécution",
-    "profileEphemeral": "Les profils éphémères ne peuvent pas être protégés par mot de passe — leurs données s'effacent à la fermeture.",
+    "profileEphemeral": "Les profils éphémères ne peuvent pas être protégés par mot de passe. Leurs données s'effacent à la fermeture.",
     "profileMissingSalt": "Le sel de chiffrement du profil est manquant",
     "profileLocked": "Le profil est verrouillé. Entrez d'abord le mot de passe.",
     "invalidProfileId": "Identifiant de profil non valide",
@@ -2850,26 +2838,26 @@
     "syncNotConfigured": "La synchronisation n'est pas configurée. Connectez-vous ou configurez un serveur auto-hébergé.",
     "internal": "Une erreur s'est produite : {{detail}}",
     "invalidLaunchHookUrl": "URL du hook de lancement invalide. Utilisez une URL http:// ou https:// complète.",
-    "cookieDbLocked": "Impossible de lire les cookies — la base de données est verrouillée. Fermez le navigateur et réessayez.",
+    "cookieDbLocked": "Impossible de lire les cookies: la base de données est verrouillée. Fermez le navigateur et réessayez.",
     "droppedFileNotAllowed": "Seul un fichier déposé dans la fenêtre peut être lu. Déposez-le à nouveau.",
     "droppedFileTooLarge": "Le fichier est trop volumineux (plus de 8 Mo).",
     "droppedFileUnreadable": "Impossible de lire le fichier déposé.",
     "droppedFileNotText": "Le fichier déposé n'est pas un fichier texte.",
-    "cookieDbUnavailable": "Impossible de lire les cookies — le magasin de cookies est indisponible.",
+    "cookieDbUnavailable": "Impossible de lire les cookies: le magasin de cookies est indisponible.",
     "cookieImportBrowserRunning": "Impossible d'importer des cookies pendant que le navigateur est ouvert. Fermez-le et réessayez.",
     "cookieImportProfileProtected": "Impossible d'importer des cookies dans un profil protégé par mot de passe. Retirez d'abord le mot de passe.",
     "cookieImportRemoteSession": "Impossible d'importer des cookies tant qu'une session distante détient ce profil. Attendez la fin de la synchronisation.",
     "cookieImportNoCookies": "Aucun cookie n'a été trouvé dans ce que vous avez collé.",
     "selfHostedRequiresLogout": "Déconnectez-vous de votre compte Donut avant de configurer un serveur auto-hébergé.",
-    "fingerprintRequiresPro": "Afficher ou modifier l'empreinte nécessite un forfait payant actif. La protection est incluse dans tous les forfaits.",
+    "fingerprintRequiresPro": "Afficher ou modifier l'empreinte nécessite un forfait payant actif.",
     "proxyNotWorking": "Le proxy sélectionné ne fonctionne pas, le profil n'a donc pas été créé.",
-    "proxyPaymentRequired": "Le proxy sélectionné requiert un paiement (402) — son abonnement a peut-être expiré — le profil n'a donc pas été créé.",
+    "proxyPaymentRequired": "Le proxy sélectionné requiert un paiement (402). Son abonnement a peut-être expiré. Le profil n'a pas été créé.",
     "vpnNotWorking": "Le VPN sélectionné ne fonctionne pas, le profil n'a donc pas été créé.",
-    "camoufoxImportDeprecated": "L'importation de ce type de profil n'est plus prise en charge. Veuillez utiliser Wayfern à la place.",
+    "camoufoxImportDeprecated": "L'importation de ce type de profil n'est plus prise en charge. Utilisez Wayfern à la place.",
     "updateChecksumsUnavailable": "La mise à jour {{version}} n'a pas pu être vérifiée car son fichier de sommes de contrôle n'a pas pu être récupéré. La mise à jour n'a pas été installée ; une nouvelle tentative aura lieu plus tard.",
-    "updateChecksumMismatch": "Le fichier de mise à jour téléchargé {{file}} a échoué à la vérification de la somme de contrôle et a été supprimé. Veuillez réessayer.",
+    "updateChecksumMismatch": "Le fichier de mise à jour téléchargé {{file}} a échoué à la vérification de la somme de contrôle et a été supprimé. Réessayez.",
     "browserChecksumUnavailable": "{{browser}} {{version}} n'a pas pu être vérifié car son fichier de sommes de contrôle n'a pas pu être récupéré. Le téléchargement a été interrompu ; une nouvelle tentative aura lieu plus tard.",
-    "browserChecksumMismatch": "L'archive {{browser}} {{version}} téléchargée a échoué à la vérification de la somme de contrôle et a été supprimée. Veuillez réessayer.",
+    "browserChecksumMismatch": "L'archive {{browser}} {{version}} téléchargée a échoué à la vérification de la somme de contrôle et a été supprimée. Réessayez.",
     "nameCannotBeEmpty": "Le nom ne peut pas être vide",
     "wayfernVersionNotAvailable": "La version {{requested}} de Wayfern n'est pas disponible au téléchargement. La version actuelle est {{current}}.",
     "profileNameExists": "Un profil nommé « {{name}} » existe déjà",
@@ -2932,7 +2920,7 @@
     "cookieBotExitCheckFailed": "La dernière vérification n'a pas pu joindre le proxy ou le VPN de ce profil. Vérifiez-le, puis réessayez.",
     "cookieBotProxyKindUnsupported": "Ce profil utilise un proxy {{kind}}, qui nécessite le module Xray que nos hôtes n'exécutent pas. Cookie Bot s'exécute sur nos hôtes : attachez plutôt une sortie HTTP, HTTPS, SOCKS ou WireGuard.",
     "unknownCode": "Une erreur est survenue : {{code}}",
-    "cookieBotTouchFingerprintUnsupported": "Ce profil déclare un appareil tactile, que le bot ne peut pas piloter. Utilisez une empreinte de bureau.",
+    "cookieBotTouchFingerprintUnsupported": "Ce profil a l'empreinte d'un appareil tactile, que le bot ne peut pas piloter. Utilisez une empreinte de bureau.",
     "profileRunningRemotely": "Ce profil s'exécute sur une machine distante. Arrêtez d'abord la session distante.",
     "profileRemoteSyncPending": "Une session distante vient de se terminer. Ses modifications doivent être téléchargées avant d'ouvrir ce profil ici.",
     "profileDataNotDownloaded": "Les fichiers de ce profil n'ont pas encore été téléchargés sur cet ordinateur. Vérifiez que la synchronisation est connectée, puis réessayez.",
@@ -2966,14 +2954,14 @@
     "wayfernFingerprintGenerationFailed": "Impossible de créer une empreinte pour ce profil. {{detail}}",
     "wayfernGenerationLimitReached": "Limite temporaire de génération d'empreintes atteinte. Réessayez plus tard.",
     "wayfernCrossOsRequiresPlan": "Ce profil s'exécute en tant que {{detail}}, et cet ordinateur utilise un autre système d'exploitation. Pour l'ouvrir ici, il faut une formule Pro ou Team.",
-    "wayfernIdentityRefused": "Le navigateur n'a pas démarré avec l'identité de ce profil, il a donc été fermé. {{detail}}",
+    "wayfernIdentityRefused": "Le navigateur n'a pas pu ouvrir ce profil et a été fermé. {{detail}}",
     "wayfernInstanceLimitReached": "Trop de navigateurs sont ouverts pour votre forfait. Fermez un navigateur et réessayez.",
     "tooManyBrowsersRunning": "Fermez une fenêtre de navigateur pour continuer.",
     "wayfernPlanCheckUnavailable": "Impossible de vérifier votre forfait pour le moment. Réessayez dans un instant.",
     "wayfernCustomFingerprintRequiresPlan": "Votre forfait n'inclut pas les empreintes personnalisées.",
     "wayfernGenerationUnavailable": "Impossible de créer une empreinte pour le moment. Réessayez plus tard.",
-    "profileGenerationLimitReached": "Vous avez créé {{limit}} profils au cours de la dernière heure, la limite de votre offre. Attendez environ {{minutes}} minutes avant d'en créer un autre.",
-    "wayfernBrowserBusy": "Le navigateur était occupé à appliquer une empreinte. Réessayez.",
+    "profileGenerationLimitReached": "Vous avez atteint la limite de nouveaux profils de votre offre. Attendez environ {{minutes}} minutes avant d'en créer un autre.",
+    "wayfernBrowserBusy": "Le navigateur était occupé. Réessayez.",
     "wayfernBrowserExited": "Le navigateur s'est fermé pendant le démarrage. {{detail}}",
     "profileExportFailed": "Ce profil n'a pas pu être exporté. {{detail}}",
     "profileExportTooLarge": "Ce profil est trop volumineux pour être exporté. Effacez une partie de ses données de navigation puis réessayez.",
@@ -2982,7 +2970,6 @@
     "profileImportUnsafeArchive": "Cette archive tente d'écrire hors du dossier du profil, elle a donc été refusée.",
     "recordingAlreadyRunning": "Un enregistrement est déjà en cours. Arrêtez-le avant d'en commencer un autre.",
     "profileNotRunning": "Le navigateur de ce profil n'est pas lancé. Démarrez-le d'abord.",
-    "wayfern152Required": "L'enregistrement nécessite Wayfern 152 ou plus récent. Mettez à jour le navigateur de ce profil.",
     "recordingFailed": "L'enregistrement n'a pas pu démarrer. {{detail}}",
     "mcpRemoteRequiresSignIn": "Connectez-vous à votre compte Donut avant d'activer le contrôle à distance.",
     "mcpRemoteUnauthorized": "Donut cloud a refusé les identifiants de cet appareil. Déconnectez-vous puis reconnectez-vous.",
@@ -2998,7 +2985,7 @@
     "proxyTlsHandshakeFailed": "Impossible d'établir une connexion TLS avec {{proxy}}. Le proxy ne termine peut-être pas TLS sur ce port, ou son certificat n'est pas valide pour ce nom d'hôte.",
     "remoteNoCapacityPlatform": "Aucune machine {{platform}} n'est disponible pour le moment. Réessayez dans une minute.",
     "remoteNotConfigured": "L'exécution à distance n'est pas configurée sur ce déploiement.",
-    "remoteLaunchRefused": "L'hôte distant a refusé de démarrer cette session. Veuillez réessayer.",
+    "remoteLaunchRefused": "L'hôte distant a refusé de démarrer cette session. Réessayez.",
     "remoteLaunchRefusedDetail": "L'hôte distant a refusé de démarrer cette session : {{detail}}",
     "remoteFleetUnreachable": "La flotte distante n'a pas répondu. Réessayez dans une minute.",
     "remoteConcurrencyLimit": "Ce compte a déjà {{live}} sessions distantes en cours sur {{limit}}. Arrêtez-en une et réessayez.",
@@ -3192,7 +3179,7 @@
     "proxyUpstreamUnreachable": "Impossible de se connecter au proxy.",
     "proxyUpstreamTimeout": "Le proxy ne répond pas.",
     "proxyAuthFailed": "Le proxy a refusé le nom d'utilisateur ou le mot de passe.",
-    "vpnUnreachable": "Le serveur VPN ne répond pas.",
+    "vpnUnreachable": "Le serveur VPN ne répond pas. Si votre réseau bloque WireGuard, demandez à votre fournisseur VPN une configuration AmneziaWG.",
     "entityInUse": "Utilisé par {{count}} profils. Attribuez-leur d'abord un autre proxy ou VPN.",
     "syncPasswordBlocksRemoteRun": "Le mot de passe du chiffrement de synchronisation chiffre les réglages synchronisés de ce profil, et un hôte distant ne peut pas les déchiffrer. Pour l'exécuter à distance, supprimez le mot de passe dans les réglages Chiffrement de synchronisation.",
     "templateEngineUnsupported": "Le modèle indique un moteur que cette application n'a pas.",
@@ -3203,7 +3190,7 @@
     "browserUpdateFailed": "Impossible de terminer la mise à jour du navigateur : {{detail}}",
     "browserVersionsUnavailable": "Impossible d'obtenir les versions du navigateur : {{detail}}",
     "browserVersionsRefreshFailed": "Impossible d'actualiser les versions du navigateur : {{detail}}",
-    "browserDownloadFailed": "Impossible de télécharger le navigateur : {{detail}}",
+    "browserDownloadFailed": "Le téléchargement a échoué. Vérifiez la connexion, puis réessayez.",
     "browserLaunchFailed": "Impossible de démarrer le navigateur : {{detail}}",
     "browserOpenUrlFailed": "Impossible d'ouvrir le lien dans le navigateur : {{detail}}",
     "browserStopFailed": "Impossible d'arrêter le navigateur : {{detail}}",
@@ -3274,7 +3261,76 @@
     "proxyGeneratorPoolExhausted": "Le générateur de proxys n'a plus de ports libres. Prévenez son administrateur.",
     "proxyGeneratorRateLimited": "Trop de requêtes vers le générateur de proxys. Attendez une minute et réessayez.",
     "proxyGeneratorUnavailable": "Le générateur de proxys est indisponible : {{detail}}",
-    "proxyGeneratorRejected": "Le générateur de proxys a refusé la requête : {{detail}}"
+    "proxyGeneratorRejected": "Le générateur de proxys a refusé la requête : {{detail}}",
+    "portableUpdateFailed": "Owl n’a pas pu remplacer ses fichiers dans le dossier portable et garde la version actuelle. Fermez les programmes qui utilisent des fichiers de ce dossier, puis redémarrez à nouveau.",
+    "cloudBrowserUpdating": "Le navigateur cloud se met à jour vers votre version de Wayfern. Réessayez dans quelques minutes.",
+    "cookieBotCustomDnsUnsupported": "Ce profil utilise la liste DNS personnalisée, qui n'existe que sur cet ordinateur. Cookie Bot s'exécute sur nos serveurs : choisissez un niveau de liste de blocage intégré ou aucun.",
+    "wayfernCrossOsPrimaryDevice": "Ce profil s'exécute en tant que {{detail}}. Les profils d'un autre système d'exploitation ne fonctionnent que sur votre appareil principal. Déconnectez-vous de Owl sur vos autres ordinateurs, puis réessayez.",
+    "wayfernScreenNotOffered": "Cette taille d'écran n'est pas disponible. Choisissez une autre taille ou Toutes.",
+    "wayfernScreenNotFound": "Impossible de créer un profil avec cette taille d'écran. Réessayez ou choisissez Toutes.",
+    "wayfernScreenOptionsFailed": "Impossible de lire les tailles d'écran. {{detail}}",
+    "browserUpdateRequired": "Mettez à jour le navigateur pour lancer ce profil.",
+    "bypassRuleInvalid": "« {{rule}} » n'est pas une règle de contournement valide. Utilisez un domaine, une adresse IP, une plage comme 10.0.0.0/8 ou une expression régulière.",
+    "agentNotEntitled": "L’agent n’est pas disponible sur ce compte.",
+    "noCredits": "Il ne reste plus de crédits pour l’agent.",
+    "agentPlanRequired": "Les crédits de l’agent sont inclus dans une offre payante.",
+    "taskBudget": "La tâche a atteint son plafond de crédits.",
+    "agentUnsupported": "Cette version du navigateur ne peut pas exécuter l’agent. Mettez Wayfern à jour.",
+    "agentBusy": "Ce profil exécute déjà une tâche.",
+    "agentTokenRequired": "L’agent n’a pas pu se connecter. Réessayez.",
+    "agentEngineFailed": "L’agent n’a pas pu faire cela.",
+    "agentTaskEnded": "Cette tâche est déjà terminée.",
+    "agentEngineRestarted": "L'agent s'est arrêté de façon inattendue. Renvoyez votre message.",
+    "agentApprovalClosed": "Cette question n'est plus ouverte.",
+    "agentBrowserUnreachable": "Le navigateur du profil n’a pas répondu.",
+    "agentBrowserClosed": "Le navigateur s’est fermé avant la fin de la tâche.",
+    "agentTaskSilent": "L’agent n’a rien envoyé pendant 15 minutes, la tâche a donc été arrêtée.",
+    "agentPromptEmpty": "Écrivez d’abord une tâche.",
+    "agentStartUrlInvalid": "La page de départ doit être une adresse http ou https.",
+    "agentRoutineInvalid": "La routine n’est pas valide. Vérifiez ses champs.",
+    "agentRoutineNotFound": "Cette routine n’existe plus.",
+    "agentNoProfiles": "Choisissez au moins un profil.",
+    "agentTooManyProfiles": "Trop de profils. La limite est de {{max}}.",
+    "agentTaskNotFound": "Cette tâche n’est plus en cours.",
+    "agentBatchNotFound": "Cette exécution n’est plus dans la liste.",
+    "agentActionInvalid": "L’agent ne connaît pas cette action.",
+    "siteStorageNotFound": "Ces données de site ne sont plus dans le profil.",
+    "siteStorageUnsafePath": "Ces données de site pointent hors du dossier du profil, Owl ne les a donc pas modifiées.",
+    "siteStorageIoFailed": "Owl n'a pas pu modifier les données du site : {{detail}}",
+    "agentChatNotFound": "Ce chat n’existe plus.",
+    "profileLeaseHeld": "Ce profil est ouvert sur {{device}}. Il sera libre à {{time}}, ou quand cet appareil le fermera.",
+    "profileStillSyncing": "Ce profil est encore en cours de synchronisation. Réessayez dans un instant.",
+    "launchCancelled": "Lancement annulé.",
+    "extensionUpdateCheckFailed": "Impossible de rechercher des mises à jour sur le Chrome Web Store.",
+    "extensionNotFromStore": "Cette extension ne vient pas du Chrome Web Store.",
+    "extensionUpdateNeedsConsent": "La nouvelle version demande plus d'accès : {{permissions}}",
+    "bookmarksFileInvalid": "Owl ne peut pas lire de favoris dans ce fichier. Utilisez le fichier Bookmarks de Chrome ou un fichier HTML exporté.",
+    "previewsNotEntitled": "Les aperçus en direct nécessitent le forfait Pro ou supérieur.",
+    "agentRoutineLimit": "Vous avez atteint le nombre maximal de routines. Supprimez-en une pour en ajouter une autre.",
+    "agentScheduleTooOften": "Une routine peut s'exécuter au plus une fois toutes les 5 minutes.",
+    "desktopOffline": "Owl n'était pas ouvert à l'heure prévue.",
+    "desktopRefused": "Owl n'a pas pu lancer cette exécution.",
+    "runLost": "Donut a cessé de rendre compte de cette exécution.",
+    "agentColumnDuplicate": "Chaque colonne doit avoir son propre nom.",
+    "agentExportFailed": "Le fichier n’a pas pu être enregistré.",
+    "agentSettingsNotSaved": "La tâche n’a pas démarré : ses limites n’ont pas pu être enregistrées.",
+    "agentMemoryUnreadable": "Les notes de l’agent pour ce profil sont illisibles.",
+    "agentNoteNotFound": "Cette note n’existe plus.",
+    "agentPlaybookInvalid": "Vérifiez le nom, les instructions et les sites du guide.",
+    "agentPlaybookReadOnly": "Seul son auteur ou un admin de l’équipe peut modifier ce guide.",
+    "agentPlaybookNotFound": "Ce guide n’existe plus.",
+    "agentPlaybookLimit": "Vous avez le nombre maximal de guides.",
+    "agentPlaybookSiteInvalid": "Un site doit être un domaine, comme shop.example.com.",
+    "agentSubscriptionInvalid": "Vérifiez l’adresse et l’événement.",
+    "agentSubscriptionUrlInvalid": "Utilisez une adresse https.",
+    "agentSubscriptionNotFound": "Cette livraison n’existe plus.",
+    "agentSubscriptionLimit": "Vous avez le nombre maximal de livraisons.",
+    "agentIntegrationsNotEntitled": "Les webhooks et les livraisons ne sont pas actifs pour ce compte.",
+    "agentFieldInvalid": "Un champ n’est pas valide.",
+    "agentHookNotFound": "Cette routine n’a pas de webhook.",
+    "agentHookBusy": "Trop d’appels de webhook attendent cette routine.",
+    "agentRoutineDisabled": "La routine est désactivée.",
+    "agentActionCap": "La limite quotidienne d’actions est atteinte."
   },
   "rail": {
     "profiles": "Profils",
@@ -3295,7 +3351,9 @@
       "tips": "Astuces",
       "tipsHint": "Découverte des fonctions",
       "feedback": "Envoyer un avis",
-      "feedbackHint": "Signaler un bug ou partager une idée"
+      "feedbackHint": "Signaler un bug ou partager une idée",
+      "previews": "Aperçus en direct",
+      "previewsHint": "Tous les profils lancés d'un coup d'œil"
     },
     "network": "Réseau",
     "integrations": "Intégrations",
@@ -3322,11 +3380,12 @@
     "trash": "Corbeille",
     "agent": "Agent",
     "workspace": "Serveur Owl",
-    "cloudflare": "Cloudflare"
+    "cloudflare": "Cloudflare",
+    "previews": "Aperçus en direct"
   },
   "encryption": {
     "required": {
-      "title": "Synchronisation en pause — mot de passe requis",
+      "title": "Synchronisation en pause: mot de passe requis",
       "description": "Des données chiffrées ont été téléchargées mais aucun mot de passe E2E n'est défini sur cet appareil. Ouvrez Paramètres → Chiffrement et entrez le mot de passe pour reprendre.",
       "openSettings": "Ouvrir les paramètres"
     },
@@ -3352,17 +3411,15 @@
     "loggedOut": "Déconnecté",
     "signedOut": "Déconnecté",
     "signedOutDescription": "Connectez-vous pour activer la synchronisation cloud, les profils chiffrés et les fonctionnalités d’équipe.",
-    "plan": "Plan : {{plan}} · {{period}}",
+    "plan": "Offre {{plan}} · {{period}}",
     "teamSeat": "Siège {{role}} dans {{team}}",
     "teamSeatUnnamed": "Siège {{role}} dans une équipe",
     "refresh": "Actualiser",
     "logout": "Se déconnecter",
     "signIn": "Se connecter",
     "fields": {
-      "plan": "Forfait",
       "status": "Statut",
       "teamRole": "Rôle d’équipe",
-      "period": "Période",
       "device": "Appareil"
     },
     "tabs": {
@@ -3396,10 +3453,40 @@
       "removed": "Serveur de synchronisation retiré.",
       "switched": "Synchronisation avec {{server}}.",
       "tokenServer": "{{host}} (jeton de synchronisation)"
+    },
+    "planOnly": "Offre {{plan}}",
+    "plans": {
+      "free": "Gratuit",
+      "solo": "Solo",
+      "pro": "Pro",
+      "team": "Team",
+      "enterprise": "Enterprise"
+    },
+    "periods": {
+      "monthly": "Mensuel",
+      "yearly": "Annuel"
+    },
+    "statuses": {
+      "active": "Actif",
+      "trialing": "Essai",
+      "past_due": "Paiement en retard",
+      "unpaid": "Impayé",
+      "canceled": "Résilié",
+      "incomplete": "Incomplet",
+      "incomplete_expired": "Expiré",
+      "paused": "En pause"
+    },
+    "seePlans": "Voir les offres",
+    "manageSubscription": "Gérer l'abonnement",
+    "hoursLeftOf": "{{left}} h restantes sur {{total}} h",
+    "benefits": {
+      "sync": "Synchronisez profils, proxys et groupes entre vos appareils",
+      "backup": "Gardez une copie chiffrée de vos profils dans le cloud",
+      "team": "Partagez des profils avec votre équipe",
+      "remote": "Lancez des profils dans le cloud et gardez leurs cookies à jour avec Cookie Bot"
     }
   },
   "shortcutsPage": {
-    "title": "Raccourcis clavier",
     "description": "Accélérez votre flux de travail avec ces raccourcis.",
     "paletteHint": "Recherche dans toutes les pages, profils et actions.",
     "holdHint": "Maintenez ces touches pour voir les raccourcis qui les utilisent.",
@@ -3409,7 +3496,9 @@
       "run": "Exécuter la commande sélectionnée",
       "back": "Revenir quand la recherche est vide",
       "close": "Fermer la palette"
-    }
+    },
+    "reorderTab": "Déplacer l'onglet de groupe actif",
+    "reorderRow": "Déplacer la ligne active"
   },
   "commandPalette": {
     "placeholder": "Tapez une commande ou recherchez...",
@@ -3418,14 +3507,17 @@
       "profiles": "Profils",
       "actions": "Actions",
       "profileGroups": "Groupes de profils",
-      "recent": "Récents"
+      "recent": "Récents",
+      "pinned": "Épinglés"
     },
     "actions": {
       "launchProfile": "Lancer {{name}}",
       "stopProfile": "Arrêter {{name}}",
-      "profileInfo": "Informations — {{name}}",
+      "profileInfo": "Informations: {{name}}",
       "createProfile": "Créer un profil",
-      "about": "À propos de Owl"
+      "about": "À propos de Owl",
+      "agentChat": "Nouveau chat avec l’agent",
+      "showWindow": "Afficher la fenêtre de {{name}}"
     },
     "pages": {
       "launch": {
@@ -3451,6 +3543,12 @@
         "title": "Groupes",
         "placeholder": "Rechercher un groupe...",
         "empty": "Aucun groupe pour l'instant."
+      },
+      "window": {
+        "entry": "Afficher une fenêtre…",
+        "title": "Afficher la fenêtre",
+        "placeholder": "Rechercher un profil lancé...",
+        "empty": "Aucun profil n'est lancé."
       }
     },
     "emptyFor": "Aucun résultat pour « {{query}} ».",
@@ -3489,7 +3587,12 @@
       "newProfile": "nouveau ajouter créer profil navigateur",
       "stopAllRunning": "arrêter tous en cours fermer quitter",
       "focusSearch": "rechercher trouver filtrer",
-      "goBack": "retour échap accueil"
+      "goBack": "retour échap accueil",
+      "agentChat": "agent chat demander assistant ia conversation tâche",
+      "window": "fenêtre afficher focus avant basculer",
+      "zoomIn": "zoom agrandir plus grand taille échelle",
+      "zoomOut": "zoom réduire plus petit taille échelle",
+      "zoomReset": "zoom réinitialiser défaut taille réelle 100"
     },
     "listLabel": "Commandes"
   },
@@ -3513,7 +3616,10 @@
     "newProfile": "Nouveau profil",
     "stopAllRunning": "Arrêter tous les profils en cours",
     "focusSearch": "Rechercher des profils",
-    "goBack": "Retour aux Profils"
+    "goBack": "Retour aux Profils",
+    "zoomIn": "Interface plus grande",
+    "zoomOut": "Interface plus petite",
+    "zoomReset": "Taille d'interface par défaut"
   },
   "closeConfirm": {
     "title": "Fermer Owl ?",
@@ -3528,25 +3634,16 @@
   "onboarding": {
     "steps": {
       "createProfile": {
-        "title": "Créez votre premier profil",
         "content": "Cliquez ici pour créer votre premier profil. Il s'ouvre dans Camoufox, le Firefox anti-détection fourni avec Owl."
-      },
-      "dnsBlocking": {
-        "title": "Blocage DNS",
-        "content": "Utilisez ce menu pour définir le niveau de la liste de blocage DNS du profil : il bloque les publicités, les traqueurs et les logiciels malveillants au niveau du réseau. Les niveaux supérieurs bloquent davantage."
       }
     },
-    "buttons": {
-      "skip": "Passer",
-      "finish": "Terminer"
-    },
     "thankYou": {
-      "title": "Merci d'avoir choisi Owl",
-      "body": "Avec un peu de chance, il rendra votre navigation plus privée : chaque identité séparée et rien ne quittant votre machine. Bonne navigation !",
-      "cta": "Commencer à naviguer"
+      "title": "Merci d'avoir choisi Owl"
     },
-    "stepOf": "Étape {{current}} sur {{total}}",
-    "progress": "Progression de la visite"
+    "launch": {
+      "title": "Ouvrez votre profil",
+      "content": "Lancer ouvre ce profil dans son propre navigateur."
+    }
   },
   "welcome": {
     "title": "Bienvenue dans Owl",
@@ -3556,40 +3653,11 @@
     "permissions": {
       "title": "Autoriser le micro et la caméra",
       "desc": "Accordez l'accès pour que les sites nécessitant un micro ou une caméra fonctionnent dans vos profils de navigateur. macOS le demande une fois ; chaque site vous le demandera quand même individuellement.",
-      "skip": "Plus tard",
       "grant": "Autoriser l'accès",
       "requesting": "Demande en cours…"
     },
     "ready": {
-      "title": "Préparation en cours",
-      "descDownloading": "Téléchargement de votre premier navigateur (Camoufox). Cette configuration unique s'exécute en arrière-plan — patientez un instant.",
-      "descReady": "Votre navigateur est prêt. Créons votre premier profil.",
-      "cta": "Créer mon premier profil",
-      "downloading": "Téléchargement…",
-      "extracting": "Extraction…",
-      "stats": "{{downloaded}} sur {{total}}",
-      "speed": "{{speed}}/s",
-      "timeLeft": "{{time}} restant",
-      "descExtracting": "Extraction de votre navigateur. Cette configuration unique s'exécute en arrière-plan, patientez.",
-      "almostFinished": "Presque terminé…",
-      "errorTitle": "Échec de la configuration",
-      "errorDownload": "Impossible de télécharger {{browser}}. Vérifiez votre connexion et réessayez.",
-      "errorExtraction": "Impossible d'extraire {{browser}}. Veuillez réessayer.",
-      "errorGeneric": "Une erreur s'est produite lors de la configuration de {{browser}}. Veuillez réessayer.",
-      "retry": "Réessayer"
-    },
-    "features": {
-      "title": "Fonctionnalités",
-      "items": {
-        "setDefault": "Définir comme navigateur par défaut",
-        "proxy": "Prise en charge des proxys (HTTP/SOCKS5)",
-        "vpn": "Prise en charge du VPN (WireGuard)",
-        "profiles": "Profils locaux illimités",
-        "api": "API de gestion des profils",
-        "openSource": "Open source",
-        "groups": "Groupes de profils",
-        "cookies": "Import et export de cookies"
-      }
+      "descDownloading": "Téléchargement de votre premier navigateur (Camoufox). Cette configuration unique s'exécute en arrière-plan — patientez un instant."
     },
     "license": {
       "title": "Licence",
@@ -3598,18 +3666,17 @@
       "personalTitle": "Usage personnel",
       "personalDesc": "Gratuit à vie.",
       "commercialTitle": "Usage commercial",
-      "trialBadge": "2 semaines gratuites",
       "commercialDesc": "Gratuit pendant une évaluation de 2 semaines. Ensuite, un forfait payant permet de maintenir et de faire prospérer le projet."
     },
     "progress": "Progression de la configuration"
   },
   "wayfernBlocked": {
-    "title": "Automatisation du navigateur en pause",
-    "description": "L'automatisation du navigateur fonctionne sur un seul appareil à la fois, et un autre appareil connecté l'utilise actuellement. Déconnectez-vous sur cet appareil, puis relancez le profil."
+    "title": "Ce n'est pas votre appareil principal",
+    "description": "L'automatisation du navigateur et les profils d'un autre système d'exploitation ne fonctionnent que sur votre appareil principal. Déconnectez-vous de Owl sur vos autres ordinateurs, puis réessayez."
   },
   "profileGenerationLimit": {
-    "title": "Limite horaire de profils atteinte",
-    "description": "La limite horaire de nouveaux profils de votre offre est atteinte. La création reprend au fil de l'heure, votre compte n'est donc pas bloqué."
+    "title": "Limite de profils atteinte",
+    "description": "La limite de nouveaux profils de votre offre est atteinte. Vous pourrez bientôt en créer à nouveau. Votre compte n'est pas bloqué."
   },
   "wayfernConfigDialog": {
     "titleView": "Voir les paramètres d'empreinte - {{name}} ({{browser}})",
@@ -3654,9 +3721,6 @@
     },
     "diagnostics": {
       "title": "Diagnostic",
-      "version": "Version",
-      "channel": "Canal",
-      "system": "Système",
       "yes": "Oui",
       "no": "Non",
       "notInstalled": "Non installé",
@@ -3688,7 +3752,7 @@
   "consistencyWarning": {
     "timezoneDetail": "Le nœud de sortie est dans {{exit}}, mais l'empreinte indique {{fingerprint}}.",
     "languageDetail": "Le pays de sortie est {{country}}, mais la langue de l'empreinte est {{fingerprint}}.",
-    "explainer": "Un fuseau horaire ou une langue en désaccord avec votre IP de sortie est un signal anti-bot fort, même si votre appareil réel ne fuite jamais. Alignez l'empreinte sur l'emplacement du proxy pour réduire les traitements hostiles.",
+    "explainer": "Un fuseau horaire ou une langue en désaccord avec votre IP de sortie est un signal anti-bot fort. Alignez l'empreinte sur l'emplacement du proxy pour réduire les traitements hostiles.",
     "matchToProxy": "Aligner l'empreinte sur le proxy",
     "matching": "Alignement…",
     "matchSuccess": "Empreinte mise à jour pour correspondre au proxy. Relancez le profil pour l'appliquer.",
@@ -4026,7 +4090,8 @@
       "profileNotSynced": "La copie dans le cloud est incomplète ; terminez la synchronisation depuis un poste",
       "profileOsMismatch": "Le profil vient d'un autre système d'exploitation que l'hôte qui l'a exécuté",
       "cancelledByUser": "Arrêté à la main",
-      "unknown": "Raison inconnue ({{code}})"
+      "unknown": "Raison inconnue ({{code}})",
+      "cloudBrowserUpdating": "Le navigateur cloud se mettait à jour vers votre version de Wayfern"
     },
     "exitCheck": {
       "failed": "La dernière vérification ({{time}}) n'a pas pu joindre le proxy ou le VPN. Vérifiez-le.",
@@ -4075,21 +4140,23 @@
     "dontWarnExtensions": "Ne plus m'avertir à propos de ces extensions",
     "applyToRemaining": "Appliquer ce choix aux profils restants",
     "cancelledSummary": "{{cancelled}} lancements sur {{total}} annulés",
-    "vpnExtensionEntry": " {{version}} — {{capability}}, {{source}}",
-    "vpnExtensionEntryNoVersion": " — {{capability}}, {{source}}",
+    "vpnExtensionEntry": " {{version}}: {{capability}}, {{source}}",
+    "vpnExtensionEntryNoVersion": ": {{capability}}, {{source}}",
     "scanIncompleteMissing": "Ce profil n'a jamais été lancé : seules les extensions gérées par Owl ont pu être vérifiées.",
     "exitUnverifiedTimezone": "L'empreinte de ce profil ne déclare aucun fuseau horaire, la vérification de la sortie ne peut donc rien vérifier. Le démarrage n'est pas bloqué, mais rien n'a été comparé non plus.",
     "exitUnverifiedLanguage": "La langue de l'empreinte de ce profil ne peut pas être comparée au pays de sortie ; cette vérification reste donc non vérifiée, et non réussie.",
     "routeProxyHeading": "Le proxy ne répond pas",
     "routeVpnHeading": "Le VPN ne répond pas",
-    "routeExplainer": "Les pages risquent de ne pas se charger. Vérifiez le proxy ou le VPN, ou lancez quand même."
+    "routeExplainer": "Les pages risquent de ne pas se charger. Vérifiez le proxy ou le VPN, ou lancez quand même.",
+    "routeMissingHeading": "Aucun proxy ni VPN",
+    "routeMissingBody": "Les sites voient votre véritable adresse IP."
   },
   "profileMotion": {
     "inspectorSections": "Sections du profil",
     "dragHandle": "Déplacer {{name}} dans un groupe",
-    "dragHint": "Faites glisser vers un groupe ou cliquez pour choisir. Échap annule.",
+    "dragHint": "Faites glisser vers un groupe ou entre des lignes, ou cliquez pour choisir un groupe. Échap annule.",
     "dragSelection": "Profils sélectionnés : {{count}}",
-    "dragPickedUp": "Déplacement de la sélection ({{count}}). Déposez sur un groupe ou appuyez sur Échap pour annuler.",
+    "dragPickedUp": "Déplacement de la sélection ({{count}}). Déposez sur un groupe ou entre des lignes, ou appuyez sur Échap pour annuler.",
     "dragTarget": "Déplacer vers {{group}}",
     "dragUnavailable": "Ces profils ne peuvent pas être déplacés pour le moment.",
     "dragCancelled": "Déplacement annulé.",
@@ -4116,35 +4183,10 @@
     "starting": "Lancement des profils et connexion du synchroniseur…",
     "startError": "Le synchroniseur n’a pas pu démarrer. Votre sélection est conservée. Vérifiez les profils et réessayez."
   },
-  "isolationDemo": {
-    "title": "Un changement. Un profil.",
-    "description": "Essayez ces profils d’exemple. Rien ici ne modifie vos vrais profils.",
-    "research": "Recherche",
-    "shopping": "Achats",
-    "cookies": "Cookie de session",
-    "noCookie": "Aucun cookie de session",
-    "savedCookie": "Cookie de session enregistré",
-    "route": "Route",
-    "direct": "Directe",
-    "proxy": "Proxy d’exemple",
-    "signIn": "Se connecter",
-    "signOut": "Se déconnecter",
-    "switchRoute": "Changer de route",
-    "reset": "Réinitialiser l’exemple",
-    "hint": "Sélectionnez un profil, puis modifiez son cookie ou sa route.",
-    "changed": "{{name}} a changé. L’autre profil a conservé son propre cookie et sa route.",
-    "resetDone": "Les deux exemples ont été réinitialisés.",
-    "device": "Appareil",
-    "site": "Site"
-  },
   "appFeedback": {
     "saveFailed": "Impossible d’enregistrer les paramètres",
     "searchSettings": "Rechercher un paramètre…",
-    "pendingChanges": "Modifications non enregistrées : {{count}}",
-    "reviewChanges": "Voir les modifications",
-    "noChanges": "Aucune modification non enregistrée",
     "discardChanges": "Annuler les modifications",
-    "appliesImmediately": "Les actions de cette section s’appliquent immédiatement.",
     "searchShortcuts": "Rechercher un raccourci…",
     "requestedSchedule": "Les barres indiquent la durée maximale demandée dans chaque fuseau. Les chevauchements partagent des jours ; les exécutions réelles peuvent varier.",
     "overlappingBookings": "Créneaux en chevauchement : {{count}}",
@@ -4182,7 +4224,8 @@
       "starting": "Démarrage du navigateur",
       "running": "Navigateur en cours d’exécution",
       "failed": "Échec du lancement",
-      "stopped": "Dernier lancement terminé ; le navigateur est arrêté"
+      "stopped": "Dernier lancement terminé ; le navigateur est arrêté",
+      "cancelled": "Lancement annulé"
     },
     "checking": "Vérification…",
     "testConnection": "Tester la connexion",
@@ -4280,7 +4323,6 @@
     "deletedMany_many": "{{count}} éléments supprimés"
   },
   "agent": {
-    "description": "Voyez ce que fait votre agent IA dans Donut, répondez à ses questions et intervenez quand une page a besoin de vous.",
     "tabs": {
       "conversation": "Conversation",
       "profiles": "Profils",
@@ -4298,7 +4340,6 @@
       "notePlaceholder": "Par exemple : je change les proxys. Attendez que je reprenne.",
       "explain": "Pendant la pause, les agents peuvent toujours lire vos notes et vous poser des questions.",
       "confirm": "Mettre en pause",
-      "banner": "Agents en pause depuis {{time}}.",
       "bannerNote": "Votre note : {{note}}",
       "resume": "Reprendre",
       "pausedToast": "Agents en pause",
@@ -4322,11 +4363,9 @@
       "starterCopied": "Instructions copiées"
     },
     "request": {
-      "needsYou": "Vous attend",
       "waitingCount": "Demandes en attente : {{count}}",
       "questionTitle": "{{agent}} demande",
       "helpTitle": "{{agent}} a besoin d'une personne",
-      "choices": "Réponses suggérées",
       "answerLabel": "Votre réponse",
       "answerPlaceholder": "Saisissez une réponse",
       "send": "Envoyer"
@@ -4375,7 +4414,8 @@
       "joined": "{{agent}} a rejoint la conversation",
       "left": "{{agent}} est parti",
       "feedbackSent": "a envoyé un avis à l'équipe Donut",
-      "feedbackLogs": "Journaux joints"
+      "feedbackLogs": "Journaux joints",
+      "feedbackAnonymous": "Envoyé anonymement : l'équipe Donut ne peut pas répondre. Pour obtenir une réponse, envoyez un avis depuis le menu Plus."
     },
     "composer": {
       "label": "Note pour votre agent",
@@ -4462,7 +4502,8 @@
         "scroll": "Faire défiler",
         "sleep": "Patienter",
         "type": "Saisir",
-        "waitFor": "Attendre"
+        "waitFor": "Attendre",
+        "hold": "Maintenir appuyé"
       },
       "fields": {
         "attribute": "Attribut (facultatif)",
@@ -4557,6 +4598,527 @@
         "testFailed": "La notification de test a échoué (statut du webhook {{status}}).",
         "secretRotated": "Nouveau secret de signature créé."
       }
+    },
+    "credits": {
+      "unlimited": "Crédits illimités",
+      "detail": "{{used}} sur {{total}} crédits utilisés sur cette période",
+      "left": "{{n}} crédits restants",
+      "meter": "Crédits restants sur cette période"
+    },
+    "tasks": {
+      "status": {
+        "queued": "En attente",
+        "launching": "Démarrage",
+        "running": "En cours",
+        "paused": "En pause",
+        "needs_approval": "Vous attend",
+        "done": "Terminé",
+        "failed": "Échec",
+        "stopped": "Arrêtée",
+        "no_credits": "Plus de crédits",
+        "budget": "Plafond de crédits atteint",
+        "missed": "Manquée",
+        "unknown": "Inconnu",
+        "pending": "En attente"
+      },
+      "chooseProfiles": "Choisir des profils",
+      "searchProfiles": "Rechercher des profils",
+      "noProfileMatch": "Aucun profil ne correspond",
+      "clearProfiles": "Effacer la sélection",
+      "allProfiles": "Tout sélectionner",
+      "promptPlaceholder": "Dites à l’agent quoi faire, avec vos mots",
+      "startUrl": "Page de départ",
+      "options": "Options de la tâche",
+      "autonomy": "Quand il agit",
+      "autonomyOptions": {
+        "ask": "Demander avant les étapes importantes",
+        "auto": "Agir seul"
+      },
+      "creditCap": "Plafond de crédits",
+      "noCap": "Sans plafond",
+      "concurrency": "En même temps",
+      "concurrencyDefault": "Par défaut",
+      "stepKinds": {
+        "think": "Réflexion",
+        "act": "Action",
+        "observe": "Constaté"
+      },
+      "approvalTitle": "L’agent demande",
+      "decline": "Refuser",
+      "approve": "Approuver",
+      "endedNoCredits": "Arrêtée : plus de crédits.",
+      "endedBudget": "Arrêtée au plafond de crédits.",
+      "streamLabel": "Étapes sur {{name}}",
+      "credits": "{{n}} crédits",
+      "resume": "Reprendre",
+      "pause": "Pause",
+      "stop": "Arrêter",
+      "launching": "Démarrage du navigateur…",
+      "waitingFirstStep": "En attente de la première étape…",
+      "steerLabel": "Message à l’agent",
+      "steerPlaceholder": "Guidez l’agent, par exemple : seulement les non lus",
+      "steerSend": "Envoyer",
+      "needsYou": "En attente de votre réponse",
+      "unknownProfile": "Profil supprimé",
+      "progress": "{{done}} sur {{total}} terminées",
+      "fromRoutine": "Routine",
+      "stopAll": "Tout arrêter",
+      "retryFailed": "Relancer les échecs",
+      "dismiss": "Retirer de la liste",
+      "runOn_one": "Lancer sur {{count}} profil",
+      "runOn_many": "Lancer sur {{count}} profils",
+      "runOn_other": "Lancer sur {{count}} profils",
+      "profileCount_one": "{{count}} profil",
+      "profileCount_many": "{{count}} profils",
+      "profileCount_other": "{{count}} profils",
+      "stepCount_one": "{{count}} étape",
+      "stepCount_many": "{{count}} étapes",
+      "stepCount_other": "{{count}} étapes",
+      "filterLabel": "Afficher les profils par état",
+      "rowsLabel": "Profils de cette exécution",
+      "allProfilesBack": "Retour à tous les profils"
+    },
+    "routines": {
+      "updated": "Routine enregistrée",
+      "created": "Routine créée",
+      "name": "Nom",
+      "namePlaceholder": "Vérifier la boîte de réception le matin",
+      "prompt": "Tâche",
+      "profiles": "Profils",
+      "creditCap": "Plafond de crédits par exécution",
+      "cron": "Expression cron",
+      "noRuns": "Aucune exécution pour l’instant",
+      "manual": "Lancement manuel",
+      "new": "Nouvelle routine",
+      "runAria": "Lancer {{name}}",
+      "run": "Lancer",
+      "history": "Exécutions",
+      "deleteTitle": "Supprimer {{name}} ?",
+      "deleteDescription": "La routine et son calendrier sont supprimés.",
+      "menuAria": "Plus d’options pour {{name}}",
+      "every": {
+        "daily": "Chaque jour à {{time}}",
+        "weekdays": "En semaine à {{time}}",
+        "weekends": "Le week-end à {{time}}",
+        "weekly": "Chaque {{day}} à {{time}}",
+        "hourly": "Chaque heure à la minute {{minute}}",
+        "custom": "Selon la planification {{cron}}",
+        "minutes_one": "Chaque minute",
+        "minutes_many": "Toutes les {{count}} minutes",
+        "minutes_other": "Toutes les {{count}} minutes"
+      },
+      "paused": "En pause",
+      "pausedPlan": "La planification est en pause. Les planifications nécessitent une offre payante.",
+      "pausedResume": "La planification a été mise en pause quand votre offre n'incluait pas les planifications."
+    },
+    "chat": {
+      "chooseProfile": "Choisir un profil",
+      "newChat": "Nouveau chat",
+      "chats": "Chats",
+      "justNow": "Maintenant",
+      "delete": "Supprimer le chat",
+      "confirmDelete": "Cliquez à nouveau pour supprimer",
+      "noProfiles": "Créez d’abord un profil Wayfern. L’agent travaille dans son navigateur.",
+      "placeholderStart": "Demandez quelque chose à l’agent",
+      "placeholderFollowUp": "Écrire une suite",
+      "placeholderSteer": "Guidez l’agent pendant qu’il travaille",
+      "hint": "Entrée pour envoyer, Maj+Entrée pour une nouvelle ligne",
+      "send": "Envoyer",
+      "steer": "Envoyé pendant le travail",
+      "steps": "Étapes",
+      "replyLabel": "Répondre à l’agent",
+      "replyPlaceholder": "Réponse (facultatif)",
+      "fresh": "L’agent n’a pas pu poursuivre la tâche précédente et recommence. Il ne voit pas les messages précédents.",
+      "noCreditsTitle": "Plus de crédits",
+      "noCreditsBody": "L’agent s’arrête jusqu’à la prochaine période ou jusqu’à l’achat de crédits.",
+      "worked_one": "{{count}} étape effectuée",
+      "worked_many": "{{count}} étapes effectuées",
+      "worked_other": "{{count}} étapes effectuées",
+      "groups": "Groupes",
+      "profiles": "Profils",
+      "routines": "Routines",
+      "placeholderRun": "Demandez quelque chose à l’agent dans chaque profil",
+      "placeholderRoutine": "Que doit faire la routine ?",
+      "saveRoutine": "Enregistrer la routine",
+      "saveAsRoutine": "Enregistrer comme routine",
+      "routineOn": "Activée",
+      "routineOff": "Désactivée",
+      "repeat": {
+        "label": "Répéter",
+        "once": "Ne pas répéter",
+        "hourly": "Toutes les heures",
+        "daily": "Chaque jour",
+        "weekdays": "En semaine",
+        "weekly": "Chaque semaine",
+        "custom": "Personnalisé",
+        "day": "Jour",
+        "at": "Heure",
+        "needsPlan": "Les planifications nécessitent un forfait payant"
+      },
+      "host": {
+        "save": "Nouvelle routine",
+        "edit": "Modifier la routine",
+        "run": "Lancer la routine",
+        "delete": "Supprimer la routine",
+        "tasks": "Lancer dans d’autres profils",
+        "saved": "{{name}} enregistrée",
+        "deleted": "{{name}} supprimée",
+        "started_one": "Lancée dans {{count}} profil",
+        "started_other": "Lancée dans {{count}} profils",
+        "declined": "Annulé"
+      },
+      "sync": {
+        "locked": "Ouvrez Owl sur un ordinateur qui a vos chats pour les synchroniser ici.",
+        "erase": "Effacer les chats synchronisés",
+        "eraseTitle": "Effacer les chats synchronisés ?",
+        "eraseBody": "Ils sont supprimés de tous les appareils. Les chats de cet ordinateur restent.",
+        "eraseConfirm": "Effacer"
+      },
+      "fillBlank": "Remplacez {{blank}} par vos propres mots. Tab passe au champ suivant."
+    },
+    "shell": {
+      "sidebar": "Chats, exécutions et routines",
+      "showSidebar": "Afficher la barre latérale"
+    },
+    "sidebar": {
+      "live": "En cours",
+      "noMatch": "Aucun résultat.",
+      "nextRun": "Prochaine {{when}}"
+    },
+    "console": {
+      "title": "Agents connectés",
+      "back": "Retour aux chats"
+    },
+    "home": {
+      "title": "Que doivent faire vos profils ?"
+    },
+    "live": {
+      "label": "Vue en direct de {{name}}"
+    },
+    "templates": {
+      "title": "Modèles",
+      "all": "Tous les modèles",
+      "search": "Rechercher des modèles",
+      "categoriesLabel": "Catégories",
+      "allCategories": "Tous",
+      "noMatch": "Aucun modèle ne correspond",
+      "asksFirst": "L’agent vous demande avant de publier, d’envoyer, de payer ou de changer des réglages",
+      "scope": {
+        "one": "Un profil",
+        "each": "Chaque profil"
+      },
+      "categories": {
+        "accounts": "Comptes",
+        "social": "Réseaux sociaux",
+        "sellers": "Vendeurs",
+        "ads": "Publicité et affiliation",
+        "research": "Recherche",
+        "monitoring": "Surveillance",
+        "health": "État des profils"
+      },
+      "items": {
+        "accountStatus": {
+          "title": "Vérifier l’état du compte",
+          "description": "Connecté, limité ou bloqué",
+          "prompt": "Ouvrez [site] et vérifiez le compte de ce profil. Donnez une ligne : le nom du compte, s’il est connecté, et tout avertissement sur la page, comme une limite, un blocage, une demande de vérification ou une facture impayée. S’il est déconnecté et que le navigateur a enregistré le mot de passe, reconnectez-vous. S’il demande un code ou un captcha, arrêtez-vous et prévenez-moi. Ne changez aucun réglage."
+        },
+        "warmUp": {
+          "title": "Chauffer un profil",
+          "description": "Naviguer comme un vrai visiteur",
+          "prompt": "Chauffez ce profil pendant environ 15 minutes. Visitez des sites populaires d’actualité, de météo, de vidéo et d’achat du pays du proxy de ce profil. Acceptez les bannières de cookies, faites défiler, ouvrez quelques articles et pages produits, et regardez une partie d’une vidéo. Recherchez [sujet] et ouvrez deux résultats. Ne vous connectez pas, ne vous inscrivez pas et n’achetez rien. À la fin, listez les sites visités."
+        },
+        "sessionCheck": {
+          "title": "Vérifier les sessions et la 2FA",
+          "description": "Appareils connectés et validation en deux étapes",
+          "prompt": "Ouvrez la page de sécurité de mon compte sur [site]. Listez chaque session ou appareil connecté avec sa position, son type d’appareil et sa dernière activité, et dites-moi si la validation en deux étapes est activée. Marquez chaque session qui ne vient pas du pays du proxy de ce profil. Demandez-moi avant de déconnecter une session ou de changer un réglage de sécurité."
+        },
+        "passwordAge": {
+          "title": "Rappel de changement de mot de passe",
+          "description": "Trouve les mots de passe de plus de 90 jours",
+          "prompt": "Ouvrez les réglages de sécurité de mon compte sur [site] et trouvez quand le mot de passe a été changé pour la dernière fois. Si c’était il y a plus de 90 jours, ou si la page ne le dit pas, prévenez-moi. Demandez-moi avant de changer le mot de passe, et utilisez seulement un nouveau mot de passe que je vous donne."
+        },
+        "platformNotices": {
+          "title": "Lire les avis de la plateforme",
+          "description": "Avertissements et demandes du site",
+          "prompt": "Ouvrez [site] dans le compte de ce profil et lisez les notifications et messages des 7 derniers jours qui viennent de la plateforme elle-même, pas des autres utilisateurs. Listez chaque avis qui demande une action : date, objet, ce qu’il demande et le délai. Ne répondez, n’acceptez et ne contestez rien."
+        },
+        "postAcross": {
+          "title": "Publier sur chaque compte",
+          "description": "Une publication, écrite pour chaque compte",
+          "prompt": "Ouvrez [site] dans le compte de ce profil et lisez ses 5 dernières publications. Écrivez une nouvelle publication sur [sujet] dans le même ton et la même langue, en moins de 280 caractères. Montrez-moi le texte et demandez-moi avant de le publier. Après la publication, donnez-moi le lien."
+        },
+        "dailyPost": {
+          "title": "Publier depuis une liste",
+          "description": "Prend la publication suivante d’un document",
+          "prompt": "Ouvrez le document à [lien] et trouvez la première publication qui n’est pas marquée comme faite. Publiez-la sur [site] depuis le compte de ce profil, avec son image si elle en a une. Demandez-moi avant de publier. Puis marquez la publication comme faite dans le document et donnez-moi son lien."
+        },
+        "replyComments": {
+          "title": "Répondre aux commentaires",
+          "description": "Brouillons de réponses aux nouveaux commentaires",
+          "prompt": "Ouvrez les 3 dernières publications du compte de ce profil sur [site] et lisez les commentaires des dernières 24 heures. Écrivez une réponse courte et aimable à chaque question ou plainte. Ignorez le spam et les commentaires qui ont déjà une réponse du compte. Montrez-moi toutes les réponses dans une liste et demandez-moi avant de les publier."
+        },
+        "inboxDigest": {
+          "title": "Résumé de la boîte de réception",
+          "description": "Messages non lus, les urgents d’abord",
+          "prompt": "Ouvrez la boîte de réception du compte de ce profil sur [site]. Pour chaque conversation non lue, donnez l’expéditeur, un résumé d’une ligne, et s’il faut répondre aujourd’hui, plus tard ou jamais. Mettez d’abord celles qui demandent une réponse aujourd’hui. Ne répondez à personne."
+        },
+        "followerStats": {
+          "title": "Statistiques d’abonnés",
+          "description": "Abonnés et portée dans un tableau",
+          "prompt": "Ouvrez la page de profil et les statistiques du compte de ce profil sur [site]. Faites un tableau avec ces colonnes : compte, abonnés, abonnements, publications, variation des abonnés sur 7 jours, moyenne des j’aime des 10 dernières publications. Écrivez « n/d » pour une valeur que le site n’affiche pas. Ne suivez, n’aimez et ne publiez rien."
+        },
+        "newOrders": {
+          "title": "Nouvelles commandes",
+          "description": "Commandes des dernières 24 heures",
+          "prompt": "Ouvrez le tableau de bord vendeur sur [marketplace] pour la boutique de ce profil. Listez les commandes des dernières 24 heures dans un tableau avec ces colonnes : numéro de commande, date, article, quantité, total, pays de l’acheteur, statut. Sous le tableau, donnez le nombre de commandes et le total des ventes. N’acceptez, n’annulez et n’expédiez aucune commande."
+        },
+        "listingHealth": {
+          "title": "État des annonces",
+          "description": "Annonces inactives, masquées ou signalées",
+          "prompt": "Ouvrez la page des annonces ou de l’inventaire sur [marketplace] pour la boutique de ce profil. Trouvez les annonces inactives, masquées, en rupture de stock ou avec un avertissement de règlement. Faites un tableau avec ces colonnes : titre de l’annonce, SKU, problème, ce que la page dit pour le corriger. Ne modifiez ni ne supprimez aucune annonce."
+        },
+        "reviewReplies": {
+          "title": "Avis à traiter",
+          "description": "Nouveaux avis, avec brouillons de réponse",
+          "prompt": "Ouvrez la page des avis ou évaluations sur [marketplace] pour la boutique de ce profil. Listez les avis des 7 derniers jours sans réponse : date, note, produit, texte de l’avis. Pour chaque avis de 3 étoiles ou moins, écrivez une réponse polie qui propose de l’aide. Demandez-moi avant de publier une réponse."
+        },
+        "buyerMessages": {
+          "title": "Messages des acheteurs",
+          "description": "Questions ouvertes, avec brouillons de réponse",
+          "prompt": "Ouvrez les messages des acheteurs sur [marketplace] pour la boutique de ce profil. Pour chaque message sans réponse, donnez le numéro de commande, la question en une ligne et une réponse courte fondée sur les détails de la commande. Demandez-moi avant d’envoyer une réponse. N’accordez ni remboursement ni remise."
+        },
+        "listingPrice": {
+          "title": "Prix et stock par marketplace",
+          "description": "Votre offre à côté des autres",
+          "prompt": "Ouvrez mon annonce de [produit] sur [marketplace] dans le compte de ce profil. Donnez une ligne avec ces colonnes : marketplace, mon prix, livraison, stock, nombre de vendeurs, prix le plus bas d’un autre vendeur, la meilleure offre est la mienne (oui ou non). Ne changez ni le prix ni le stock."
+        },
+        "adsByCountry": {
+          "title": "Annonces de recherche par pays",
+          "description": "Qui fait de la publicité dans le pays de chaque profil",
+          "prompt": "Recherchez [mots-clés] sur Google dans ce profil ; son proxy définit le pays. Listez les annonces de la première page dans un tableau avec ces colonnes : position, annonceur, titre, URL affichée. Sous le tableau, donnez le pays et la langue que Google affiche en bas de la page. Ne cliquez sur aucune annonce."
+        },
+        "landingByCountry": {
+          "title": "Page d’atterrissage par pays",
+          "description": "Redirections, langue et blocages par pays",
+          "prompt": "Ouvrez [lien] dans ce profil et suivez toutes les redirections. Donnez l’URL finale, chaque étape de la chaîne de redirections, la langue de la page, la devise affichée et le temps de chargement en secondes. Dites-moi si la page est bloquée, affiche un captcha ou demande un consentement. Ne remplissez aucun formulaire et ne cliquez sur aucun bouton de la page."
+        },
+        "offerLinks": {
+          "title": "Vérifier les liens d’offres",
+          "description": "Liens d’affiliation cassés ou expirés",
+          "prompt": "Ouvrez chaque lien de cette liste, un par un : [liens]. Faites un tableau avec ces colonnes : lien, URL finale après redirections, erreur éventuelle, offre active (oui ou non), pays ciblé par la page. Une offre est active quand la page affiche un prix ou un formulaire d’inscription. Ne remplissez aucun formulaire et n’achetez rien."
+        },
+        "competitorAds": {
+          "title": "Publicités des concurrents",
+          "description": "Les publicités actives d’une marque dans la bibliothèque publicitaire",
+          "prompt": "Ouvrez la bibliothèque publicitaire publique de [plateforme] et recherchez [marque]. Pour chaque publicité active, notez la date de début, le format, le titre, le texte principal en une ligne, l’appel à l’action et le domaine de la page d’atterrissage. Mettez-les dans un tableau, les plus récentes d’abord, 20 lignes au plus. Ne vous connectez pas."
+        },
+        "adSpend": {
+          "title": "Dépenses du compte publicitaire",
+          "description": "Les dépenses et avertissements d’hier",
+          "prompt": "Ouvrez le gestionnaire de publicités de [plateforme] dans le compte de ce profil. Pour hier, faites un tableau avec une ligne par campagne et ces colonnes : campagne, statut, dépenses, impressions, clics, résultats, coût par résultat. Sous le tableau, listez chaque avertissement ou publicité refusée du compte. Ne changez ni budgets, ni enchères, ni publicités."
+        },
+        "pageToTable": {
+          "title": "Page en tableau",
+          "description": "Une liste d’une page, en lignes",
+          "prompt": "Ouvrez [lien] et reportez chaque élément de sa liste principale dans un tableau avec ces colonnes : nom, prix, note, nombre d’avis, lien. Suivez les liens vers la page suivante jusqu’à avoir 50 lignes ou jusqu’à la dernière page. Ne vous connectez pas et n’ajoutez rien à un panier."
+        },
+        "serpByCountry": {
+          "title": "Résultats de recherche par pays",
+          "description": "Le top 10 dans le pays de chaque profil",
+          "prompt": "Recherchez [mots-clés] sur Google dans ce profil ; son proxy définit le pays. Faites un tableau des 10 premiers résultats naturels avec ces colonnes : position, titre, domaine, URL. Ignorez les annonces, cartes et vidéos, mais sous le tableau nommez celles qui sont apparues. N’ouvrez pas les résultats."
+        },
+        "pricesByCountry": {
+          "title": "Comparer les prix entre pays",
+          "description": "Un produit, vu depuis le pays de chaque profil",
+          "prompt": "Ouvrez [lien du produit] dans ce profil. Gardez le pays et la devise que le site choisit. Donnez une ligne avec ces colonnes : pays, prix, devise, livraison, remise. N’ajoutez rien à un panier."
+        },
+        "enrichList": {
+          "title": "Compléter une liste",
+          "description": "Sites et contacts pour une liste de noms",
+          "prompt": "Pour chaque entreprise de cette liste, trouvez son site web, le pays de son siège, sa page LinkedIn et une adresse e-mail de contact sur son propre site : [entreprises]. Faites un tableau avec ces colonnes : entreprise, site web, pays, LinkedIn, e-mail, page source. Écrivez « non trouvé » pour une valeur manquante ; ne devinez pas."
+        },
+        "reviewSummary": {
+          "title": "Résumer les avis",
+          "description": "Ce que les acheteurs aiment et n’aiment pas",
+          "prompt": "Ouvrez [lien du produit] et lisez ses avis : au moins 50 s’il y en a autant, bons et mauvais. Donnez les 5 éloges les plus fréquents et les 5 plaintes les plus fréquentes, chacun avec sa fréquence et une courte citation. Terminez par la note moyenne et le nombre d’avis."
+        },
+        "priceDrop": {
+          "title": "Baisse de prix",
+          "description": "Vous prévient quand un prix baisse",
+          "prompt": "Ouvrez [lien du produit] et lisez le prix actuel. S’il est égal ou inférieur à [prix cible], commencez votre réponse par « Baisse de prix » et donnez le prix, le vendeur et le lien. Sinon, répondez avec le prix en une ligne. N’achetez rien."
+        },
+        "pageWatch": {
+          "title": "Surveiller des mots sur une page",
+          "description": "Vous prévient quand une page les mentionne",
+          "prompt": "Ouvrez [lien] et cherchez [mots] sur la page. S’ils apparaissent, commencez votre réponse par « Trouvé », citez chaque phrase qui les contient et donnez le lien. Sinon, répondez « Non trouvé » en une ligne. Ne cliquez sur rien dans la page."
+        },
+        "backInStock": {
+          "title": "De retour en stock",
+          "description": "Vérifie chaque heure jusqu’à ce que vous puissiez l’acheter",
+          "prompt": "Ouvrez [lien du produit] et vérifiez si [taille ou variante] peut être acheté maintenant. Si oui, commencez votre réponse par « En stock » et donnez le prix et le lien. Sinon, répondez « En rupture » en une ligne. Ne l’ajoutez pas à un panier et ne l’achetez pas."
+        },
+        "rankByCountry": {
+          "title": "Position par pays",
+          "description": "Où votre site se classe dans chaque pays",
+          "prompt": "Recherchez [mots-clés] sur Google dans ce profil ; son proxy définit le pays. Trouvez le premier résultat de [votre domaine] dans les 5 premières pages. Donnez une ligne avec ces colonnes : pays, mot-clé, position, URL classée. S’il n’est pas dans les 50 premiers résultats, écrivez « hors top 50 ». Ne cliquez pas sur les résultats."
+        },
+        "accountLimits": {
+          "title": "Limites du compte",
+          "description": "Quotas et restrictions par compte",
+          "prompt": "Ouvrez la page santé, limites ou qualité du compte de ce profil sur [site]. Listez chaque limite affichée avec son utilisation actuelle, par exemple messages, dépenses, publications ou annonces par jour. Marquez chaque limite au-dessus de 80 % et chaque nouvelle restriction. Ne changez aucun réglage et ne déposez aucun recours."
+        },
+        "proxyMatch": {
+          "title": "Cohérence proxy et empreinte",
+          "description": "Pays de l’IP, fuseau horaire et langue",
+          "prompt": "Ouvrez https://ipinfo.io/json dans ce profil et notez l’adresse IP, le pays, la ville, le fuseau horaire et l’organisation. Ouvrez ensuite une page qui affiche le fuseau horaire et les langues du navigateur. Donnez une ligne avec ces colonnes : IP, pays, fuseau de l’IP, fuseau du navigateur, langue du navigateur, cohérent (oui ou non). S’ils ne correspondent pas, dites pourquoi."
+        },
+        "stillSignedIn": {
+          "title": "Toujours connecté",
+          "description": "Les sessions sur les sites que vous utilisez",
+          "prompt": "Ouvrez chacun de ces sites dans ce profil : [sites]. Sur chacun, vérifiez si un compte est connecté, sans vous reconnecter. Faites un tableau avec ces colonnes : site, connecté (oui ou non), nom du compte affiché, remarques comme une demande de vérification. Ne vous connectez pas, ne vous déconnectez pas et n’acceptez pas de nouvelles conditions."
+        },
+        "blockedPages": {
+          "title": "Blocages et captchas",
+          "description": "Les sites qui bloquent ce profil",
+          "prompt": "Ouvrez chacun de ces sites dans ce profil : [sites]. Pour chacun, dites si la page se charge normalement ou affiche un captcha, une page d’accès refusé ou de trafic inhabituel, ou un mur de cookies. Faites un tableau avec ces colonnes : site, résultat, titre de la page, ce que la page demande. Ne résolvez pas de captchas."
+        },
+        "leakCheck": {
+          "title": "Fuites DNS et WebRTC",
+          "description": "Vérifie que rien ne contourne le proxy",
+          "prompt": "Ouvrez dans ce profil une page de test de fuites DNS et lancez son test standard. Notez chaque serveur DNS avec son pays et son propriétaire. Ouvrez ensuite une page de test de fuites WebRTC et notez chaque adresse IP qu’elle trouve. Donnez une ligne avec ces colonnes : IP du proxy, pays DNS, IP WebRTC, fuite (oui ou non). Une fuite est un serveur DNS ou une adresse IP hors du pays du proxy."
+        }
+      }
+    },
+    "options": {
+      "effort": "Effort",
+      "efforts": {
+        "fast": "Rapide",
+        "standard": "Standard",
+        "thorough": "Approfondi"
+      },
+      "humanPace": "Rythme humain",
+      "capDay": "Actions par jour",
+      "capSite": "Par site et par jour"
+    },
+    "output": {
+      "add": "Ajouter des colonnes",
+      "hint": "Chaque exécution se termine par ces valeurs.",
+      "name": "Nom de la colonne",
+      "namePlaceholder": "Colonne",
+      "type": "Type",
+      "types": {
+        "text": "Texte",
+        "number": "Nombre",
+        "bool": "Oui ou non",
+        "url": "Lien"
+      },
+      "remove": "Retirer la colonne",
+      "copy": "Copier",
+      "copied": "Tableau copié",
+      "export": "CSV",
+      "exported_one": "{{count}} ligne enregistrée",
+      "exported_other": "{{count}} lignes enregistrées",
+      "profile": "Profil",
+      "result": "Résultat",
+      "yes": "Oui",
+      "no": "Non"
+    },
+    "playbooks": {
+      "title": "Guides",
+      "new": "Nouveau guide",
+      "pick": "Guides",
+      "count_one": "{{count}} guide",
+      "count_other": "{{count}} guides",
+      "search": "Rechercher des guides",
+      "none": "Aucun guide pour l’instant.",
+      "noMatch": "Aucun guide ne correspond.",
+      "bySite": "Les guides du site de la routine s’ajoutent seuls.",
+      "saved": "Guide enregistré",
+      "name": "Nom",
+      "namePlaceholder": "Nom du guide",
+      "instructions": "Instructions",
+      "instructionsPlaceholder": "Comment travailler sur le site : où sont les choses, quoi vérifier, quoi éviter",
+      "sites": "Sites",
+      "shared": "Partager avec l’équipe",
+      "deleteTitle": "Supprimer {{name}} ?",
+      "deleteDescription": "Les tâches ne reçoivent plus ce guide.",
+      "empty": "Écrivez une fois comment travailler sur un site. Chaque tâche sur ce site le reçoit.",
+      "anySite": "Tout site",
+      "team": "Équipe"
+    },
+    "triggers": {
+      "webhook": "Webhook",
+      "hookHint": "Un POST vers un webhook lance cette routine avec le corps comme entrée.",
+      "hookCreate": "Créer un webhook",
+      "hookUse": "Un POST vers cette adresse lance la routine. Le corps est son entrée.",
+      "hookRotate": "Nouvelle adresse",
+      "hookDelete": "Supprimer le webhook",
+      "copy": "Copier",
+      "copied": "Copié",
+      "sendTo": "Envoyer les résultats à",
+      "events": {
+        "run": {
+          "finished": "Exécution terminée",
+          "needs_you": "L’exécution a besoin de vous"
+        },
+        "batch": {
+          "finished": "Toutes les exécutions terminées"
+        }
+      },
+      "slack": "Slack",
+      "failed": "Échec de la livraison",
+      "test": "Tester",
+      "testSent": "Test livré",
+      "testFailed": "Test non livré : {{error}}",
+      "remove": "Retirer",
+      "url": "URL Slack ou webhook",
+      "urlPlaceholder": "https://hooks.slack.com/…",
+      "event": "Événement",
+      "add": "Ajouter",
+      "secret": "Secret de signature, affiché une fois :"
+    },
+    "inbox": {
+      "title": "Boîte de réception",
+      "empty": "Rien ne vous attend.",
+      "notifyQuestion": "{{name}} a besoin de vous",
+      "notifyChange": "{{name}} demande à modifier l’app",
+      "changes": {
+        "routines": {
+          "save": "Enregistrer la routine {{name}}",
+          "run": "Lancer la routine {{name}}",
+          "delete": "Supprimer la routine {{name}}"
+        },
+        "tasks": {
+          "run": "Lancer {{name}} dans d’autres profils"
+        }
+      }
+    },
+    "memory": {
+      "title": "Mémoire",
+      "choose": "Choisissez un profil.",
+      "notes": "Ce que l’agent sait",
+      "note": "Note",
+      "notePlaceholder": "Ajoutez un fait pour les tâches suivantes",
+      "add": "Ajouter",
+      "edit": "Modifier",
+      "delete": "Supprimer la note",
+      "empty": "Aucune note pour l’instant. Les tâches ajoutent ce qu’elles apprennent.",
+      "useHistory": "Utiliser l’historique de ce profil",
+      "historyHint": "Les tâches voient les sites que ce profil a le plus visités ces 14 derniers jours. Cela reste sur cet appareil.",
+      "historySites": "Les tâches voient : {{sites}}",
+      "actionsToday_one": "{{n}} action aujourd’hui",
+      "actionsToday_other": "{{n}} actions aujourd’hui"
+    },
+    "alerts": {
+      "label": "Les agents ont besoin de vous",
+      "help": "{{agent}} a besoin de vous dans {{profile}}",
+      "question": "{{agent}} pose une question sur {{profile}}",
+      "helpHint": "Les agents ne peuvent pas utiliser ce profil tant que vous ne rendez pas la main ou ne fermez pas sa fenêtre.",
+      "held": "Vous contrôlez {{profile}}",
+      "heldHint": "Les agents ne peuvent pas utiliser ce profil tant que vous ne rendez pas la main.",
+      "paused": "Agents en pause",
+      "showMore": "Afficher {{count}} de plus",
+      "showLess": "Afficher moins"
     }
   },
   "proxyDistribution": {
@@ -4596,7 +5158,12 @@
     "titlePlaceholder": "Service d'assistance",
     "urlPlaceholder": "https://exemple.com",
     "folderPlaceholder": "Facultatif",
-    "saved": "Favoris du groupe enregistrés"
+    "saved": "Favoris du groupe enregistrés",
+    "import": "Importer depuis un fichier",
+    "imported": "Favoris ajoutés : {{count}}",
+    "everyProfileAction": "Favoris pour tous les profils",
+    "everyProfileTitle": "Favoris pour tous les profils",
+    "everyProfileDescription": "Chaque profil de cet appareil reçoit ces favoris dans un dossier géré par Owl. Les autres favoris ne changent pas."
   },
   "tips": {
     "title": "Astuces",
@@ -4759,7 +5326,7 @@
       "vpn": {
         "label": "VPN",
         "title": "Faire passer un profil par un VPN",
-        "body": "Importez un fichier WireGuard ou un lien VLESS, VMess, Trojan ou Hysteria2 sur la page Réseau. Choisissez-le ensuite pour un profil : seul ce profil utilise le tunnel.",
+        "body": "Importez un fichier WireGuard/AmneziaWG ou un lien VLESS, VMess, Trojan ou Hysteria2 sur la page Réseau. Choisissez-le ensuite pour un profil : seul ce profil utilise le tunnel.",
         "action": "Ouvrir les VPN"
       },
       "requireRoute": {
@@ -4779,6 +5346,30 @@
         "title": "Piloter plusieurs profils à la fois",
         "body": "Choisissez Lancer avec le synchroniseur dans le menu d'un profil, puis les suiveurs. Chaque clic et chaque frappe du meneur se répète dans chaque suiveur.",
         "action": "Ouvrir Profils"
+      },
+      "agentChat": {
+        "label": "Discussion dans un profil",
+        "title": "Confiez une tâche à l’agent dans un profil",
+        "body": "Écrivez ce dont vous avez besoin avec vos mots. L’agent travaille dans le navigateur du profil, vous le voyez en direct, et il demande avant les étapes importantes.",
+        "action": "Ouvrir l’agent"
+      },
+      "agentRun": {
+        "label": "Une tâche, plusieurs profils",
+        "title": "Lancez une tâche sur plusieurs profils",
+        "body": "Sélectionnez des profils, puis choisissez Agent dans la barre sous le tableau. Chaque ligne montre l’avancée de sa tâche dans la colonne Agent.",
+        "action": "Ouvrir Profils"
+      },
+      "agentRoutine": {
+        "label": "Routines",
+        "title": "Répétez une tâche avec une routine",
+        "body": "Enregistrez une tâche comme routine, puis lancez-la à la main ou selon un horaire. Chaque exécution garde son résultat pour chaque profil.",
+        "action": "Ouvrir l’agent"
+      },
+      "agentTemplates": {
+        "label": "Modèles",
+        "title": "Partez d’un modèle",
+        "body": "Des tâches prêtes pour les comptes, boutiques, publicités, recherches et la santé des profils. Choisissez-en une et complétez les blancs.",
+        "action": "Voir les modèles"
       }
     },
     "sections": {
@@ -4786,7 +5377,8 @@
       "network": "Réseau",
       "privacy": "Confidentialité et données",
       "connect": "Connecter",
-      "plan": "Inclus dans votre offre"
+      "plan": "Inclus dans votre offre",
+      "agent": "Agent"
     },
     "progress": "{{read}} sur {{total}} lues",
     "unread": "Pas encore lue",
@@ -4816,7 +5408,6 @@
     "noOptions": "Aucune option correspondante.",
     "removeFilter": "Supprimer le filtre : {{filter}}",
     "clearFilters": "Effacer les filtres",
-    "results": "{{count}} lignes sur {{total}}",
     "sortSummary": "{{column}} : {{direction}}",
     "descending": "Décroissant",
     "ascending": "Croissant",
@@ -4861,7 +5452,12 @@
     "moveColumnLeft": "Déplacer {{column}} vers la gauche",
     "moveColumnRight": "Déplacer {{column}} vers la droite",
     "selectRowNamed": "Sélectionner {{name}}",
-    "rowAction": "{{action}} : {{name}}"
+    "rowAction": "{{action}} : {{name}}",
+    "results_one": "{{shown}} sur {{count}} ligne",
+    "results_many": "{{shown}} sur {{count}} lignes",
+    "results_other": "{{shown}} sur {{count}} lignes",
+    "invertSelection": "Inverser la sélection",
+    "dragToReorder": "Faites glisser pour changer l'ordre"
   },
   "camoufoxDialog": {
     "invalidFingerprint": "Configuration d'empreinte invalide",
@@ -5037,11 +5633,15 @@
     "included": "Envoyé aussi : Owl {{version}}, {{os}} {{arch}}",
     "send": "Envoyer",
     "success": {
-      "title": "Merci !",
+      "title": "Merci",
       "body": "Votre avis est bien arrivé chez l'équipe Donut.",
       "bodyWithLogs": "Votre avis et vos journaux sont bien arrivés chez l'équipe Donut.",
       "reply": "Si nous avons besoin de détails, nous vous écrirons à {{email}}.",
       "done": "Terminé"
+    },
+    "profile": {
+      "label": "Profil concerné",
+      "idOnly": "Seul l'identifiant du profil est envoyé."
     }
   },
   "teamRoles": {
@@ -5204,6 +5804,18 @@
       "notChecked": "Non vérifié",
       "valid": "Valide",
       "invalid": "Non valide"
+    },
+    "filters": {
+      "country": "Pays",
+      "city": "Ville",
+      "inUse": "Utilisé",
+      "unused": "Non utilisé"
+    },
+    "bulkCheck": {
+      "proxies": "Vérification des proxys : {{done}} sur {{total}}",
+      "vpns": "Vérification des VPN : {{done}} sur {{total}}",
+      "tally": "Réussis : {{passed}}. Échoués : {{failed}}.",
+      "stopped": "Vérification arrêtée. Réussis : {{passed}}. Échoués : {{failed}}. Non vérifiés : {{left}}."
     }
   },
   "leavePrompt": {
@@ -5543,5 +6155,101 @@
       "failed": "Erreur"
     },
     "delete": "Supprimer"
+  },
+  "siteStorage": {
+    "title": "Données de site trop volumineuses",
+    "description": "Chaque site ci-dessous stocke plus de {{size}}. Un site aussi volumineux peut faire quitter le navigateur peu après son ouverture. Réparer met de côté les données du site dans le profil. Les cookies, les connexions, les extensions et les autres sites restent.",
+    "repair": "Réparer",
+    "stopFirst": "Arrêtez le navigateur pour réparer.",
+    "repaired": "Données de {{site}} mises de côté",
+    "deleted": "Anciennes données du site supprimées",
+    "backupsTitle": "Données de site mises de côté",
+    "backupMeta": "{{size}}, mises de côté le {{date}}",
+    "deleteTitle": "Supprimer les anciennes données de {{site}} ?",
+    "deleteDescription": "Cela supprime définitivement {{size}} de données mises de côté par une réparation.",
+    "unknownSite": "Site inconnu ({{folder}})",
+    "kinds": {
+      "indexed_db": "IndexedDB",
+      "cache_storage": "Cache Storage",
+      "file_system": "Système de fichiers",
+      "storage_bucket": "Bucket de stockage"
+    },
+    "notice": {
+      "title": "{{name}} s'est fermé peu après le lancement : {{site}} stocke {{size}}",
+      "description": "Un site aussi volumineux peut faire quitter le navigateur. Réparer met de côté les données du site dans le profil. Les cookies, les connexions et les autres sites restent."
+    }
+  },
+  "leaseTakeOver": {
+    "title": "Reprendre ce profil ?",
+    "description": "{{profile}} est ouvert sur {{device}} jusqu'à {{time}}. Si vous le reprenez, cet appareil cesse de le synchroniser et ses modifications depuis l'ouverture sont perdues.",
+    "confirm": "Reprendre",
+    "lost": "{{device}} a repris {{profile}}. Les modifications faites ici ne seront pas synchronisées."
+  },
+  "previews": {
+    "description": "Cliquez sur un aperçu pour mettre sa fenêtre au premier plan.",
+    "locked": "Les aperçus en direct des profils lancés font partie de Pro et des forfaits supérieurs.",
+    "seePlans": "Voir les forfaits",
+    "empty": "Aucun profil n'est lancé",
+    "emptyBody": "Lancez un profil pour voir sa fenêtre ici."
+  },
+  "whatsNew": {
+    "updated": "Mis à jour vers {{version}}",
+    "open": "Nouveautés",
+    "title": "Nouveautés de {{version}}"
+  },
+  "errorBoundary": {
+    "title": "Une erreur s'est produite",
+    "description": "Cette partie de Owl s'est arrêtée à cause d'une erreur. Rechargez pour continuer. L'erreur figure dans le journal.",
+    "reload": "Recharger",
+    "copyDetails": "Copier les détails"
+  },
+  "agentIntro": {
+    "notNow": "Pas maintenant",
+    "hide": "Masquer",
+    "done": "Terminé",
+    "offer": {
+      "title": "Essayez votre agent",
+      "body": "Il travaille dans le navigateur de ce profil, comme une personne. Lancez une vraie tâche : vérifier que le proxy et l’empreinte concordent.",
+      "start": "Lancer"
+    },
+    "working": {
+      "title": "L’agent travaille",
+      "body": "Voici sa fenêtre, en direct. Vous pouvez continuer : la colonne Agent montre où il en est."
+    },
+    "result": {
+      "title": "Voici ce qu’il a trouvé",
+      "body": "Enregistrez-la comme routine pour la relancer sur d’autres profils ou selon un horaire."
+    },
+    "ended": {
+      "title": "La tâche n’est pas terminée"
+    },
+    "saved": {
+      "title": "Routine enregistrée",
+      "body": "Sélectionnez des profils dans le tableau et lancez-la depuis le menu Agent, ou planifiez-la sur la page Agent.",
+      "open": "Ouvrir la routine"
+    }
+  },
+  "create": {
+    "tooltip": "Créer un profil, un groupe, un proxy ou un VPN",
+    "kinds": {
+      "profile": "Profil",
+      "group": "Groupe",
+      "proxy": "Proxy",
+      "vpn": "VPN"
+    },
+    "job": {
+      "title": "Création de {{name}}",
+      "titleMany": "Création des profils",
+      "waitTerms": "Le profil est créé lorsque vous acceptez les conditions de {{browser}}.",
+      "working": "Création du profil et de son empreinte.",
+      "queued": "Attend les profils précédents.",
+      "stopping": "Arrêt…",
+      "created": "{{name}} créé",
+      "stopped": "{{name}} n'a pas été créé",
+      "stoppedLate": "{{name}} était déjà créé, il a donc été placé dans la Corbeille",
+      "stoppedLateDeleted": "{{name}} était déjà créé, il a donc été supprimé",
+      "stoppedLateKept": "{{name}} était déjà créé et n'a pas pu être supprimé",
+      "downloadFailed": "Le téléchargement de Wayfern s'est arrêté, donc {{name}} n'a pas été créé"
+    }
   }
 }

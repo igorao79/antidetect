@@ -51,6 +51,75 @@ pub(crate) async fn try_lock_profile_launch(
   profile_launch_lock(profile_id).await.try_lock_owned().ok()
 }
 
+/// Launches the person asked to stop before the browser opened, by profile.
+/// A launch checks between its stages and unwinds through the same paths a
+/// failure takes; one that finished anyway is stopped again.
+static LAUNCH_CANCELS: std::sync::LazyLock<
+  std::sync::Mutex<
+    std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>,
+  >,
+> = std::sync::LazyLock::new(Default::default);
+
+/// A launch the cancel command can reach while it runs.
+struct LaunchCancel {
+  profile_id: String,
+  flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl LaunchCancel {
+  fn register(profile_id: &str) -> Self {
+    let flag = LAUNCH_CANCELS
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .entry(profile_id.to_string())
+      .or_default()
+      .clone();
+    Self {
+      profile_id: profile_id.to_string(),
+      flag,
+    }
+  }
+
+  fn is_set(&self) -> bool {
+    self.flag.load(std::sync::atomic::Ordering::SeqCst)
+  }
+}
+
+impl Drop for LaunchCancel {
+  fn drop(&mut self) {
+    let mut cancels = LAUNCH_CANCELS.lock().unwrap_or_else(|e| e.into_inner());
+    // The map holds one reference and this launch another; a launch queued
+    // behind this one holds a third and keeps the entry.
+    if std::sync::Arc::strong_count(&self.flag) <= 2 {
+      cancels.remove(&self.profile_id);
+    }
+  }
+}
+
+fn launch_cancelled(profile_id: &str) -> bool {
+  LAUNCH_CANCELS
+    .lock()
+    .unwrap_or_else(|e| e.into_inner())
+    .get(profile_id)
+    .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+fn is_cancelled_error(error: &str) -> bool {
+  error.contains("\"LAUNCH_CANCELLED\"")
+}
+
+/// Stop a launch of this profile that is still in progress. False when none is.
+#[tauri::command]
+pub fn cancel_profile_launch(profile_id: String) -> bool {
+  let cancels = LAUNCH_CANCELS.lock().unwrap_or_else(|e| e.into_inner());
+  let Some(flag) = cancels.get(&profile_id) else {
+    return false;
+  };
+  flag.store(true, std::sync::atomic::Ordering::SeqCst);
+  log::info!("Browser launch cancel requested profile={profile_id}");
+  true
+}
+
 fn emit_launch_stage(profile: &BrowserProfile, stage: &str, error: Option<&str>) {
   let _ = events::emit(
     "profile-launch-stage",
@@ -76,7 +145,7 @@ fn log_err(err: &str, profile: &BrowserProfile) -> String {
 }
 
 /// Outcomes the person meets as a dialog or a notice, not a fault.
-const LAUNCH_BLOCK_CODES: [&str; 11] = [
+const LAUNCH_BLOCK_CODES: [&str; 13] = [
   "FINGERPRINT_EXIT_MISMATCH",
   "LAUNCH_CONSENT_EXPIRED",
   "PROFILE_RUNNING",
@@ -87,7 +156,9 @@ const LAUNCH_BLOCK_CODES: [&str; 11] = [
   "PROFILE_LOCKED_ELSEWHERE",
   "PROFILE_ROUTE_REQUIRED",
   "PROFILE_ROUTE_UNAVAILABLE",
+  "LAUNCH_CANCELLED",
   "WAYFERN_CROSS_OS_REQUIRES_PLAN",
+  "WAYFERN_CROSS_OS_PRIMARY_DEVICE",
 ];
 
 /// One line per failed launch. A coded error logs its code and detail only:
@@ -135,13 +206,16 @@ fn log_launch_failure(profile: &BrowserProfile, err: &str, started: std::time::I
 
 /// Why this machine refuses to launch the profile locally, or `None` when it
 /// may. A Wayfern profile is never refused for the OS that created it.
+/// `PROFILE_OTHER_OS`, with the OS the profile belongs to when it is known.
 fn local_os_refusal(profile: &BrowserProfile) -> Option<String> {
-  profile.is_cross_os().then(|| {
-    format!(
-      "this profile was created on {} and cannot be launched on a different operating system",
-      profile.host_os.as_deref().unwrap_or("another OS"),
-    )
-  })
+  profile
+    .is_cross_os()
+    .then(|| match profile.host_os.as_deref() {
+      Some(os) => {
+        serde_json::json!({ "code": "PROFILE_OTHER_OS", "params": { "os": os } }).to_string()
+      }
+      None => crate::backend_error("PROFILE_OTHER_OS"),
+    })
 }
 
 pub struct BrowserRunner {
@@ -399,24 +473,18 @@ impl BrowserRunner {
     // Handle Wayfern profiles using WayfernManager
     if profile.browser == "wayfern" {
       let launch_started = std::time::Instant::now();
-      let _launch_in_progress = crate::wayfern_identity_storage::yield_to_launch().await;
-      let converted;
-      let mut launch_only = false;
-      let profile = if crate::wayfern_identity_storage::needs_conversion(profile) {
-        converted = crate::wayfern_identity_storage::convert_for_launch(profile)
-          .await
-          .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
-        launch_only = crate::wayfern_identity_storage::is_launch_only(&converted);
-        &converted
-      } else {
-        profile
-      };
+      let profile = &crate::wayfern_manager::on_supported_version(&app_handle, profile)
+        .await
+        .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
       // Get or create wayfern config
       let mut wayfern_config = profile.wayfern_config.clone().unwrap_or_else(|| {
         log::debug!("No wayfern config, using default profile={}", profile.id);
         WayfernConfig::default()
       });
 
+      if launch_cancelled(&profile.id.to_string()) {
+        return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+      }
       emit_launch_stage(profile, "network", None);
       // Checked before any worker starts. A setting the worker cannot use would
       // otherwise fail the launch late, as an untranslated worker error.
@@ -572,6 +640,20 @@ impl BrowserRunner {
       gate_result.map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
       let (blocklist_file, dns_allowlist_mode) = blocklist?;
 
+      // Wayfern reports the route's exit as the browser's public WebRTC
+      // address. The gate of a launch from the app has measured it already;
+      // a launch from the API, MCP or a run measures it here, alongside the
+      // proxy start and the fingerprint, so every launch starts alike.
+      let exit_ip = (crate::wayfern_manager::WebRtcMode::from_config(&wayfern_config)
+        != crate::wayfern_manager::WebRtcMode::Block)
+        .then(|| {
+          let profile = profile.clone();
+          let upstream = upstream_proxy.clone();
+          tokio::spawn(async move {
+            crate::fingerprint_consistency::launch_exit_ip(&profile, upstream.as_ref()).await
+          })
+        });
+
       // Past the gate: this launch is really happening, so tell the user's
       // webhook exactly once.
       Self::fire_launch_hook(profile);
@@ -594,10 +676,8 @@ impl BrowserRunner {
           dns_allowlist_mode,
           dns_server.as_deref(),
           Self::records_site_history(profile),
-          // Wayfern (Chromium) uses a local SOCKS5 proxy so QUIC and WebRTC
-          // UDP can be routed through it (via SOCKS5 UDP ASSOCIATE) without
-          // leaking the real IP, rather than being forced direct as they
-          // would be over an HTTP CONNECT proxy.
+          // A local SOCKS5 front end carries the browser's TCP and its WebRTC
+          // UDP (UDP ASSOCIATE). QUIC is not used through the proxy.
           "socks5",
         )
         .await
@@ -633,8 +713,8 @@ impl BrowserRunner {
         armed: true,
       };
 
-      // Format proxy URL for wayfern - use SOCKS5 for the local proxy so
-      // Chromium proxies UDP (QUIC/WebRTC), not just TCP.
+      // The browser reaches the local SOCKS5 front end, which carries its
+      // TCP and its WebRTC UDP.
       let proxy_url = format!("socks5://{}:{}", local_proxy.host, local_proxy.port);
 
       // Set proxy in wayfern config
@@ -656,9 +736,8 @@ impl BrowserRunner {
         // an anti-detect product a silently wrong device is worse than no
         // launch at all, because nothing tells the user to stop using it.
         //
-        // Structured rather than prose, because the most common failure is the
-        // browser refusing a generation outright. That has to reach the user as
-        // an explanation; a raw CDP string is not one, and the frontend only
+        // Structured rather than prose: the failure has to reach the user as
+        // an explanation, a raw CDP string is not one, and the frontend only
         // translates a coded error.
         let generated = self
           .wayfern_manager
@@ -674,29 +753,19 @@ impl BrowserRunner {
 
         let geolocation_applied = generated.geolocation_applied;
 
-        // Update the config with the new device for launching. An identity
-        // stores the id and the location only; a legacy browser stores the
-        // whole payload.
-        let is_identity = generated.identity_id.is_some();
-        wayfern_config.identity_id = generated.identity_id.clone();
+        // Update the config with the new identity for launching. The profile
+        // stores the id and the location only.
+        wayfern_config.identity_id = Some(generated.identity_id.clone());
         wayfern_config.location = generated.location.clone();
         wayfern_config.identity_baseline = None;
-        wayfern_config.fingerprint = if is_identity {
-          None
-        } else {
-          Some(generated.fingerprint.clone())
-        };
+        wayfern_config.fingerprint = None;
 
-        // Save the updated device to the profile so it persists.
+        // Save the updated identity to the profile so it persists.
         let mut updated_wayfern_config = updated_profile.wayfern_config.clone().unwrap_or_default();
-        updated_wayfern_config.identity_id = generated.identity_id;
+        updated_wayfern_config.identity_id = Some(generated.identity_id);
         updated_wayfern_config.location = generated.location;
         updated_wayfern_config.identity_baseline = None;
-        updated_wayfern_config.fingerprint = if is_identity {
-          None
-        } else {
-          Some(generated.fingerprint)
-        };
+        updated_wayfern_config.fingerprint = None;
         // Preserve the randomize flag so it persists across launches
         updated_wayfern_config.randomize_fingerprint_on_launch =
           wayfern_config.randomize_fingerprint_on_launch;
@@ -778,6 +847,9 @@ impl BrowserRunner {
       let profile_path_str = profile_data_path.to_string_lossy().to_string();
 
       // Install extensions if an extension group is assigned
+      if launch_cancelled(&profile.id.to_string()) {
+        return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+      }
       emit_launch_stage(profile, "extensions", None);
       let mut extension_paths = Vec::new();
       if updated_profile.extension_group_id.is_some() {
@@ -798,6 +870,13 @@ impl BrowserRunner {
       // Get proxy URL from config
       let proxy_url = wayfern_config.proxy.as_deref();
 
+      if launch_cancelled(&profile.id.to_string()) {
+        return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+      }
+      let exit_ip = match exit_ip {
+        Some(task) => task.await.ok().flatten(),
+        None => None,
+      };
       emit_launch_stage(profile, "starting", None);
       let mut launched = self
         .wayfern_manager
@@ -813,11 +892,11 @@ impl BrowserRunner {
           remote_debugging_port,
           headless,
           kind,
+          exit_ip.as_deref(),
         )
         .await;
-      // The server drops a token on a plan change and after a day, and the
-      // engine then reads a paid account as one without a plan. One new token,
-      // one more try.
+      // A plan refusal can come from an old token. One new token, one more
+      // try.
       let refused_for_plan = launched
         .as_ref()
         .is_err_and(|e| e.to_string().contains("\"WAYFERN_CROSS_OS_REQUIRES_PLAN\""));
@@ -845,6 +924,7 @@ impl BrowserRunner {
             remote_debugging_port,
             headless,
             kind,
+            exit_ip.as_deref(),
           )
           .await;
       }
@@ -853,7 +933,11 @@ impl BrowserRunner {
         // can name the cause. Prefixing it would put English in front of the
         // JSON the frontend parses, and the whole thing would reach the user
         // as raw machine output.
-        crate::wrap_backend_error(e, "Failed to launch Wayfern").into()
+        crate::wrap_backend_error(
+          crate::wayfern_manager::explain_cross_os_refusal(e.to_string()),
+          "Failed to launch Wayfern",
+        )
+        .into()
       })?;
 
       // Get the process ID from launch result
@@ -958,18 +1042,10 @@ impl BrowserRunner {
       // Update profile with the process info
       updated_profile.process_id = Some(process_id);
       updated_profile.last_launch = Some(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
+      crate::profile::activity::launched(&updated_profile.id.to_string());
 
       // Save the updated profile
-      if launch_only {
-        let mut persisted = updated_profile.clone();
-        if let Some(disk) = crate::wayfern_identity_storage::read_profile(&updated_profile.id) {
-          persisted.wayfern_config = disk.wayfern_config;
-          persisted.host_os = disk.host_os;
-        }
-        self.save_process_info(&persisted)?;
-      } else {
-        self.save_process_info(&updated_profile)?;
-      }
+      self.save_process_info(&updated_profile)?;
       BROWSER_STARTED.notify_one();
       let _ = crate::tag_manager::TAG_MANAGER.lock().map(|tm| {
         let _ = tm.rebuild_from_profiles(&self.profile_manager.list_profiles().unwrap_or_default());
@@ -1448,6 +1524,7 @@ impl BrowserRunner {
       self
         .save_process_info(&updated_profile)
         .map_err(|e| format!("Failed to update profile: {e}"))?;
+      crate::profile::activity::stopped(&updated_profile.id.to_string());
       if let Some(pid) = profile.process_id {
         PROXY_MANAGER.stop_worker_of_exited_browser(pid).await;
       }
@@ -1497,7 +1574,6 @@ impl BrowserRunner {
           updated_profile = p;
         }
       }
-      crate::wayfern_identity_storage::request_conversion_pass();
 
       // Emit profile update event to frontend
       if let Err(e) = events::emit("profile-updated", &updated_profile) {
@@ -1628,11 +1704,8 @@ impl BrowserRunner {
       }
     }
 
-    if let Some(reason) = local_os_refusal(&profile) {
-      return Err(format!(
-        "Cannot open URL with profile '{}': {reason}",
-        profile.name
-      ));
+    if let Some(refusal) = local_os_refusal(&profile) {
+      return Err(refusal);
     }
 
     // Past this point a local browser is about to be launched, and until now
@@ -1781,43 +1854,44 @@ pub async fn launch_browser_profile_impl(
   url: Option<String>,
   options: LaunchOptions,
 ) -> Result<BrowserProfile, String> {
+  let cancel = LaunchCancel::register(&profile.id.to_string());
   let _profile_launch_guard = lock_profile_launch(&profile.id.to_string()).await;
   let started = std::time::Instant::now();
   emit_launch_stage(&profile, "queued", None);
-  let mut profile = profile;
-  let mut result = launch_browser_profile_tracked(
-    app_handle.clone(),
-    profile.clone(),
-    url.clone(),
-    options.clone(),
-  )
-  .await;
-  // Wayfern refuses some overrides a whole supplied device carries (which ones
-  // depends on the values). Each refusal names one property, so the property
-  // is dropped and the launch tried again, a bounded number of times.
-  for _ in 0..MAX_OVERRIDE_RETRIES {
-    let Err(error) = &result else { break };
-    let Some(dropped) = drop_refused_override(&profile, error) else {
-      break;
-    };
-    log::warn!(
-      "Override refused by the browser, dropped and launching again profile={} property={}",
-      profile.id,
-      dropped.1
-    );
-    profile = dropped.0;
-    // The refused browser was killed; a new one may only start once it is gone.
-    wait_until_stopped(&app_handle, &profile).await;
-    result = launch_browser_profile_tracked(
+  let mut result = if cancel.is_set() {
+    Err(crate::backend_error("LAUNCH_CANCELLED"))
+  } else {
+    launch_browser_profile_tracked(
       app_handle.clone(),
       profile.clone(),
       url.clone(),
       options.clone(),
     )
-    .await;
+    .await
+  };
+  // Cancelled while the browser was already starting: it opened, so it is
+  // stopped again rather than left running against the person's choice.
+  if let (true, Ok(launched)) = (cancel.is_set(), &result) {
+    let launched = launched.clone();
+    if let Err(e) = kill_browser_profile(app_handle.clone(), launched).await {
+      log::warn!(
+        "Cancelled launch left its browser running profile={} err=\"{}\"",
+        profile.id,
+        log_err(&e, &profile)
+      );
+    }
+    result = Err(crate::backend_error("LAUNCH_CANCELLED"));
   }
   match &result {
     Ok(_) => emit_launch_stage(&profile, "running", None),
+    Err(error) if is_cancelled_error(error) => {
+      log::info!(
+        "Browser launch cancelled profile={} elapsed_ms={}",
+        profile.id,
+        started.elapsed().as_millis()
+      );
+      emit_launch_stage(&profile, "cancelled", None);
+    }
     Err(error) => {
       log_launch_failure(&profile, error, started);
       emit_launch_stage(
@@ -1830,69 +1904,8 @@ pub async fn launch_browser_profile_impl(
   result
 }
 
-/// Wait, briefly, until no browser runs for `profile`.
-async fn wait_until_stopped(app_handle: &tauri::AppHandle, profile: &BrowserProfile) {
-  for _ in 0..50 {
-    match BrowserRunner::instance()
-      .check_browser_status(app_handle.clone(), profile)
-      .await
-    {
-      Ok(false) => return,
-      _ => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
-    }
-  }
-  log::warn!(
-    "Refused browser still running after 5 s profile={}",
-    profile.id
-  );
-}
-
-/// How many refused overrides one launch may drop before it gives up.
-const MAX_OVERRIDE_RETRIES: usize = 6;
-
-/// The property a `WAYFERN_IDENTITY_REFUSED` error names, when it is one the
-/// profile overrides.
-fn refused_override(error: &str) -> Option<String> {
-  if !error.contains("WAYFERN_IDENTITY_REFUSED") {
-    return None;
-  }
-  let marker = "Fingerprint property was not applied: ";
-  let rest = &error[error.find(marker)? + marker.len()..];
-  let name: String = rest
-    .chars()
-    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-    .collect();
-  (!name.is_empty()).then_some(name)
-}
-
-/// `profile` without the override the browser refused, also removed from the
-/// stored copy so the next launch does not trip on it again. `None` when the
-/// error names no override this profile carries.
-fn drop_refused_override(
-  profile: &BrowserProfile,
-  error: &str,
-) -> Option<(BrowserProfile, String)> {
-  let property = refused_override(error)?;
-  let mut updated = profile.clone();
-  if !remove_override(&mut updated, &property) {
-    return None;
-  }
-  // Not an edit of the person's: the stored copy only stops asking for what the
-  // browser cannot give, so `updated_at` stays and sync is not woken. The
-  // stored copy, not `profile`: a sync or an edit can be newer.
-  if let Err(e) = ProfileManager::instance()
-    .update_stored(&profile.id, |stored| remove_override(stored, &property))
-  {
-    log::warn!(
-      "Refused override not saved profile={} err=\"{e}\"",
-      profile.id
-    );
-  }
-  Some((updated, property))
-}
-
 /// Removes one identity override. Returns whether the profile had it.
-fn remove_override(profile: &mut BrowserProfile, property: &str) -> bool {
+pub(crate) fn remove_override(profile: &mut BrowserProfile, property: &str) -> bool {
   let Some(config) = profile.wayfern_config.as_mut() else {
     return false;
   };
@@ -1928,11 +1941,8 @@ async fn launch_browser_profile_tracked(
   } = options;
   emit_launch_stage(&profile, "preparing", None);
 
-  if let Some(reason) = local_os_refusal(&profile) {
-    return Err(format!(
-      "Cannot launch profile '{}': {reason}",
-      profile.name
-    ));
+  if let Some(refusal) = local_os_refusal(&profile) {
+    return Err(refusal);
   }
 
   // Refuse a launch that would run over work a remote session has not handed
@@ -1950,6 +1960,10 @@ async fn launch_browser_profile_tracked(
   if let Err(e) = crate::sync::download_before_first_launch(&app_handle, &profile).await {
     unwind_launch(&profile, acquired_team_lock).await;
     return Err(e);
+  }
+  if launch_cancelled(&profile.id.to_string()) {
+    unwind_launch(&profile, acquired_team_lock).await;
+    return Err(crate::backend_error("LAUNCH_CANCELLED"));
   }
 
   // Notify sync scheduler that profile is now running and queue sync for when it stops
@@ -2248,24 +2262,6 @@ mod tests {
     assert_eq!(debug_endpoint(&profile).await, None);
   }
 
-  #[test]
-  fn a_refusal_names_the_override_to_drop() {
-    let refused = crate::backend_error_with_detail(
-      "WAYFERN_IDENTITY_REFUSED",
-      "the identity file overrides were rejected: Fingerprint property was not applied: batteryLevel. Check the property name and the value type.",
-    );
-    assert_eq!(refused_override(&refused).as_deref(), Some("batteryLevel"));
-    assert_eq!(
-      refused_override(&crate::backend_error("WAYFERN_IDENTITY_REFUSED")),
-      None
-    );
-    assert_eq!(
-      refused_override("Fingerprint property was not applied: x"),
-      None,
-      "only an identity refusal drops an override"
-    );
-  }
-
   #[tokio::test]
   async fn profile_launch_lock_serializes_only_the_same_profile() {
     let profile = format!("launch-lock-{}", uuid::Uuid::new_v4());
@@ -2320,12 +2316,13 @@ mod tests {
     } else {
       "windows"
     };
-    let reason = local_os_refusal(&profile_created_on("camoufox", other))
-      .expect("a profile bound to another OS must be refused");
-    assert!(
-      reason.contains(other),
-      "the reason must name the OS: {reason}"
-    );
+    let refusal: serde_json::Value = serde_json::from_str(
+      &local_os_refusal(&profile_created_on("camoufox", other))
+        .expect("a profile bound to another OS must be refused"),
+    )
+    .unwrap();
+    assert_eq!(refusal["code"], "PROFILE_OTHER_OS");
+    assert_eq!(refusal["params"]["os"], other, "the refusal names the OS");
     assert_eq!(
       local_os_refusal(&profile_created_on("camoufox", &host)),
       None

@@ -1,5 +1,3 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import type { TFunction } from "i18next";
 import { animate, motion, useReducedMotion } from "motion/react";
@@ -558,13 +556,12 @@ export function enableProfileSync(profileId: string): Promise<void> {
 /* -------------------------------------------------------------------------- */
 
 /**
- * The timezone the profile pretends to live in. The run is anchored to it so
- * a "02:00" enrolment means 02:00 where the identity claims to be, not where
- * the operator happens to be sitting. Falls back to this machine's zone.
+ * The profile's timezone. The run is anchored to it so a "02:00" enrolment
+ * means 02:00 in the profile's timezone, not where the operator happens to be
+ * sitting. Falls back to this machine's zone.
  */
 export function profileTimezone(profile: BrowserProfile): string {
-  // Identity-backed profiles keep the exit's location in `location`; legacy
-  // ones carry it inside the stored payload.
+  // The location is in `location`, or inside a stored payload.
   const raw =
     profile.wayfern_config?.location ?? profile.wayfern_config?.fingerprint;
   if (raw) {
@@ -659,6 +656,7 @@ export const OUTCOME_KEYS: Record<string, string> = {
   quota_exhausted: "cookieBot.outcome.quotaExhausted",
   profile_locked: "cookieBot.outcome.profileLocked",
   no_capacity: "cookieBot.outcome.noCapacity",
+  cloud_browser_updating: "cookieBot.outcome.cloudBrowserUpdating",
   manager_error: "cookieBot.outcome.managerError",
   budget_exceeded: "cookieBot.outcome.budgetExceeded",
   // The commonest real outcome of the five missing ones, and it was showing
@@ -824,7 +822,7 @@ const TONE_BADGE: Record<StatusTone, string> = {
   success: "bg-success/10 text-success-text",
   warning: "bg-warning/12 text-warning-text",
   destructive: "bg-destructive/10 text-destructive-text",
-  muted: "bg-foreground/6 text-muted-foreground",
+  muted: "bg-foreground/8 text-muted-foreground",
   live: "bg-primary/10 text-primary-text",
 };
 

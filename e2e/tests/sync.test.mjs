@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { appFromEnvironment } from "../lib/app.mjs";
-import { extensionZipBase64, wireGuardFixture } from "../lib/fixtures.mjs";
+import {
+  extensionZipBase64,
+  TEST_BROWSER_VERSION,
+  TEST_IDENTITY_ID,
+  wireGuardFixture,
+} from "../lib/fixtures.mjs";
 
 const syncUrl = process.env.DONUT_E2E_SYNC_URL;
 const syncToken = process.env.DONUT_E2E_SYNC_TOKEN;
@@ -69,13 +82,13 @@ async function createProfile(app, name) {
   return app.invoke("create_browser_profile_new", {
     name,
     browserStr: "wayfern",
-    version: "150.0.7871.100",
+    version: TEST_BROWSER_VERSION,
     releaseType: "stable",
     proxyId: null,
     vpnId: null,
     // Keep sync tests deterministic and network-free; browser.test.mjs covers
     // generation through the real Wayfern binary.
-    wayfernConfig: { fingerprint: "{}" },
+    wayfernConfig: { identity_id: TEST_IDENTITY_ID },
     groupId: null,
     ephemeral: false,
     dnsBlocklist: null,
@@ -347,6 +360,8 @@ test("two real app devices reconcile profile files and every config entity with 
       path.join(profileData, "Preferences"),
       JSON.stringify({ donutE2E: "regular-profile-payload" }),
     );
+    const cookieKey = Buffer.alloc(32, 7);
+    await writeFile(path.join(profileData, "..", "os_crypt_key"), cookieKey);
     await deviceA.invoke("update_profile_tags", {
       profileId: profile.id,
       tags: ["sync", "device-a"],
@@ -379,6 +394,7 @@ test("two real app devices reconcile profile files and every config entity with 
           `extension_groups/${extensionGroup.id}.json`,
           `profiles/${profile.id}/manifest.json`,
           `profiles/${profile.id}/files/profile/Default/Preferences`,
+          `profiles/${profile.id}/files/profile/os_crypt_key`,
         ].every((key) => keys.includes(key));
       },
       "all regular entities uploaded",
@@ -425,6 +441,22 @@ test("two real app devices reconcile profile files and every config entity with 
         ).includes("regular-profile-payload"),
       "device B receives profile browser files",
     );
+    const profileDirB = path.join(
+      deviceB.dataRoot,
+      "data",
+      "profiles",
+      profile.id,
+    );
+    assert.deepEqual(
+      await readFile(path.join(profileDirB, "profile", "os_crypt_key")),
+      cookieKey,
+    );
+    assert.equal(
+      (
+        await readFile(path.join(profileDirB, ".donut-sync", "origin"), "utf8")
+      ).trim(),
+      "synced_down",
+    );
 
     // updated_at has one-second resolution. Make the device-B edits
     // unambiguously newer, then verify last-write-wins in both directions.
@@ -453,6 +485,57 @@ test("two real app devices reconcile profile files and every config entity with 
         );
       },
       "newer device-B edits win on device A",
+    );
+
+    // Device B publishes a newer copy without the key file. Device A takes the
+    // newer files but keeps its key, which every cookie depends on, and puts
+    // it back in the cloud.
+    const remoteKey = `profiles/${profile.id}/files/profile/os_crypt_key`;
+    await rm(path.join(profileDirB, "profile", "os_crypt_key"));
+    await writeFile(
+      path.join(profileDirB, "profile", "Default", "Preferences"),
+      JSON.stringify({ donutE2E: "device-b-without-key" }),
+    );
+    await deviceB.invoke("request_profile_sync", { profileId: profile.id });
+    await waitFor(
+      deviceB,
+      async () =>
+        !(await listRemote("")).some((object) => object.key === remoteKey),
+      "device B's copy without the key reaches the cloud",
+    );
+    await deviceA.invoke("request_profile_sync", { profileId: profile.id });
+    await waitFor(
+      deviceA,
+      async () =>
+        (
+          await readFile(path.join(profileData, "Preferences"), "utf8").catch(
+            () => "",
+          )
+        ).includes("device-b-without-key") &&
+        (await listRemote("")).some((object) => object.key === remoteKey),
+      "device A takes the newer files and restores the key in the cloud",
+    );
+    assert.deepEqual(
+      await readFile(path.join(profileData, "..", "os_crypt_key")),
+      cookieKey,
+    );
+    const logDirA = path.join(deviceA.dataRoot, "logs");
+    const keptLine = new RegExp(
+      `Profile synced profile=${profile.id} .*key_files=os_crypt_key:kept`,
+    );
+    await waitFor(
+      deviceA,
+      async () =>
+        (
+          await Promise.all(
+            (
+              await readdir(logDirA)
+            )
+              .filter((name) => name.endsWith(".log"))
+              .map((name) => readFile(path.join(logDirA, name), "utf8")),
+          )
+        ).some((text) => keptLine.test(text)),
+      "device A logs that it kept the key file",
     );
 
     assert.equal(
@@ -726,6 +809,50 @@ test("global config sealing and encrypted profile sync reject a wrong password, 
       profileId: encryptedProfile.id,
     });
 
+    // Synced as Regular first, so the cloud holds metadata that says Regular
+    // when the switch to Encrypted comes.
+    const switchedProfile = await createProfile(source, "Switched Profile");
+    const switchedData = path.join(
+      source.dataRoot,
+      "data",
+      "profiles",
+      switchedProfile.id,
+      "profile",
+    );
+    await mkdir(switchedData, { recursive: true });
+    await writeFile(
+      path.join(switchedData, "Local State"),
+      "SWITCHED-PROFILE-MARKER",
+    );
+    const switchedPrefix = `profiles/${switchedProfile.id}/`;
+    const switchedFileKey = `${switchedPrefix}files/profile/Local State`;
+    const switchedUploaded = async () => {
+      const keys = (await listRemote(switchedPrefix)).map((item) => item.key);
+      return (
+        keys.includes(`${switchedPrefix}manifest.json`) &&
+        keys.includes(`${switchedPrefix}metadata.json`) &&
+        keys.includes(switchedFileKey)
+      );
+    };
+    await source.invoke("set_profile_sync_mode", {
+      profileId: switchedProfile.id,
+      syncMode: "Regular",
+    });
+    await waitFor(source, switchedUploaded, "profile synced as Regular");
+    await source.invoke("set_profile_sync_mode", {
+      profileId: switchedProfile.id,
+      syncMode: "Encrypted",
+    });
+    await waitFor(
+      source,
+      async () =>
+        (await switchedUploaded()) &&
+        !(await downloadRemote(switchedFileKey)).includes(
+          Buffer.from("SWITCHED-PROFILE-MARKER"),
+        ),
+      "profile switched to Encrypted uploaded again",
+    );
+
     const proxyKey = `proxies/${sealedProxy.id}.json`;
     const profileMetadataKey = `profiles/${encryptedProfile.id}/metadata.json`;
     const profileFileKey = `profiles/${encryptedProfile.id}/files/profile/Local State`;
@@ -805,6 +932,22 @@ test("global config sealing and encrypted profile sync reject a wrong password, 
           "SECRET-PROFILE-MARKER",
         ),
       "correct password decrypts profile browser file",
+    );
+    const switchedFile = path.join(
+      receiver.dataRoot,
+      "data",
+      "profiles",
+      switchedProfile.id,
+      "profile",
+      "Local State",
+    );
+    await waitFor(
+      receiver,
+      async () =>
+        (await readFile(switchedFile, "utf8").catch(() => "")).includes(
+          "SWITCHED-PROFILE-MARKER",
+        ),
+      "a profile switched from Regular to Encrypted downloads on another device",
     );
 
     const emptyProfile = await createProfile(source, "Encrypted Empty Profile");
@@ -925,6 +1068,10 @@ test("global config sealing and encrypted profile sync reject a wrong password, 
     });
     await source.invoke("set_profile_sync_mode", {
       profileId: emptyProfile.id,
+      syncMode: "Disabled",
+    });
+    await source.invoke("set_profile_sync_mode", {
+      profileId: switchedProfile.id,
       syncMode: "Disabled",
     });
     await source.invoke("delete_e2e_password");
@@ -1199,6 +1346,398 @@ test("a synced group and proxy sent to the trash leave the cloud, and a restore 
 // presigned URL then names a host the desktop cannot open: /health and /readyz
 // stay green while every single transfer dies at connect. Reported as "the
 // endpoint connection works every time, but no MB is ever synced".
+async function leaseRequest(route, body) {
+  const response = await fetch(`${syncUrl}/v1/locks/${route}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${syncToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+function backendCode(error) {
+  const text = String(error?.message ?? error);
+  const start = text.indexOf('{"code"');
+  if (start < 0) return { code: null, text };
+  const end = text.lastIndexOf("}");
+  return { ...JSON.parse(text.slice(start, end + 1)), text };
+}
+
+test("one device at a time runs a synced profile: a second launch is refused, take over moves it, expiry frees it", async () => {
+  assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
+  const deviceA = appFromEnvironment("sync-lease-a");
+  const deviceB = appFromEnvironment("sync-lease-b");
+  try {
+    await Promise.all([deviceA.start(), deviceB.start()]);
+    await Promise.all([configureSync(deviceA), configureSync(deviceB)]);
+    // Every launch below stops at the route check, past the lease, so no
+    // browser is needed: PROFILE_ROUTE_REQUIRED means the lease was granted.
+    for (const app of [deviceA, deviceB]) {
+      const settings = await app.invoke("get_app_settings");
+      await app.invoke("save_app_settings", {
+        settings: { ...settings, require_route_for_launch: true },
+      });
+    }
+
+    const profile = await createProfile(deviceB, "Leased Profile");
+    const profileData = path.join(
+      deviceB.dataRoot,
+      "data",
+      "profiles",
+      profile.id,
+      "profile",
+      "Default",
+    );
+    await mkdir(profileData, { recursive: true });
+    await writeFile(path.join(profileData, "Preferences"), "{}");
+    await deviceB.invoke("set_profile_sync_mode", {
+      profileId: profile.id,
+      syncMode: "Regular",
+    });
+    await deviceB.invoke("request_profile_sync", { profileId: profile.id });
+    await waitFor(
+      deviceB,
+      async () =>
+        (await listRemote(`profiles/${profile.id}/`)).some(
+          (object) => object.key === `profiles/${profile.id}/manifest.json`,
+        ),
+      "profile uploaded",
+    );
+    await deviceA.invoke("restart_sync_service");
+    await waitFor(
+      deviceA,
+      async () =>
+        (await deviceA.invoke("list_browser_profiles")).some(
+          (item) => item.id === profile.id,
+        ),
+      "device A receives the profile",
+    );
+    const onA = (await deviceA.invoke("list_browser_profiles")).find(
+      (item) => item.id === profile.id,
+    );
+    const onB = (await deviceB.invoke("list_browser_profiles")).find(
+      (item) => item.id === profile.id,
+    );
+    const profileRoot = `profiles/${profile.id}/`;
+    const launch = (app, item) =>
+      app.invokeError("launch_browser_profile", { profile: item, url: null });
+
+    // A third device of the same account holds the lease.
+    const other = await leaseRequest("acquire", {
+      profileRoot,
+      deviceId: "e2e-other-device",
+      deviceName: "Other Laptop",
+      ttlSeconds: 90,
+    });
+    assert.equal(other.status, 200, JSON.stringify(other.body));
+
+    const refused = backendCode(await launch(deviceB, onB));
+    assert.equal(refused.code, "PROFILE_LEASE_HELD", refused.text);
+    assert.equal(refused.params.device, "Other Laptop");
+    assert.equal(refused.params.canTakeOver, "true");
+    assert.ok(Date.parse(refused.params.expiresAt) > Date.now());
+
+    // Take over: device B holds it, the other device's renew is refused.
+    await deviceB.invoke("take_over_profile_lease", { profileId: profile.id });
+    const held = await leaseRequest("status", { profileRoot });
+    assert.equal(held.body.held, true);
+    assert.notEqual(held.body.holder.deviceId, "e2e-other-device");
+    const renew = await leaseRequest("renew", {
+      profileRoot,
+      token: other.body.token,
+    });
+    assert.equal(renew.status, 409);
+    assert.equal(renew.body.code, "PROFILE_LEASE_LOST");
+
+    // The second real device is refused while device B holds it.
+    const second = backendCode(await launch(deviceA, onA));
+    assert.equal(second.code, "PROFILE_LEASE_HELD", second.text);
+    assert.equal(second.params.device, held.body.holder.deviceName);
+
+    // Device A takes it over and launches: the lease step passes.
+    await deviceA.invoke("take_over_profile_lease", { profileId: profile.id });
+    const launchedA = backendCode(await launch(deviceA, onA));
+    assert.equal(launchedA.code, "PROFILE_ROUTE_REQUIRED", launchedA.text);
+    // Its browser never ran: once the sync after the stop is done, the lease
+    // is released.
+    await waitFor(
+      deviceA,
+      async () =>
+        (await leaseRequest("status", { profileRoot })).body.held === false,
+      "lease released after the launch ended",
+      90_000,
+    );
+
+    // A lease that is not renewed expires and frees the profile.
+    const stale = await leaseRequest("acquire", {
+      profileRoot,
+      deviceId: "e2e-other-device",
+      deviceName: "Other Laptop",
+      ttlSeconds: 90,
+    });
+    assert.equal(stale.status, 200, JSON.stringify(stale.body));
+    assert.equal(
+      backendCode(await launch(deviceB, onB)).code,
+      "PROFILE_LEASE_HELD",
+    );
+    const waitMs = Date.parse(stale.body.expiresAt) - Date.now() + 1_000;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(waitMs, 0)));
+    const afterExpiry = backendCode(await launch(deviceB, onB));
+    assert.equal(afterExpiry.code, "PROFILE_ROUTE_REQUIRED", afterExpiry.text);
+  } catch (error) {
+    await Promise.all([deviceA.capture("failure"), deviceB.capture("failure")]);
+    throw error;
+  } finally {
+    await Promise.all([deviceA.close(), deviceB.close()]);
+  }
+});
+
+function writeCookie(file, value) {
+  const db = new DatabaseSync(file);
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS cookies (host_key TEXT, name TEXT, value TEXT, PRIMARY KEY (host_key, name))",
+  );
+  db.prepare(
+    "INSERT OR REPLACE INTO cookies VALUES ('.google.com', 'SID', ?)",
+  ).run(value);
+  db.close();
+}
+
+function readCookie(file) {
+  try {
+    const db = new DatabaseSync(file, { readOnly: true });
+    const row = db
+      .prepare("SELECT value FROM cookies WHERE name = 'SID'")
+      .get();
+    db.close();
+    return row?.value ?? null;
+  } catch {
+    return null;
+  }
+}
+
+test("a launch takes the newest cookie jar another device uploaded before the browser starts", async () => {
+  assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
+  const deviceA = appFromEnvironment("sync-pull-a");
+  const deviceB = appFromEnvironment("sync-pull-b");
+  try {
+    await Promise.all([deviceA.start(), deviceB.start()]);
+    await Promise.all([configureSync(deviceA), configureSync(deviceB)]);
+    const settings = await deviceB.invoke("get_app_settings");
+    await deviceB.invoke("save_app_settings", {
+      settings: { ...settings, require_route_for_launch: true },
+    });
+
+    const profile = await createProfile(deviceA, "Pulled Profile");
+    const jar = (app) =>
+      path.join(
+        app.dataRoot,
+        "data",
+        "profiles",
+        profile.id,
+        "profile",
+        "Default",
+        "Network",
+        "Cookies",
+      );
+    await mkdir(path.dirname(jar(deviceA)), { recursive: true });
+    writeCookie(jar(deviceA), "session-1");
+    await deviceA.invoke("set_profile_sync_mode", {
+      profileId: profile.id,
+      syncMode: "Regular",
+    });
+    await deviceA.invoke("request_profile_sync", { profileId: profile.id });
+    const cookieKey = `profiles/${profile.id}/files/profile/Default/Network/Cookies`;
+    await waitFor(
+      deviceA,
+      async () =>
+        (await listRemote(`profiles/${profile.id}/`)).some(
+          (object) => object.key === cookieKey,
+        ),
+      "device A uploaded the first cookie jar",
+    );
+    await deviceB.invoke("restart_sync_service");
+    await waitFor(
+      deviceB,
+      async () => readCookie(jar(deviceB)) === "session-1",
+      "device B has the first cookie jar",
+      90_000,
+    );
+
+    // Device A ran the profile: the site rotated its session cookie, and A
+    // uploaded the jar when the browser stopped.
+    const manifestKey = `profiles/${profile.id}/manifest.json`;
+    const before = (await listRemote(`profiles/${profile.id}/`)).find(
+      (object) => object.key === manifestKey,
+    )?.lastModified;
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    writeCookie(jar(deviceA), "session-2");
+    await deviceA.invoke("request_profile_sync", { profileId: profile.id });
+    await waitFor(
+      deviceA,
+      async () =>
+        (await listRemote(`profiles/${profile.id}/`)).find(
+          (object) => object.key === manifestKey,
+        )?.lastModified !== before,
+      "device A uploaded the rotated jar",
+    );
+
+    // Device B launches right away: the launch itself brings the jar down.
+    const onB = (await deviceB.invoke("list_browser_profiles")).find(
+      (item) => item.id === profile.id,
+    );
+    const launched = backendCode(
+      await deviceB.invokeError("launch_browser_profile", {
+        profile: onB,
+        url: null,
+      }),
+    );
+    assert.equal(launched.code, "PROFILE_ROUTE_REQUIRED", launched.text);
+    assert.equal(readCookie(jar(deviceB)), "session-2");
+  } catch (error) {
+    await Promise.all([deviceA.capture("failure"), deviceB.capture("failure")]);
+    throw error;
+  } finally {
+    await Promise.all([deviceA.close(), deviceB.close()]);
+  }
+});
+
+test("a proxy set while the profile syncs stays set, and the launch that waits for that sync uses it", async () => {
+  assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
+  const app = appFromEnvironment("sync-edit-during-sync");
+  let holdKey = null;
+  const held = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const leaseAsked = Promise.withResolvers();
+  const server = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = Buffer.concat(chunks).toString();
+      if (request.url.endsWith("/subscribe")) {
+        response.writeHead(503).end();
+        return;
+      }
+      const input = body ? JSON.parse(body) : {};
+      if (holdKey && input.key === holdKey) {
+        holdKey = null;
+        held.resolve();
+        await release.promise;
+      }
+      if (request.url === "/v1/locks/acquire") leaseAsked.resolve();
+      const upstream = await fetch(`${syncUrl}${request.url}`, {
+        method: request.method,
+        headers: {
+          authorization: `Bearer ${syncToken}`,
+          "content-type": "application/json",
+        },
+        ...(body ? { body } : {}),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const text = await upstream.text();
+      response.writeHead(upstream.status, {
+        "content-type": "application/json",
+      });
+      response.end(text);
+    } catch {
+      response.writeHead(502).end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const serverUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    await app.start();
+    await app.invoke("save_sync_settings", {
+      syncServerUrl: serverUrl,
+      syncToken,
+    });
+    await app.invoke("restart_sync_service");
+    const settings = await app.invoke("get_app_settings");
+    await app.invoke("save_app_settings", {
+      settings: { ...settings, require_route_for_launch: true },
+    });
+
+    const profile = await createProfile(app, "Edited While Syncing");
+    const data = path.join(
+      app.dataRoot,
+      "data",
+      "profiles",
+      profile.id,
+      "profile",
+      "Default",
+    );
+    await mkdir(data, { recursive: true });
+    await writeFile(path.join(data, "Preferences"), "{}");
+    await app.invoke("set_profile_sync_mode", {
+      profileId: profile.id,
+      syncMode: "Regular",
+    });
+    await app.invoke("request_profile_sync", { profileId: profile.id });
+    await waitFor(
+      app,
+      async () =>
+        (await app.invoke("list_browser_profiles")).some(
+          (item) => item.id === profile.id && item.last_sync != null,
+        ),
+      "the first upload finishes",
+    );
+    const proxy = await app.invoke("create_stored_proxy", {
+      name: "Set While Syncing",
+      proxySettings: {
+        proxy_type: "http",
+        host: "127.0.0.1",
+        port: 9,
+        username: null,
+        password: null,
+      },
+    });
+
+    // The sync a stopped browser starts: it read the profile, then waits on
+    // the server while the proxy is set.
+    holdKey = `profiles/${profile.id}/manifest.json`;
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await writeFile(path.join(data, "Preferences"), '{"session":2}');
+    await app.invoke("request_profile_sync", { profileId: profile.id });
+    await held.promise;
+    await app.invoke("update_profile_proxy", {
+      profileId: profile.id,
+      proxyId: proxy.id,
+    });
+    const stored = async () =>
+      (await app.invoke("list_browser_profiles")).find(
+        (item) => item.id === profile.id,
+      );
+    assert.equal((await stored()).proxy_id, proxy.id);
+
+    // The launch takes the lease, then its pull waits for that sync.
+    const launch = app.invokeError("launch_browser_profile", {
+      profile: await stored(),
+      url: null,
+    });
+    await leaseAsked.promise;
+    release.resolve();
+    const launched = backendCode(await launch);
+    assert.notEqual(launched.code, "PROFILE_ROUTE_REQUIRED", launched.text);
+    assert.equal(
+      (await stored()).proxy_id,
+      proxy.id,
+      "the proxy set during the sync stays",
+    );
+  } catch (error) {
+    await app.capture("failure");
+    throw error;
+  } finally {
+    release.resolve();
+    await app.close();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("the connection check fails a server whose storage host this device cannot reach", async () => {
   assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
   const app = appFromEnvironment("sync-preflight");

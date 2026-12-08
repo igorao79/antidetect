@@ -1,10 +1,14 @@
-"use client";
-
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { motion } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { motion, Reorder } from "motion/react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { LuCheck, LuChevronDown, LuPlus, LuZap } from "react-icons/lu";
+import { LuCheck, LuChevronDown, LuZap } from "react-icons/lu";
 import { useMotionAllowed } from "@/hooks/use-motion-allowed";
 import { useWindowDecorations } from "@/hooks/use-window-decorations";
 import { getCurrentOS } from "@/lib/browser-utils";
@@ -16,6 +20,7 @@ import {
   MOTION_SPRING_POSITION,
 } from "@/lib/motion";
 import type { ProfileSearchContext } from "@/lib/profile-search";
+import { moveRows, stepRows } from "@/lib/table-views";
 import { cn } from "@/lib/utils";
 import type { BrowserProfile, GroupWithCount } from "@/types";
 import { TickingCount } from "./entity-page";
@@ -23,6 +28,7 @@ import { Swap } from "./page-transition";
 import { UNGROUPED_DROP_ID, useProfileGroupDrag } from "./profile-group-drag";
 import { ProfileSearchInput } from "./profile-search-input";
 import { type AppPage, PAGE_ICONS } from "./rail-nav";
+import { reorderStep } from "./row-reorder";
 import { SyncHealthIndicator } from "./sync-health-indicator";
 import { Button } from "./ui/button";
 import {
@@ -83,19 +89,20 @@ function GroupUnderline({ animate }: { animate: boolean }) {
 }
 
 interface Props {
-  onCreateProfileDialogOpen: (open: boolean) => void;
+  /** The New button, on the pages that create things. */
+  newAction?: ReactNode;
   /** Makes a temporary profile and launches it; offered beside New. */
   onQuickProfile?: () => void;
   /** A quick profile is being made and launched. */
   quickProfileStarting?: boolean;
-  /** False for a team seat that may not add profiles. */
-  canCreateProfiles?: boolean;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
   /** The profiles the search runs over, for its suggestions and counts. */
   searchProfiles?: readonly BrowserProfile[];
   searchContext?: ProfileSearchContext;
   groups: GroupWithCount[];
+  /** Saves the order of the group tabs after a drag or Alt+Shift+Arrow. */
+  onGroupOrderChange?: (groupIds: string[]) => void;
   totalProfiles: number;
   selectedGroupId: string | null;
   onGroupSelect: (groupId: string) => void;
@@ -107,15 +114,15 @@ interface Props {
 }
 
 const HomeHeader = ({
-  onCreateProfileDialogOpen,
+  newAction,
   onQuickProfile,
   quickProfileStarting = false,
-  canCreateProfiles = true,
   searchQuery,
   onSearchQueryChange,
   searchProfiles,
   searchContext,
   groups,
+  onGroupOrderChange,
   totalProfiles,
   selectedGroupId,
   onGroupSelect,
@@ -126,6 +133,7 @@ const HomeHeader = ({
   const { t } = useTranslation();
   const profileDrag = useProfileGroupDrag();
   const motionAllowed = useMotionAllowed();
+  const groupIds = groups.map((group) => group.id);
   const PageIcon = page ? PAGE_ICONS[page] : null;
   const [platform, setPlatform] = useState<string>("macos");
 
@@ -365,52 +373,93 @@ const HomeHeader = ({
               {t("groups.noGroup")}
             </motion.span>
           )}
-          {groups.map((group) => {
-            const active = selectedGroupId === group.id;
-            const dropTarget = profileDrag?.targetId === group.id;
-            return (
-              <motion.button
-                key={group.id}
-                type="button"
-                title={group.name}
-                data-profile-group-drop={group.id}
-                data-drop-state={
-                  profileDrag?.active
-                    ? dropTarget
-                      ? "target"
-                      : profileDrag.canDrop(group.id)
-                        ? "available"
-                        : "unavailable"
-                    : undefined
-                }
-                aria-current={active ? "true" : undefined}
-                onClick={() => {
-                  onGroupSelect(group.id);
-                }}
-                animate={{ scale: dropTarget ? 1.04 : 1 }}
-                transition={
-                  motionAllowed ? MOTION_SPRING.snappy : { duration: 0 }
-                }
-                className={cn(
-                  STRIP_BUTTON,
-                  dropTarget && "bg-foreground/8 text-foreground",
-                  profileDrag?.active &&
-                    !profileDrag.canDrop(group.id) &&
-                    "opacity-40",
-                  active
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {active && <GroupUnderline animate={motionAllowed} />}
-                <span className="max-w-40 truncate">{group.name}</span>
-                <TickingCount
-                  value={group.count}
-                  className="text-[11px] text-muted-foreground"
-                />
-              </motion.button>
-            );
-          })}
+          {/* Group tabs move like browser tabs: drag one, or Alt+Shift+Arrow
+              on the focused one. "All" stays first. */}
+          <Reorder.Group
+            as="div"
+            axis="x"
+            values={groupIds}
+            onReorder={(next) => onGroupOrderChange?.(next)}
+            className="flex items-center gap-3"
+          >
+            {groups.map((group) => {
+              const active = selectedGroupId === group.id;
+              const dropTarget = profileDrag?.targetId === group.id;
+              return (
+                <Reorder.Item
+                  as="button"
+                  key={group.id}
+                  value={group.id}
+                  drag={onGroupOrderChange ? "x" : false}
+                  tabIndex={0}
+                  type="button"
+                  title={group.name}
+                  data-profile-group-drop={group.id}
+                  data-drop-state={
+                    profileDrag?.active
+                      ? dropTarget
+                        ? "target"
+                        : profileDrag.canDrop(group.id)
+                          ? "available"
+                          : "unavailable"
+                      : undefined
+                  }
+                  aria-current={active ? "true" : undefined}
+                  onClick={() => {
+                    onGroupSelect(group.id);
+                  }}
+                  // The press drags the tab, so the strip must not scroll along.
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => {
+                    // Space selects, as on any button; it never grabs the tab.
+                    if (event.key === " ") {
+                      event.preventDefault();
+                      onGroupSelect(group.id);
+                      return;
+                    }
+                    const step = reorderStep(event, "x");
+                    if (!step || !onGroupOrderChange) return;
+                    event.preventDefault();
+                    const place = stepRows(groupIds, [group.id], step);
+                    if (place)
+                      onGroupOrderChange(
+                        moveRows({
+                          order: groupIds,
+                          all: groupIds,
+                          shown: groupIds,
+                          moving: [group.id],
+                          ...place,
+                        }),
+                      );
+                  }}
+                  animate={{ scale: dropTarget ? 1.04 : 1 }}
+                  transition={{
+                    ...(motionAllowed ? MOTION_SPRING.snappy : { duration: 0 }),
+                    layout: motionAllowed
+                      ? MOTION_SPRING_POSITION
+                      : { duration: 0 },
+                  }}
+                  className={cn(
+                    STRIP_BUTTON,
+                    dropTarget && "bg-foreground/8 text-foreground",
+                    profileDrag?.active &&
+                      !profileDrag.canDrop(group.id) &&
+                      "opacity-40",
+                    active
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {active && <GroupUnderline animate={motionAllowed} />}
+                  <span className="max-w-40 truncate">{group.name}</span>
+                  <TickingCount
+                    value={group.count}
+                    className="text-[11px] text-muted-foreground"
+                  />
+                </Reorder.Item>
+              );
+            })}
+          </Reorder.Group>
         </ScrollStrip>
       )}
 
@@ -482,60 +531,43 @@ const HomeHeader = ({
         />
       )}
 
-      {showProfileToolbar && canCreateProfiles && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="flex shrink-0 items-center gap-px">
+      {showProfileToolbar && newAction && onQuickProfile ? (
+        // Quick profile hangs off New as a split button on the Profiles page.
+        <span className="flex shrink-0 items-center gap-px [&_[data-slot=new-button]]:rounded-r-none">
+          {newAction}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
               <Button
                 size="sm"
-                {...tipAnchor("new-profile")}
-                onClick={() => {
-                  onCreateProfileDialogOpen(true);
-                }}
-                className={cn(
-                  "flex h-7 items-center gap-1.5 px-2.5 text-xs",
-                  onQuickProfile && "rounded-r-none",
-                )}
+                data-slot="new-profile-menu"
+                aria-label={t("header.moreWaysToCreate")}
+                className="h-7 w-6 rounded-l-none p-0"
               >
-                <LuPlus className="size-3.5" />
-                {t("header.newProfile")}
+                <LuChevronDown className="size-3.5" />
               </Button>
-              {onQuickProfile && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      size="sm"
-                      data-slot="new-profile-menu"
-                      aria-label={t("header.moreWaysToCreate")}
-                      className="h-7 w-6 rounded-l-none p-0"
-                    >
-                      <LuChevronDown className="size-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-64">
-                    <DropdownMenuItem
-                      data-slot="quick-profile-action"
-                      disabled={quickProfileStarting}
-                      onSelect={onQuickProfile}
-                      className="items-start gap-2 text-xs focus:bg-foreground/5 focus:text-foreground"
-                    >
-                      <LuZap aria-hidden="true" className="mt-0.5 size-3.5" />
-                      <span className="flex flex-col">
-                        <span className="font-medium">
-                          {t("header.quickProfile")}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {t("header.quickProfileHint")}
-                        </span>
-                      </span>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>{t("header.createProfile")}</TooltipContent>
-        </Tooltip>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuItem
+                data-slot="quick-profile-action"
+                disabled={quickProfileStarting}
+                onSelect={onQuickProfile}
+                className="items-start gap-2 text-xs focus:bg-foreground/5 focus:text-foreground"
+              >
+                <LuZap aria-hidden="true" className="mt-0.5 size-3.5" />
+                <span className="flex flex-col">
+                  <span className="font-medium">
+                    {t("header.quickProfile")}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {t("header.quickProfileHint")}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      ) : (
+        newAction
       )}
     </div>
   );

@@ -30,6 +30,7 @@ const TEAM_DATA_COMMANDS: &[&str] = &[
   "empty_trash",
   // Proxies, VPNs, groups, extensions and templates in the trash
   "trash_entity",
+  "trash_entities",
   "restore_trashed_entity",
   "purge_trashed_entity",
   "update_profile_proxy",
@@ -92,6 +93,7 @@ const TEAM_DATA_COMMANDS: &[&str] = &[
   "add_unpacked_extension",
   "update_extension",
   "update_extension_from_path",
+  "update_extension_from_store",
   "delete_extension",
   "create_extension_group",
   "update_extension_group",
@@ -141,6 +143,13 @@ const TEAM_DATA_TOOLS: &[&str] = &[
   "delete_extension_group",
   "add_extension_to_group",
   "remove_extension_from_group",
+  "set_profile_cloud_sync",
+  "create_profile_status",
+  "update_profile_status",
+  "delete_profile_status",
+  "create_profile_template",
+  "update_profile_template",
+  "delete_profile_template",
 ];
 
 /// Whether `user` holds a seat that may run the team's profiles but not change

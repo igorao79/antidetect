@@ -212,6 +212,10 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* React's mount point adds no box: the app lays out as the body's child. */
+  #root {
+    display: contents;
+  }
   /* The browser's own focus outline, for elements without a drawn ring: the
      full ring color (a lighter one falls under 3:1), 2px off the element. */
   :focus-visible {
@@ -270,7 +274,7 @@
   .data-table > thead > tr > th {
     background-color: color-mix(
       in oklab,
-      var(--foreground) 4%,
+      var(--foreground) 5%,
       var(--background)
     );
   }
@@ -287,9 +291,16 @@
   .data-table > tbody > tr[data-table-row] > td {
     transition: background-color 120ms var(--ease-out);
   }
+  /* The gap a dragged row would fill. */
+  .data-table > tbody > tr[data-table-row][data-drop-edge="before"] > td {
+    box-shadow: inset 0 2px 0 var(--primary);
+  }
+  .data-table > tbody > tr[data-table-row][data-drop-edge="after"] > td {
+    box-shadow: inset 0 -2px 0 var(--primary);
+  }
   .data-table > tbody > tr[data-table-row]:hover > td,
   .data-table > tbody > tr[data-table-row][data-inspected="true"] > td {
-    background-color: color-mix(in oklab, var(--foreground) 4%, transparent);
+    background-color: color-mix(in oklab, var(--foreground) 5%, transparent);
   }
   .data-table > tbody > tr[data-table-row][data-state="selected"] > td,
   .data-table > tbody > tr[data-table-row][data-moving="true"] > td {
@@ -438,6 +449,64 @@
   }
   75% {
     rotate: 8deg;
+  }
+}
+
+/* A light that crosses a working segment of an agent run's strip
+   (`animate-[agent-sweep_...]`); the segment keeps its own color. */
+@keyframes agent-sweep {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 100% 0;
+  }
+}
+
+/* A running profile's eye in the profile table (`WindowEye`): it opens with
+   the window, blinks every few seconds and glances aside now and then. */
+@keyframes eye-open {
+  from {
+    scale: 1 0;
+    opacity: 0;
+  }
+}
+@keyframes eye-blink {
+  0%,
+  94%,
+  100% {
+    scale: 1 1;
+  }
+  97% {
+    scale: 1 0.1;
+  }
+}
+@keyframes eye-look {
+  0%,
+  45%,
+  75%,
+  100% {
+    translate: 0 0;
+  }
+  52%,
+  68% {
+    translate: 2px 0;
+  }
+}
+@layer components {
+  .eye-open {
+    animation: eye-open 280ms var(--ease-out);
+  }
+  .eye-blink,
+  .eye-look {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .eye-blink {
+    animation: eye-blink 5s ease-in-out infinite;
+  }
+  .eye-look {
+    animation: eye-look 10s ease-in-out infinite;
   }
 }
 

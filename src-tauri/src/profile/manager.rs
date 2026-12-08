@@ -9,7 +9,7 @@ use crate::proxy_manager::PROXY_MANAGER;
 use crate::wayfern_manager::WayfernConfig;
 use std::fs::{self, create_dir_all};
 use std::path::{Path, PathBuf};
-use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, UpdateKind};
 use url::Url;
 
 static METADATA_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -45,8 +45,18 @@ fn holds_profile(content: &str, expected: &BrowserProfile) -> Result<bool, serde
   Ok(serde_json::to_value(&stored)? == serde_json::to_value(expected)?)
 }
 
+/// Where `content` stops being a profile, such as `wayfern_config.location`.
+fn invalid_field(content: &str) -> String {
+  let mut deserializer = serde_json::Deserializer::from_str(content);
+  match serde_path_to_error::deserialize::<_, BrowserProfile>(&mut deserializer) {
+    Ok(_) => ".".to_string(),
+    Err(e) => e.path().to_string(),
+  }
+}
+
 /// `list_profiles` runs every few seconds, so a broken profile warns once per run.
-fn warn_skipped_profile(dir: &Path, why: &str, err: &dyn std::fmt::Display) {
+/// The field names the part of the file that failed, when it parsed as JSON.
+fn warn_skipped_profile(dir: &Path, why: &str, field: Option<&str>, err: &dyn std::fmt::Display) {
   static WARNED: std::sync::Mutex<Option<std::collections::HashSet<PathBuf>>> =
     std::sync::Mutex::new(None);
   let first = WARNED
@@ -63,9 +73,10 @@ fn warn_skipped_profile(dir: &Path, why: &str, err: &dyn std::fmt::Display) {
   } else {
     log::Level::Debug
   };
+  let field = field.map(|f| format!(" field={f}")).unwrap_or_default();
   log::log!(
     level,
-    "Profile skipped: {why} metadata.json profile={profile} err=\"{err}\""
+    "Profile skipped: {why} metadata profile={profile}{field} err=\"{err}\""
   );
 }
 
@@ -120,14 +131,15 @@ fn load_metadata(metadata_file: &Path) -> Option<BrowserProfile> {
   let content = match fs::read_to_string(metadata_file) {
     Ok(c) => c,
     Err(e) => {
-      warn_skipped_profile(dir, "unreadable", &e);
+      warn_skipped_profile(dir, "unreadable", None, &e);
       return None;
     }
   };
   let mut profile: BrowserProfile = match serde_json::from_str(&content) {
     Ok(p) => p,
     Err(e) => {
-      warn_skipped_profile(dir, "invalid", &e);
+      let field = invalid_field(&content);
+      warn_skipped_profile(dir, "invalid", Some(&field), &e);
       cache_metadata(metadata_file, stamp, None);
       return None;
     }
@@ -346,7 +358,7 @@ impl ProfileManager {
     let launch_hook = Self::normalize_launch_hook(launch_hook)?;
 
     if let Some(config) = wayfern_config.as_mut() {
-      config.launch_args = config.checked_launch_args().await?;
+      config.launch_args = crate::wayfern_manager::checked_launch_args(&config.launch_args).await?;
     }
 
     // Sync cloud proxy credentials if the profile uses a cloud or cloud-derived proxy
@@ -380,6 +392,23 @@ impl ProfileManager {
     } else {
       "none"
     };
+    // The build a launch would move the profile to, downloaded first when
+    // none is installed.
+    let chosen = if browser == "wayfern" {
+      crate::wayfern_manager::supported_version(app_handle, version)
+        .await
+        .map_err(|e| {
+          log::error!(
+            "Profile creation failed step=browser profile={profile_id} from={} elapsed_ms={} err=\"{e}\"",
+            crate::log_redaction::Plain(version),
+            started.elapsed().as_millis()
+          );
+          crate::wayfern_manager::update_required()
+        })?
+    } else {
+      version.to_string()
+    };
+    let version = chosen.as_str();
     let profiles_dir = self.get_profiles_dir();
     let profile_uuid_dir = profiles_dir.join(profile_id.to_string());
     let profile_data_dir = profile_uuid_dir.join("profile");
@@ -491,42 +520,13 @@ impl ProfileManager {
       let mut geolocation_applied = true;
 
       // A caller-supplied device is a set of explicit field choices, not a
-      let supplied_device = if crate::wayfern_manager::supports_wayfern_152(version) {
-        config
-          .fingerprint
-          .take()
-          .and_then(|json| crate::wayfern_manager::WayfernManager::fingerprint_object(&json))
-      } else {
-        None
-      };
+      let supplied_device = config
+        .fingerprint
+        .take()
+        .and_then(|json| crate::wayfern_manager::WayfernManager::fingerprint_object(&json));
 
-      // Generate a device if the profile has neither a legacy payload nor an
-      // identity.
+      // Generate a fingerprint if the profile has none.
       if config.fingerprint.is_none() && config.identity_id.is_none() {
-        let recorded = match crate::profile_generation_limiter::record_profile_generation().await {
-          crate::profile_generation_limiter::GenerationOutcome::Allowed(recorded) => recorded,
-          crate::profile_generation_limiter::GenerationOutcome::Limited {
-            per_hour,
-            retry_after_secs,
-          } => {
-            let _ = std::fs::remove_dir_all(&profile_uuid_dir);
-            log::warn!(
-              "Profile creation refused: fingerprint generation limit reached per_hour={per_hour} retry_after_s={retry_after_secs}"
-            );
-            return Err(
-              serde_json::json!({
-                "code": "PROFILE_GENERATION_LIMIT_REACHED",
-                "params": {
-                  "limit": per_hour.to_string(),
-                  "retryAfterSeconds": retry_after_secs.to_string(),
-                }
-              })
-              .to_string()
-              .into(),
-            );
-          }
-        };
-
         // A stand-in for fingerprint generation. It carries the new profile's
         // id so the generation's log lines name the profile being created.
         let temp_profile = BrowserProfile {
@@ -580,16 +580,12 @@ impl ProfileManager {
           .await
         {
           Ok(generated) => {
-            // An identity-backed profile stores the id and the location and
-            // never the device; a legacy browser stores the whole payload.
-            config.identity_id = generated.identity_id;
+            // The profile stores the identity id and the location, never the
+            // device.
+            config.identity_id = Some(generated.identity_id);
             config.location = generated.location;
             config.identity_baseline = None;
-            config.fingerprint = if config.identity_id.is_some() {
-              None
-            } else {
-              Some(generated.fingerprint)
-            };
+            config.fingerprint = None;
             geolocation_applied = generated.geolocation_applied;
             fingerprint_source = "generated";
           }
@@ -603,7 +599,6 @@ impl ProfileManager {
               config.os.as_deref(),
             );
             let _ = std::fs::remove_dir_all(&profile_uuid_dir);
-            crate::profile_generation_limiter::forget_profile_generation(recorded);
             log::error!(
               "Profile creation failed step=fingerprint profile={profile_id} elapsed_ms={} err=\"{coded}\"",
               started.elapsed().as_millis()
@@ -707,6 +702,7 @@ impl ProfileManager {
 
     // Save profile info
     self.save_profile(&profile)?;
+    crate::profile::origin::record(&profile.id, crate::profile::origin::Origin::Created);
 
     // Verify the profile was saved correctly
     if !profile_file.exists() {
@@ -1054,6 +1050,9 @@ impl ProfileManager {
     let removed = self.find_profile(profile_id).ok();
     let outcome = self.remove_profile_unlogged(app_handle, profile_id, permanent, emit_events)?;
     crate::camoufox::profile_app::remove_profile_app(profile_id);
+    if permanent {
+      crate::cookie_health::forget(profile_id);
+    }
     if let Some(profile) = &removed {
       report_team_edit(profile, "profile.delete", &[]);
     }
@@ -1184,6 +1183,9 @@ impl ProfileManager {
     if let Err(e) = crate::profile_tasks::delete_profile_tasks(profile_id.to_string()) {
       log::warn!("Profile tasks cleanup failed profile={profile_id} err=\"{e}\"");
     }
+    // What the agent learnt about the profile, sealed on this device.
+    crate::agent_tasks::memory::forget_profile(profile_id);
+    crate::profile::activity::forget(profile_id);
   }
 
   /// Bookkeeping after one or more profiles left the live list.
@@ -1350,35 +1352,6 @@ impl ProfileManager {
       return Err(format!("Browser version {version} is not downloaded").into());
     }
 
-    // A move back to a version without the identity API cannot carry an
-    // identity-backed device with it, and leaving it in place is worse than
-    // dropping it: the older browser would splice it onto a freshly drawn
-    // device and persist the result, which then fails on every later launch.
-    // Clearing `fingerprint` makes the next launch generate a fresh one;
-    // `geo_proxy_signature` goes with it because it certifies location fields
-    // of a fingerprint that no longer exists.
-    //
-    // Do NOT refuse the version change: `consolidate_browser_versions` only
-    // reaches this direction once the newer binary is already gone from disk,
-    // so refusing would strand the profile pointing at a missing executable.
-    // Every other direction falls through untouched.
-    let target_speaks_identity_api = crate::wayfern_manager::supports_identity_api(version);
-    if let Some(cfg) = profile
-      .wayfern_config
-      .as_mut()
-      .filter(|c| c.identity_id.is_some() && !target_speaks_identity_api)
-    {
-      cfg.identity_id = None;
-      cfg.identity_baseline = None;
-      cfg.fingerprint = None;
-      cfg.geo_proxy_signature = None;
-      log::warn!(
-        "Fingerprint cleared: incompatible with new Wayfern version; regenerated on next launch profile={} from={} to={version}",
-        profile.id,
-        profile.version
-      );
-    }
-
     // Update version
     profile.version = version.to_string();
 
@@ -1390,10 +1363,6 @@ impl ProfileManager {
     // Emit profile update event
     if let Err(e) = events::emit_empty("profiles-changed") {
       log::warn!("Event emit failed event=profiles-changed err=\"{e}\"");
-    }
-
-    if profile.browser == "wayfern" {
-      crate::wayfern_identity_storage::request_conversion_pass();
     }
 
     Ok(profile)
@@ -1627,7 +1596,11 @@ impl ProfileManager {
     profile_id: &str,
     rules: Vec<String>,
   ) -> Result<BrowserProfile, Box<dyn std::error::Error>> {
+    let rules = crate::bypass_rules::checked(rules)?;
     let mut profile = self.find_profile(profile_id)?;
+    if profile.proxy_bypass_rules == rules {
+      return Ok(profile);
+    }
 
     profile.proxy_bypass_rules = rules;
     profile.updated_at = Some(crate::proxy_manager::now_secs());
@@ -1691,6 +1664,30 @@ impl ProfileManager {
       log::warn!("Event emit failed event=profiles-changed err=\"{e}\"");
     }
 
+    Ok(profile)
+  }
+
+  /// Replaces the Wayfern launch arguments. Takes effect at the next launch.
+  pub async fn update_profile_launch_args(
+    &self,
+    profile_id: &str,
+    launch_args: Vec<String>,
+  ) -> Result<BrowserProfile, Box<dyn std::error::Error>> {
+    let launch_args = crate::wayfern_manager::checked_launch_args(&launch_args).await?;
+    let mut profile = self.find_profile(profile_id)?;
+    let config = profile.wayfern_config.get_or_insert_with(Default::default);
+    if config.launch_args == launch_args {
+      return Ok(profile);
+    }
+    config.launch_args = launch_args;
+    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    self.save_profile(&profile)?;
+    crate::sync::queue_profile_sync_if_eligible(&profile);
+    // The field the settings form reports for the same edit.
+    report_team_edit(&profile, "profile.update", &["fingerprint"]);
+    if let Err(e) = events::emit_empty("profiles-changed") {
+      log::warn!("Event emit failed event=profiles-changed err=\"{e}\"");
+    }
     Ok(profile)
   }
 
@@ -1982,22 +1979,13 @@ impl ProfileManager {
       updated_at: Some(crate::proxy_manager::now_secs()),
     };
 
-    // A clone must NOT be linkable to its source. The source
-    // wayfern_config embeds the persisted fingerprint JSON (including the
-    // canvas_noise_seed), so copying it verbatim makes the clone emit
-    // BYTE-IDENTICAL canvas/WebGL/audio readback hashes and identical device
-    // signals as the source — trivially linkable if both run concurrently. Clear
-    // the fingerprint so the launch path mints a fresh one (a new
-    // canvas_noise_seed via RandBytes + an independent device fingerprint),
-    // exactly as create_profile does when fingerprint.is_none(). NOTE: the
-    // user-data-dir copy above still duplicates cookies/localStorage/TLS state —
-    // a separate storage-linkage vector the user must clear if they want full
-    // isolation between a clone and its source.
+    // A clone must NOT be linkable to its source, so it gets a new
+    // fingerprint: the fingerprint and the identity are cleared and the launch
+    // path generates new ones, as create_profile does. NOTE: the user-data-dir
+    // copy above still duplicates cookies, localStorage and TLS state, which
+    // the user must clear for full isolation between a clone and its source.
     if let Some(cfg) = new_profile.wayfern_config.as_mut() {
       cfg.fingerprint = None;
-      // The identity is a stronger link than the payload: the same UUID rebuilds
-      // the SAME device on any version, so a clone that kept it would stay
-      // byte-identical to its source forever, not just until the next upgrade.
       cfg.identity_id = None;
       cfg.identity_baseline = None;
       keep_source_claim(cfg, source_native_os);
@@ -2007,6 +1995,7 @@ impl ProfileManager {
     }
 
     self.save_profile(&new_profile)?;
+    crate::profile::origin::record(&new_profile.id, crate::profile::origin::Origin::Cloned);
 
     if let Err(e) = events::emit_empty("profiles-changed") {
       log::warn!("Event emit failed event=profiles-changed err=\"{e}\"");
@@ -2074,7 +2063,6 @@ impl ProfileManager {
     profile_id: &str,
     mut config: WayfernConfig,
   ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    config.launch_args = config.checked_launch_args().await?;
     // Find the profile by ID
     let profile_uuid = uuid::Uuid::parse_str(profile_id).map_err(
       |_| -> Box<dyn std::error::Error + Send + Sync> {
@@ -2097,6 +2085,17 @@ impl ProfileManager {
 
     if is_running {
       return Err(crate::backend_error("PROFILE_RUNNING").into());
+    }
+
+    // Only new arguments are checked. Arguments an older version stored, which
+    // the launch now leaves out, must not refuse a fingerprint edit.
+    let stored_args = profile
+      .wayfern_config
+      .as_ref()
+      .map(|c| c.launch_args.as_slice())
+      .unwrap_or_default();
+    if config.launch_args != stored_args {
+      config.launch_args = crate::wayfern_manager::checked_launch_args(&config.launch_args).await?;
     }
 
     let config = merge_submitted_wayfern_config(profile.wayfern_config.as_ref(), config);
@@ -2377,7 +2376,7 @@ impl ProfileManager {
     // For non-camoufox browsers, use the existing PID-based logic
     let inner_profile = profile.clone();
     // Only command lines are read below.
-    let system = System::new_with_specifics(
+    let system = crate::proxy_storage::process_table(
       RefreshKind::nothing().with_processes(
         ProcessRefreshKind::nothing()
           .with_cmd(UpdateKind::OnlyIfNotSet)
@@ -2510,12 +2509,14 @@ impl ProfileManager {
             // needs a live owner recorded or nothing will ever reap it.
             crate::proxy_manager::PROXY_MANAGER
               .set_browser_pid_for_profile(&merged.id.to_string(), pid);
+            crate::profile::activity::resumed(&merged.id.to_string());
           }
         }
       } else if let Some(old_pid) = merged.process_id {
         // Clear the PID if no process found
         merged.process_id = None;
         log::info!("Browser exit detected profile={} pid={old_pid}", merged.id);
+        crate::profile::activity::stopped(&merged.id.to_string());
         if let Err(e) = self.save_profile(&merged) {
           log::warn!("Profile pid clear failed profile={} err=\"{e}\"", merged.id);
         }
@@ -2778,7 +2779,6 @@ impl ProfileManager {
             {
               latest = updated;
             }
-            crate::wayfern_identity_storage::request_conversion_pass();
 
             if let Err(e) = events::emit("profile-updated", &latest) {
               log::warn!("Event emit failed event=profile-updated err=\"{e}\"");
@@ -3104,6 +3104,33 @@ mod tests {
     let mut changed = expected.clone();
     changed.wayfern_config.as_mut().unwrap().identity_id = Some("id-1".to_string());
     assert!(!holds_profile(legacy, &changed).unwrap());
+  }
+
+  #[test]
+  fn a_hand_edited_file_still_loads_or_names_its_bad_field() {
+    let edited = r#"{
+      "id": "7b0f7c9e-3f55-4c1b-9d7e-0f2f1f0c5a11",
+      "name": "Edited",
+      "browser": "wayfern",
+      "version": "158.0.8127.37",
+      "wayfern_config": {
+        "identity_id": "id-1",
+        "identity_overrides": { "brand": "Google Chrome" }
+      }
+    }"#;
+    let profile: BrowserProfile = serde_json::from_str(edited).unwrap();
+    assert_eq!(
+      profile
+        .wayfern_config
+        .unwrap()
+        .identity_overrides
+        .as_deref(),
+      Some(r#"{"brand":"Google Chrome"}"#)
+    );
+
+    let broken = edited.replace(r#""identity_id": "id-1""#, r#""identity_id": 7"#);
+    assert!(serde_json::from_str::<BrowserProfile>(&broken).is_err());
+    assert_eq!(invalid_field(&broken), "wayfern_config.identity_id");
   }
 
   fn create_test_profile_manager() -> (&'static ProfileManager, TempDir) {
@@ -3724,7 +3751,7 @@ pub async fn update_profile_proxy_bypass_rules(
   edit_off_main_thread(move || {
     ProfileManager::instance()
       .update_profile_proxy_bypass_rules(&app_handle, &profile_id, rules)
-      .map_err(|e| format!("Failed to update proxy bypass rules: {e}"))
+      .map_err(|e| crate::wrap_backend_error(e, "Failed to update proxy bypass rules"))
   })
   .await
 }

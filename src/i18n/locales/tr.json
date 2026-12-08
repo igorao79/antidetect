@@ -27,8 +27,6 @@
       "export": "Dışa Aktar",
       "refresh": "Yenile",
       "loading": "Yükleniyor...",
-      "saveSettings": "Ayarları kaydet",
-      "moreInfo": "Daha fazla bilgi",
       "downloading": "İndiriliyor...",
       "minimize": "Küçült",
       "saving": "Kaydediliyor…",
@@ -122,13 +120,14 @@
     "appearance": {
       "title": "Görünüm",
       "theme": "Tema",
-      "themeDescription": "Tercih ettiğiniz temayı seçin veya sistem ayarlarınızı takip edin. Özel tema değişiklikleri yalnızca kaydettiğinizde uygulanır.",
+      "themeDescription": "Bir tema seçin veya sistem ayarlarını izleyin.",
       "themePreset": "Tema ön ayarı",
       "customColors": "Özel renkler",
       "yourOwn": "Kendi temanız",
       "light": "Açık",
       "dark": "Koyu",
-      "system": "Sistem"
+      "system": "Sistem",
+      "interfaceSize": "Arayüz boyutu"
     },
     "language": {
       "title": "Dil",
@@ -191,10 +190,10 @@
     "commercial": {
       "title": "Ticari lisans",
       "trialActive": "Deneme: {{days}} gün, {{hours}} saat kaldı",
-      "trialActiveDescription": "Deneme süresince ticari kullanım ücretsizdir. Süre sona erdiğinde tüm özellikler çalışmaya devam eder — kişisel kullanım ücretsiz kalır, yalnızca ticari kullanım lisans gerektirir.",
+      "trialActiveDescription": "Deneme süresince ticari kullanım ücretsizdir. Süre sona erdiğinde tüm özellikler çalışmaya devam eder. Kişisel kullanım ücretsiz kalır, yalnızca ticari kullanım lisans gerektirir.",
       "trialExpired": "Deneme süresi doldu",
       "trialExpiredDescription": "Kişisel kullanım ücretsiz kalır. Ticari kullanım lisans gerektirir.",
-      "subscriptionActive": "Abone — {{plan}} planı",
+      "subscriptionActive": "{{plan}} planı etkin",
       "subscriptionActiveDescription": "Donut Browser aboneliğiniz etkin. Ticari kullanım, planınızın süresi boyunca lisanslıdır."
     },
     "advanced": {
@@ -222,41 +221,21 @@
       "requireRoute": "Proxy veya VPN olmadan başlatmayı engelle",
       "requireRouteDescription": "Bu açıkken bir profil asla kendi IP adresinizden başlamaz: ne proxy veya VPN yokken ne de proxy veya VPN kaybolduğunda ya da yanıt vermediğinde. Yapılandırılmış bir proxy veya VPN her durumda her başlatmada kontrol edilir.",
       "recordSites": "Ziyaret edilen siteleri kaydet",
-      "recordSitesDescription": "Trafik istatistikleri her profilin ulaştığı siteleri listeler. Kapalıyken yalnızca veri toplamları tutulur. Parola korumalı ve geçici profiller hiçbir zaman site kaydetmez."
+      "recordSitesDescription": "Trafik istatistikleri her profilin ulaştığı siteleri listeler. Kapalıyken yalnızca veri toplamları tutulur. Parola korumalı ve geçici profiller hiçbir zaman site kaydetmez.",
+      "askRoute": "Proxy veya VPN olmadan başlatmadan önce sor",
+      "askRouteDescription": "Her seferinde siz seçersiniz: başlat veya iptal et."
     },
     "trashRetention": "Silinen profilleri şu süre boyunca sakla",
     "trashRetentionDescription": "Silinen profiller çöp kutusunda bekler ve o zamana kadar geri yüklenebilir. Sonrasında kalıcı olarak kaldırılır.",
     "trashRetentionDays_one": "{{count}} gün",
     "trashRetentionDays_other": "{{count}} gün",
     "dataRoot": {
-      "title": "Veri dizini",
-      "current": "Geçerli konum",
-      "usage": "{{files}} dosyada {{size}}",
-      "description": "Profiller, indirilen tarayıcılar ve ayarlar burada durur. Sistem diski dolduğunda başka bir sürücüye taşıyın.",
-      "choose": "Klasör seç",
-      "chooseTitle": "Veri dizini için bir klasör seçin",
-      "move": "Taşı",
-      "willMoveTo": "Her şey buraya taşınır",
       "moved": "Veri dizini taşındı. Kullanmak için Owl'ı yeniden başlatın.",
-      "reading": "Veri dizini okunuyor…",
-      "restartRequired": "Yeni konumu kullanmak için Owl'ı yeniden başlatın. O zamana kadar eski konumdan çalışır.",
-      "environmentOverride": "DONUTBROWSER_DATA_DIR tanımlı; burada ne seçilirse seçilsin uygulama o konumu kullanır.",
-      "missing": "Seçilen veri dizini yok. Çıkarılabilir bir sürücüdeyse tekrar takıp yeniden başlatın.",
-      "useDefault": "Yeniden varsayılan konumu kullan",
-      "usingDefault": "Bir sonraki açılışta varsayılan konum kullanılacak.",
-      "copiedCount": "{{total}} dosyanın {{copied}} tanesi",
-      "phase": {
-        "scanning": "Geçerli dizin ölçülüyor",
-        "copying": "Kopyalanıyor",
-        "verifying": "Kopya denetleniyor",
-        "cleaning": "Eski dizin siliniyor",
-        "done": "Bitti"
-      }
+      "restartRequired": "Yeni konumu kullanmak için Owl'ı yeniden başlatın. O zamana kadar eski konumdan çalışır."
     },
     "trashRetentionOff": "Hemen sil",
     "scrollSectionsLeft": "Bölümleri sola kaydır",
     "scrollSectionsRight": "Bölümleri sağa kaydır",
-    "changed": "Değiştirildi",
     "open": "Aç",
     "manage": "Yönet",
     "clear": "Temizle",
@@ -311,7 +290,7 @@
       "notificationsDescription": "Owl arka plandayken işletim sisteminiz başarısız bir başlatma veya bir ajandan gelen soru gibi olayları bildirir."
     },
     "launches": {
-      "title": "Toplu başlatma",
+      "title": "Başlatmalar",
       "delay": "Başlatmalar arası bekleme",
       "delayDescription": "Birden çok profil başlattığınızda Owl'un bir sonraki profili başlatmadan önce beklediği süre.",
       "concurrency": "Aynı anda başlayan profil sayısı",
@@ -347,13 +326,15 @@
       "chart-3": "Grafik 3",
       "chart-4": "Grafik 4",
       "chart-5": "Grafik 5"
+    },
+    "network": {
+      "title": "Ağ"
     }
   },
   "header": {
     "searchPlaceholder": "Profillerde ara...",
     "clearSearch": "Aramayı temizle",
     "moreActions": "Diğer işlemler",
-    "createProfile": "Yeni profil oluştur",
     "menu": {
       "settings": "Ayarlar",
       "proxies": "Proxy'ler ve VPN'ler",
@@ -399,7 +380,8 @@
       "ephemeral": "Geçici profil",
       "created": "Oluşturulma tarihi",
       "launched": "Son başlatma tarihi",
-      "state": "Profil durumu"
+      "state": "Profil durumu",
+      "country": "Proxy ülkesi"
     },
     "operators": {
       "negate": "Eşleşenleri hariç tutar",
@@ -476,7 +458,8 @@
       "emptyFilteredTitle": "Profil bulunamadı",
       "emptyFilteredHint": "Bu grup veya aramayla eşleşen profil yok. Başka bir filtre deneyin veya yeni bir profil oluşturun.",
       "bot": "Bot",
-      "profileId": "ID"
+      "profileId": "ID",
+      "runningFor": "{{duration}} süredir çalışıyor"
     },
     "actions": {
       "launch": "Başlat",
@@ -485,16 +468,10 @@
       "delete": "Sil",
       "copyCookies": "Çerezleri Kopyala",
       "configure": "Yapılandır",
-      "clone": "Profili Klonla",
-      "viewNetwork": "Ağı Görüntüle",
       "syncSettings": "Eşitleme Ayarları",
       "assignToGroup": "Gruba Ata",
       "changeFingerprint": "Parmak İzini Değiştir",
-      "copyCookiesToProfile": "Çerezleri Profile Kopyala",
-      "launchHook": "Başlatma Kancası URL'si",
-      "setPassword": "Parola Belirle",
-      "changePassword": "Parolayı Değiştir",
-      "removePassword": "Parolayı Kaldır"
+      "copyCookiesToProfile": "Çerezleri Profile Kopyala"
     },
     "synchronizer": {
       "launchWithSync": "Eşitleyici ile Başlat",
@@ -561,7 +538,8 @@
       "distributeProxies": "Proxy'leri dağıt",
       "runCount": "{{count}} çalıştır",
       "stopCount": "{{count}} durdur",
-      "enableSync": "Eşitlemeyi aç"
+      "enableSync": "Eşitlemeyi aç",
+      "runTask": "Ajan görevi çalıştır"
     },
     "passwordProtectedBadge": "Parola Korumalı",
     "launchHook": {
@@ -611,7 +589,6 @@
     "lockedToast": "\"{{name}}\" kilitlendi"
   },
   "createProfile": {
-    "title": "Yeni profil oluştur",
     "configureTitle": "Yeni {{browser}} Profili Oluştur",
     "antiDetect": {
       "title": "Anti-Detect Tarayıcı",
@@ -641,14 +618,14 @@
     },
     "version": {
       "fetching": "Kullanılabilir sürümler getiriliyor...",
-      "fetchError": "Tarayıcı sürümleri getirilemedi. Lütfen internet bağlantınızı kontrol edip yeniden deneyin.",
+      "fetchError": "Tarayıcı sürümleri getirilemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.",
       "needsDownload": "{{browser}} sürümünün ({{version}}) indirilmesi gerekiyor",
       "available": "{{browser}} sürümü ({{version}}) kullanılabilir",
-      "downloading": "{{browser}} sürümü ({{version}}) indiriliyor...",
       "latestNeedsDownload": "En son sürümün ({{version}}) indirilmesi gerekiyor",
       "latestAvailable": "En son sürüm ({{version}}) kullanılabilir",
       "latestDownloading": "Sürüm ({{version}}) indiriliyor...",
-      "upgradeAvailable": "{{browser}} tarayıcısının daha yeni bir sürümü ({{version}}) mevcut."
+      "upgradeAvailable": "{{browser}} tarayıcısının daha yeni bir sürümü ({{version}}) mevcut.",
+      "createWhenReady": "{{browser}} indirmesi bitince profil oluşturulur."
     },
     "chromiumLabel": "Chromium",
     "chromiumSubtitle": "Wayfern tarafından desteklenir",
@@ -662,8 +639,7 @@
     "advancedOptions": "Gelişmiş seçenekler",
     "moreOptions": "Diğer seçenekler",
     "hourlyLimit": {
-      "reached": "Planınız saatte {{limit}} yeni profile izin verir. Bir sonrakini yaklaşık {{minutes}} dk sonra oluşturabilirsiniz.",
-      "warningTitle": "Profilleri çok hızlı oluşturuyorsunuz",
+      "reached": "Planınızın yeni profil sınırına ulaştınız. Bir sonrakini yaklaşık {{minutes}} dk sonra oluşturabilirsiniz.",
       "warning": "Lütfen biraz bekleyin. Bir saatte çok fazla profil oluşturmak, 24 saat veya daha uzun süren geçici bir engele yol açar; bu süre boyunca yeni kimlik oluşturamazsınız. Daha yüksek bir saatlik sınıra ihtiyacınız varsa, Owl'u ücretli bir planla desteklemeyi düşünün."
     },
     "engine": {
@@ -674,7 +650,16 @@
     "group": {
       "notFound": "Grup bulunamadı."
     },
-    "extensionGroupWrongEngine": "{{engine}} için değil"
+    "extensionGroupWrongEngine": "{{engine}} için değil",
+    "defaultName": "Profil {{n}}",
+    "screen": {
+      "label": "Ekran boyutu",
+      "any": "Herhangi",
+      "anyScreen": "Herhangi bir ekran",
+      "size": "{{width}} × {{height}}",
+      "search": "Ekran boyutu ara...",
+      "notFound": "Ekran boyutu bulunamadı."
+    }
   },
   "deleteDialog": {
     "title": "Profili Sil",
@@ -832,12 +817,12 @@
       "title": "Proxy'leri İçe Aktar",
       "descDropzone": "JSON veya TXT dosyasından proxy içe aktarın",
       "descPreview": "İçe aktarılacak proxy'leri gözden geçirin",
-      "descAmbiguous": "Bazı proxy'lerin biçimi belirsiz. Lütfen doğru biçimi seçin.",
+      "descAmbiguous": "Bazı proxy'lerin biçimi belirsiz. Doğru biçimi seçin.",
       "descResult": "İçe aktarma tamamlandı",
       "dropzonePrompt": "Bir proxy yapılandırma dosyası bırakın",
       "dropzoneFormats": "(.json, .txt)",
       "pasteHint": "{{modKey}}+V ile panodan yapıştırın",
-      "wrongFileType": "Lütfen bir .json veya .txt dosyası bırakın",
+      "wrongFileType": "Bir .json veya .txt dosyası bırakın",
       "fileReadError": "Dosya okunamadı",
       "fileProcessError": "Dosya işlenemedi",
       "noValidProxies": "Dosyada geçerli proxy bulunamadı",
@@ -846,7 +831,7 @@
       "namePrefixHint": "Proxy'ler \"{{prefix}} Proxy 1\", \"{{prefix}} Proxy 2\" vb. şeklinde adlandırılacak.",
       "proxiesToImport": "İçe aktarılacak proxy'ler ({{count}})",
       "invalidCount": "({{count}} geçersiz)",
-      "ambiguousIntro": "Aşağıdaki proxy'lerin biçimi belirsiz. Lütfen her biri için doğru yorumu seçin.",
+      "ambiguousIntro": "Aşağıdaki proxy'lerin biçimi belirsiz. Her biri için doğru yorumu seçin.",
       "imported": "İçe aktarıldı:",
       "skippedDuplicates": "Atlandı (yinelenen):",
       "errors": "Hatalar",
@@ -859,9 +844,9 @@
     },
     "bulkDelete": {
       "proxiesTitle": "Seçili Proxy'leri Sil",
-      "proxiesDescription": "Bu işlem geri alınamaz. {{count}} proxy kalıcı olarak silinecek: {{names}}.",
+      "proxiesDescription": "Bu işlem geri alınamaz. {{count}} proxy kalıcı olarak silinecek.",
       "vpnsTitle": "Seçili VPN'leri Sil",
-      "vpnsDescription": "Bu işlem geri alınamaz. {{count}} VPN kalıcı olarak silinecek: {{names}}.",
+      "vpnsDescription": "Bu işlem geri alınamaz. {{count}} VPN kalıcı olarak silinecek.",
       "confirmButton": "{{count}} Öğeyi Sil",
       "skippedProxies_one": "Bir profil tarafından hâlâ kullanıldığı için {{count}} proxy atlandı",
       "skippedProxies_other": "Bir profil tarafından hâlâ kullanıldığı için {{count}} proxy atlandı",
@@ -995,8 +980,8 @@
       "disabledDescription": "Bu profil için eşitleme yok",
       "regularDescription": "Hızlı eşitleme, şifrelenmemiş",
       "encryptedDescription": "Yüklemeden önce şifrelenir. Sunucu düz metin verileri asla görmez.",
-      "noPasswordWarning": "Uçtan uca şifreleme parolası ayarlanmadı. Lütfen Ayarlar'dan bir parola belirleyin.",
-      "passwordRequired": "Uçtan uca şifreleme parolası ayarlanmadı. Lütfen önce Ayarlar'dan bir parola belirleyin.",
+      "noPasswordWarning": "Uçtan uca şifreleme parolası ayarlanmadı. Ayarlar'dan bir parola belirleyin.",
+      "passwordRequired": "Uçtan uca şifreleme parolası ayarlanmadı. Önce Ayarlar'dan bir parola belirleyin.",
       "enabledToast": "Eşitleme etkinleştirildi",
       "disabledToast": "Eşitleme devre dışı bırakıldı",
       "syncQueued": "Eşitleme sıraya alındı",
@@ -1007,8 +992,8 @@
     },
     "title": "Hesap",
     "config": {
-      "serverUrlRequired": "Lütfen bir sunucu URL'si girin",
-      "connectionSuccess": "Bağlantı başarılı!",
+      "serverUrlRequired": "Bir sunucu URL'si girin",
+      "connectionSuccess": "Bağlantı başarılı",
       "serverError": "Sunucu bir hatayla yanıt verdi",
       "connectFailed": "Sunucuya bağlanılamadı",
       "storageEndpoint": "Depolama: {{endpoint}}",
@@ -1048,7 +1033,7 @@
       "manageAccount": "Hesabı yönet",
       "logout": "Çıkış yap",
       "logoutConfirm": "Çıkış yapmak istediğinizden emin misiniz? Bulut eşitlemesi duracak.",
-      "loginSuccess": "Başarıyla giriş yapıldı!",
+      "loginSuccess": "Başarıyla giriş yapıldı",
       "logoutSuccess": "Başarıyla çıkış yapıldı.",
       "server": "Sunucu"
     },
@@ -1062,7 +1047,7 @@
       "manageOnWeb": "Ekibi web panosundan yönetin",
       "profileLocked": "{{email}} tarafından kullanılıyor",
       "profileLockedShort": "Kullanımda",
-      "cannotLaunchLocked": "Başlatılamıyor — profil {{email}} tarafından kullanılıyor",
+      "cannotLaunchLocked": "Başlatılamıyor: profil {{email}} tarafından kullanılıyor",
       "createdBy": "{{email}} tarafından oluşturuldu",
       "roleLauncher": "Başlatıcı"
     },
@@ -1249,7 +1234,7 @@
       "toggleFailed": "Uzaktan kontrol değiştirilemedi",
       "endpointLabel": "Uzak MCP uç noktası",
       "endpointCopied": "Uç nokta kopyalandı",
-      "endpointDescription": "Bir MCP istemcisini yukarıdaki kimlik bilgisini bearer belirteci olarak kullanarak buraya yönlendirin. Hesap başına bir örnek: yeri ilk bağlanan uygulama tutar.",
+      "endpointDescription": "Bir MCP istemcisini buraya yönlendirin. Claude veya ChatGPT gibi OAuth destekleyen bir istemci oturum açmanızı ister; diğer istemciler yukarıdaki kimlik bilgisini bearer belirteci olarak gönderir. Hesap başına bir örnek: yeri ilk bağlanan uygulama tutar.",
       "exampleRequest": "Örnek istek",
       "credentialLabel": "Kimlik bilgisi",
       "credentialPrefix": "{{prefix}}…",
@@ -1546,7 +1531,7 @@
       "settingsSaved": "Ayarlar başarıyla kaydedildi",
       "copied": "Panoya kopyalandı",
       "permissionRequested": "{{permission}} erişimi istendi",
-      "downloadComplete": "{{browser}} {{version}} başarıyla indirildi!",
+      "downloadComplete": "{{browser}} {{version}} başarıyla indirildi",
       "importSuccess": "{{count}} öğe başarıyla içe aktarıldı",
       "exportSuccess": "{{count}} öğe başarıyla dışa aktarıldı",
       "syncSuccess": "Eşitleme başarıyla tamamlandı",
@@ -1586,24 +1571,25 @@
     "progress": {
       "remaining": "{{time}} kaldı",
       "filesProgress": "{{completed}}/{{total}} dosya",
-      "filesFailed": "{{count}} dosya başarısız"
+      "filesFailed": "{{count}} dosya başarısız",
+      "starting": "Başlatılıyor…"
     },
     "region": "Bildirimler"
   },
   "errors": {
     "required": "Bu alan zorunludur",
-    "invalidUrl": "Lütfen geçerli bir URL girin",
-    "invalidPort": "Lütfen geçerli bir bağlantı noktası numarası girin (1-65535)",
-    "invalidEmail": "Lütfen geçerli bir e-posta adresi girin",
+    "invalidUrl": "Geçerli bir URL girin",
+    "invalidPort": "Geçerli bir bağlantı noktası numarası girin (1-65535)",
+    "invalidEmail": "Geçerli bir e-posta adresi girin",
     "minLength": "En az {{min}} karakter olmalıdır",
     "maxLength": "En fazla {{max}} karakter olmalıdır",
-    "networkError": "Ağ hatası. Lütfen bağlantınızı kontrol edin.",
-    "serverError": "Sunucu hatası. Lütfen daha sonra yeniden deneyin.",
-    "unknownError": "Bilinmeyen bir hata oluştu. Lütfen yeniden deneyin.",
-    "noProfilesForUrl": "Kullanılabilir profil yok. Lütfen URL açmadan önce bir profil oluşturun.",
+    "networkError": "Ağ hatası. Bağlantınızı kontrol edin.",
+    "serverError": "Sunucu hatası. Daha sonra yeniden deneyin.",
+    "unknownError": "Bilinmeyen bir hata oluştu. Yeniden deneyin.",
+    "noProfilesForUrl": "Kullanılabilir profil yok. URL açmadan önce bir profil oluşturun.",
     "createProfileFailed": "Profil oluşturulamadı: {{error}}",
     "launchBrowserFailed": "{{name}} başlatılamadı: {{error}}",
-    "cannotDeleteRunningProfile": "Tarayıcı çalışırken profil silinemez. Lütfen önce tarayıcıyı durdurun.",
+    "cannotDeleteRunningProfile": "Tarayıcı çalışırken profil silinemez. Önce tarayıcıyı durdurun.",
     "deleteProfileFailed": "Profil silinemedi: {{error}}",
     "renameProfileFailed": "Profil yeniden adlandırılamadı: {{error}}",
     "killBrowserFailed": "Tarayıcı sonlandırılamadı: {{error}}",
@@ -1628,8 +1614,6 @@
     "wayfern": "Wayfern"
   },
   "fingerprint": {
-    "crossOsWarning": "Farklı bir işletim sistemi için parmak izi taklidi daha az güvenilirdir; çünkü altta yatan tüm bileşenleri kusursuz biçimde taklit etmek imkânsızdır. Dikkatli kullanın.",
-    "crossOsLimitations": "İşletim sistemleri arası parmak izi taklidinin sınırlamaları vardır. Sistem düzeyindeki API'ler yine de gerçek işletim sisteminizi yansıtabilir ve bazı özelliklerin performansı düşebilir.",
     "osLabel": "İşletim sistemi parmak izi",
     "selectOSPlaceholder": "İşletim sistemi seçin",
     "generateRandomOnLaunch": "Her başlatmada rastgele parmak izi oluştur",
@@ -1642,15 +1626,15 @@
       "tcp_only": "Yalnızca proxy çıkışı",
       "block": "Engellendi"
     },
-    "webrtcModeDescription": "Otomatik, rota WebRTC taşıdığında sitelerin proxy çıkış adresini görmesine izin verir, aksi halde her şeyi gizler. Yalnızca proxy çıkışı her zaman tek bir adres yayınlar: proxy'nin çıkışı. Engellendi sitelere hiçbir WebRTC adresi vermez.",
+    "webrtcModeDescription": "Otomatik, rota WebRTC taşıdığında sitelere proxy çıkış adresini gösterir, aksi halde hiçbir adres göstermez. Yalnızca proxy çıkışı sitelere her zaman proxy çıkış adresini gösterir. Engellendi sitelere hiçbir WebRTC adresi göstermez.",
     "personaLabel": "Persona",
-    "personaDescription": "Bu profilin formları doldururken kullandığı kişi. Her değer profilin kendi tohumundan gelir, bu yüzden her açılışta aynıdır ve her profilde farklıdır. Kendi değerinizi sabitlemek için bir alanı düzenleyin.",
+    "personaDescription": "Bu profilin formları doldururken kullandığı kişi. Her açılışta aynıdır ve her profilde farklıdır. Kendi değerinizi sabitlemek için bir alanı düzenleyin.",
     "personaReset": "Üretilene sıfırla",
     "cameraLabel": "Kamera",
     "cameraChoose": "Bir kaynak seç",
     "cameraFileFilter": "Görüntü veya video",
     "cameraCrop": "Kırpma (kaynak pikselinde x, y, genişlik, yükseklik)",
-    "cameraDescription": "Bildirilen kameranın gösterdiği şey. PNG sabit kare olarak tutulur, Y4M veya MJPEG klip döngüde oynar. Kaynak yoksa kamera karanlık kareler verir ve gerçek kamerayı hiç açmaz.",
+    "cameraDescription": "Profilin kamerasının gösterdiği şey. PNG sabit kare olarak tutulur, Y4M veya MJPEG klip döngüde oynar. Kaynak yoksa kamera karanlık kareler verir ve gerçek kamerayı hiç açmaz.",
     "generateRandomDescriptionAuto": "Etkinleştirildiğinde, tarayıcı her başlatıldığında yeni bir parmak izi oluşturulur. Oluşturulan parmak izi referans için kaydedilir.",
     "autoLocationDescription": "Konum bilgilerini proxy yapılandırmasına göre, proxy yoksa bağlantınıza göre otomatik olarak yapılandır",
     "editingDisabledRunning": "Profil şu anda çalıştığı için parmak izi düzenleme devre dışı. Değişiklik yapmak için profili durdurun.",
@@ -1718,7 +1702,7 @@
     "webgl2ShaderPrecisionFormats": "WebGL2 Gölgelendirici Hassasiyet Biçimleri",
     "canvasFingerprint": "Canvas Parmak İzi",
     "canvasNoiseSeed": "Canvas Gürültü Tohumu",
-    "canvasNoiseSeedDescription": "Bu tohum, tutarlı ama benzersiz bir canvas parmak izi oluşturmak için kullanılır. Her profilin farklı bir tohumu olmalıdır.",
+    "canvasNoiseSeedDescription": "Her profilin farklı bir tohumu olmalıdır.",
     "fonts": "Yazı Tipleri",
     "fontsJson": "Yazı Tipleri (JSON dizisi)",
     "battery": "Pil",
@@ -1754,7 +1738,9 @@
     "launchArgsDescription": "Her satıra bir argüman girin: --name veya --name=value. Yalnızca desteklenen argümanlar kabul edilir; örneğin --disable-gpu, --mute-audio veya --disable-features=Name. Profil, proxy, pencere ve hata ayıklama argümanlarını Owl yönetir.",
     "launchArgsSkipped": "{{profile}} için özel başlatma argümanları kullanılmadı. {{reason}}",
     "refreshFingerprint": "Parmak izini yenile",
-    "readingDevice": "Bu profilin parmak izi okunuyor…"
+    "readingDevice": "Bu profilin parmak izi okunuyor…",
+    "crossOsWarning": "Farklı bir işletim sistemi için parmak izi taklidi daha az güvenilirdir; çünkü altta yatan tüm bileşenleri kusursuz biçimde taklit etmek imkânsızdır. Dikkatli kullanın.",
+    "crossOsLimitations": "İşletim sistemleri arası parmak izi taklidinin sınırlamaları vardır. Sistem düzeyindeki API'ler yine de gerçek işletim sisteminizi yansıtabilir ve bazı özelliklerin performansı düşebilir."
   },
   "warnings": {
     "windowResizeTitle": "Özel Pencere Boyutları",
@@ -1811,12 +1797,13 @@
       "localDataTransfer": "Yerel veri aktarımı",
       "created": "Oluşturulma",
       "windowColor": "Pencere rengi",
-      "dns": "DNS"
+      "dns": "DNS",
+      "runTime": "Çalışma süresi"
     },
     "values": {
       "none": "Yok",
       "never": "Hiçbir zaman",
-      "copied": "Kopyalandı!",
+      "copied": "Kopyalandı",
       "yes": "Evet",
       "activeNow": "Şu anda etkin",
       "direct": "Doğrudan",
@@ -1824,22 +1811,14 @@
       "unknown": "Bilinmiyor"
     },
     "network": {
-      "bypassRules": "Proxy Atlama Kuralları",
       "bypassRulesTitle": "Proxy atlama kuralları",
-      "bypassRulesDescription": "Bu kurallarla eşleşen istekler, proxy'yi atlayarak doğrudan bağlanır.",
-      "addRule": "Kural ekle",
-      "rulePlaceholder": "örn. example.com, 192.168.1.*, .*\\.local",
-      "noRules": "Yapılandırılmış atlama kuralı yok.",
-      "ruleTypes": "Alan adları, IP adresleri ve regex desenleri desteklenir.",
+      "bypassRulesDescription": "Bu ana bilgisayarlara giden istekler proxy olmadan doğrudan bağlanır. Her satıra bir kural: bir alan adı (alt alan adlarıyla birlikte), bir IP adresi, 10.0.0.0/8 gibi bir aralık veya ana bilgisayar adının tamamı için bir düzenli ifade.",
+      "rulePlaceholder": "example.com\n10.0.0.0/8\n.*\\.local",
       "vpnLabel": "VPN: {{name}}",
-      "proxyLabel": "Proxy: {{name}}",
-      "removeRule": "{{rule}} kuralını kaldır"
+      "proxyLabel": "Proxy: {{name}}"
     },
     "launchHook": {
-      "title": "Başlatma kancası URL'si",
-      "label": "Başlatma kancası URL'si",
       "description": "Owl, profil her başlatıldığında bu URL'ye bir GET isteği gönderir.",
-      "placeholder": "https://example.com/hooks/profile-launch",
       "invalidUrlHint": "Geçerli bir http:// veya https:// URL'si girin."
     },
     "actions": {
@@ -1858,7 +1837,6 @@
       "maxHint": "Aynı anda en fazla {{max}} kopya"
     },
     "duplicate": "Çoğalt",
-    "breadcrumbRoot": "Profil",
     "openDialog": "Ayarları aç",
     "sections": {
       "overview": "Genel Bakış",
@@ -1877,7 +1855,9 @@
       "twoFactor": "2FA kodları",
       "requests": "İstekler",
       "logs": "Günlükler",
-      "tasks": "Görevler"
+      "tasks": "Görevler",
+      "launch": "Başlatma",
+      "data": "Veriler"
     },
     "sectionDesc": {
       "fingerprint": "Bu profilin parmak izi tarama betiklerine nasıl görüneceğini yapılandırın.",
@@ -1909,14 +1889,15 @@
     "fingerprint": {
       "notSupported": "Parmak izi düzenleme yalnızca Wayfern profillerinde kullanılabilir.",
       "lockedTitle": "Parmak izini görüntülemek ve düzenlemek bir Pro özelliğidir",
-      "lockedDescription": "Cihaz bilgileriniz her profilde korunur. Bir profilin parmak izini görüntülemek ve düzenlemek etkin bir ücretli plan gerektirir.",
+      "lockedDescription": "Bir profilin parmak izini görüntülemek ve düzenlemek etkin bir ücretli plan gerektirir.",
       "customValuesKept": "Özel parmak izi değerleriniz saklanır. Hesapta etkin bir Pro planı olduğunda uygulanır."
     },
     "syncStatusValue": {
       "waiting": "Bekliyor",
       "syncing": "Eşitleniyor",
       "synced": "Eşitlendi",
-      "error": "Hata"
+      "error": "Hata",
+      "disabled": "Devre Dışı"
     },
     "ephemeral": {
       "cookiesUnavailable": "Geçici profiller tarayıcı kapandığında silinir, bu yüzden burada yönetilecek çerez yoktur.",
@@ -2085,7 +2066,17 @@
     "fetchSuccess": "Uzantı indirildi. Adı kontrol edip ekleyin.",
     "fetchFailed": "Uzantı indirilemedi",
     "searchExtensions": "Uzantılarda ara",
-    "membersSelected": "{{total}} uzantıdan {{selected}} seçili"
+    "membersSelected": "{{total}} uzantıdan {{selected}} seçili",
+    "updates": {
+      "check": "Güncellemeleri denetle",
+      "none": "Tüm uzantılar güncel",
+      "found": "Kullanılabilir güncelleme: {{count}}",
+      "updateTo": "{{version}} sürümüne güncelle",
+      "updated": "{{name}}, {{version}} sürümüne güncellendi",
+      "consentTitle": "{{name}} güncellensin mi?",
+      "consentBody": "Yeni sürüm daha fazla erişim istiyor: {{permissions}}",
+      "update": "Güncelle"
+    }
   },
   "pro": {
     "badge": "PRO",
@@ -2093,7 +2084,8 @@
     "cookieCopyLocked": "Çerez kopyalama bir Pro özelliğidir",
     "cookieImportLocked": "Çerez içe aktarma bir Pro özelliğidir",
     "cookieExportLocked": "Çerez dışa aktarma bir Pro özelliğidir",
-    "cookieManagementLocked": "Çerez yönetimi bir Pro özelliğidir"
+    "cookieManagementLocked": "Çerez yönetimi bir Pro özelliğidir",
+    "seePlans": "Pro özelliği. Planları gör"
   },
   "dnsBlocklist": {
     "title": "DNS engel listesi",
@@ -2217,8 +2209,8 @@
     "fewer": "Azalt",
     "more": "Artır",
     "namesHint": "Profiller, kullanılan numaralardan sonra gelecek şekilde {{name}} 1, {{name}} 2 diye adlandırılır.",
-    "allowanceLeft_one": "Bu saat içinde {{count}} tane daha oluşturabilirsiniz.",
-    "allowanceLeft_other": "Bu saat içinde {{count}} tane daha oluşturabilirsiniz.",
+    "allowanceLeft_one": "Şimdilik {{count}} tane daha oluşturabilirsiniz.",
+    "allowanceLeft_other": "Şimdilik {{count}} tane daha oluşturabilirsiniz.",
     "progress": "{{total}} profilden {{done}} tanesi oluşturuluyor",
     "stop": "Durdur",
     "created_one": "{{count}} profil oluşturuldu",
@@ -2232,7 +2224,7 @@
     "form": {
       "titleEdit": "VPN'i Düzenle",
       "titleCreate": "WireGuard VPN Oluştur",
-      "descEdit": "VPN yapılandırmanızın adını güncelleyin.",
+      "descEdit": "VPN yapılandırmanızın adını ve WireGuard ayarlarını değiştirin.",
       "descCreate": "WireGuard arayüz ve eş (peer) bilgilerinizi girin.",
       "name": "Ad",
       "namePlaceholder": "örn. Ev WireGuard",
@@ -2268,14 +2260,14 @@
     },
     "import": {
       "title": "VPN Yapılandırması İçe Aktar",
-      "descDropzone": "Bir WireGuard (.conf) yapılandırma dosyası içe aktarın",
+      "descDropzone": "Bir WireGuard/AmneziaWG (.conf) yapılandırma dosyası içe aktarın",
       "descPreview": "İçe aktarılacak VPN yapılandırmasını gözden geçirin",
       "descResult": "VPN içe aktarma tamamlandı",
-      "dropzonePrompt": "Buraya bir WireGuard .conf dosyası bırakın veya göz atmak için tıklayın",
+      "dropzonePrompt": "Buraya bir WireGuard/AmneziaWG .conf dosyası bırakın veya göz atmak için tıklayın",
       "pasteHint": "{{modKey}}+V ile panodan yapıştırın",
       "invalidContent": "İçerik geçerli bir VPN yapılandırması gibi görünmüyor",
       "fileReadError": "Dosya okunamadı",
-      "wrongFileType": "Lütfen bir WireGuard .conf dosyası bırakın",
+      "wrongFileType": "Bir WireGuard/AmneziaWG .conf dosyası bırakın",
       "configurationLabel": "{{type}} Yapılandırması",
       "endpointLabel": "Uç nokta: {{endpoint}}",
       "vpnNameLabel": "VPN Adı",
@@ -2392,7 +2384,8 @@
     "enable": "Eşitlemeyi etkinleştir",
     "disable": "Eşitlemeyi devre dışı bırak",
     "lockedInUse": "Eşitlenen bir profil tarafından kullanılırken eşitleme kilitlidir",
-    "bulkToggle": "Eşitlemeyi aç/kapat"
+    "bulkToggle": "Eşitlemeyi aç/kapat",
+    "column": "Açık: bu öğe diğer cihazlarınızda aynı tutulur. Anahtarın yanındaki ışık, çalışan, bekleyen veya başarısız olan bir eşitlemeyi gösterir."
   },
   "groupManagement": {
     "description": "Profil gruplarınızı yönetin",
@@ -2459,8 +2452,8 @@
     "selectButton": "Seç",
     "launching": "Başlatılıyor...",
     "openLink": "Bağlantıyı aç",
-    "urlCopied": "URL panoya kopyalandı!",
-    "noneAvailableShort": "Kullanılabilir profil yok. Lütfen önce bir profil oluşturun.",
+    "urlCopied": "URL panoya kopyalandı",
+    "noneAvailableShort": "Kullanılabilir profil yok. Önce bir profil oluşturun.",
     "noneAvailableLong": "Başlamak için bu iletişim kutusunu kapatın ve ana pencereden bir profil oluşturun.",
     "badgeRunning": "Çalışıyor",
     "openButton": "Aç",
@@ -2474,12 +2467,12 @@
   "wayfernTerms": {
     "title": "Wayfern Şartlar ve Koşulları",
     "description": "Owl'ı kullanmadan önce Wayfern'ün Şartlar ve Koşullarını okuyup kabul etmelisiniz.",
-    "reviewLabel": "Lütfen Şartlar ve Koşulları şu adresten inceleyin:",
+    "reviewLabel": "Şartlar ve Koşulları şu adresten inceleyin:",
     "agreeNotice": "\"Kabul Ediyorum\"a tıklayarak bu şartlara bağlı kalmayı kabul edersiniz.",
     "acceptButton": "Kabul Ediyorum",
     "acceptSuccess": "Şartlar başarıyla kabul edildi",
     "acceptFailed": "Şartlar kabul edilemedi",
-    "tryAgain": "Lütfen yeniden deneyin"
+    "tryAgain": "Yeniden deneyin"
   },
   "commercialTrial": {
     "title": "Ticari Deneme Süresi Doldu",
@@ -2487,7 +2480,7 @@
     "body": "Donut Browser'ı iş amaçlı kullanıyorsanız devam etmek için ticari lisans satın almanız gerekir. Kişisel kullanım için ücretsiz olarak kullanmaya devam edebilirsiniz.",
     "understandButton": "Anladım",
     "failed": "Onay kaydedilemedi",
-    "tryAgain": "Lütfen yeniden deneyin"
+    "tryAgain": "Yeniden deneyin"
   },
   "permissionDialog": {
     "titleMicrophone": "Mikrofon Erişimi Gerekli",
@@ -2622,7 +2615,8 @@
       "sync": "{{name}} eşitlemesi: {{status}}",
       "launchError": "Son başlatma başarısız oldu: {{error}}",
       "health": "{{name}} bağlantısı: {{status}}",
-      "traffic": "{{name}} trafik ayrıntıları"
+      "traffic": "{{name}} trafik ayrıntıları",
+      "cancelLaunch": "{{name}} başlatmasını iptal et"
     },
     "menu": {
       "openDetails": "Ayrıntıları aç",
@@ -2636,7 +2630,9 @@
       "unpin": "Sabitlemeyi kaldır",
       "bulkLock": "Toplu işlemlerden koru",
       "bulkUnlock": "Toplu işlemlere izin ver",
-      "copyProxy": "Proxy'yi kopyala"
+      "copyProxy": "Proxy'yi kopyala",
+      "askAgent": "Ajana sor",
+      "showWindow": "Pencereyi göster"
     },
     "emptyGroupTitle": "Bu grup boş",
     "emptyGroupHint": "Bu grupta bir profil oluşturun veya mevcut profilleri buraya taşıyın.",
@@ -2656,8 +2652,6 @@
     "pin": {
       "pin": "{{name}} sabitle",
       "unpin": "{{name}} sabitlemesini kaldır",
-      "pinSelected": "Seçilenleri üste sabitle",
-      "unpinSelected": "Seçilenlerin sabitlemesini kaldır",
       "filter": "Sabitlenenler",
       "filterPinned": "Sabitlenmiş",
       "filterUnpinned": "Sabitlenmemiş"
@@ -2672,6 +2666,16 @@
       "action": "Seçili profillerin proxy'lerini kontrol et",
       "none": "Seçili profillerin hiçbirinde kontrol edilecek proxy yok",
       "summary": "Proxy kontrolü: {{ok}} çalışıyor, {{failed}} başarısız"
+    },
+    "pinned": "Sabitlendi",
+    "agent": {
+      "header": "Ajan",
+      "ask": "Sor",
+      "aria": "{{name}} içindeki ajan: {{status}}",
+      "openChat": "Sohbeti aç",
+      "openRun": "Çalıştırmayı aç",
+      "loadingRoutines": "Rutinler yükleniyor…",
+      "noRoutines": "Henüz rutin yok"
     }
   },
   "dataTableActionBar": {
@@ -2698,18 +2702,19 @@
   "browserDownload": {
     "toast": {
       "fetchVersionsFailed": "{{browser}} sürümleri getirilemedi",
-      "foundNewVersions": "{{count}} yeni {{browser}} sürümü bulundu!",
+      "foundNewVersions": "{{count}} yeni {{browser}} sürümü bulundu",
       "totalAvailableVersions": "Toplam kullanılabilir: {{count}} sürüm",
       "downloadFailed": "{{browser}} {{version}} indirilemedi",
       "calculating": "hesaplanıyor...",
       "extractionFailed": "{{browser}} {{version}}: çıkarma başarısız",
       "extractionFailedDescription": "Bozuk dosya silindi. Bir sonraki denemede yeniden indirilecek.",
-      "extracting": "Tarayıcı dosyaları çıkarılıyor... Lütfen uygulamayı kapatmayın.",
+      "extracting": "Tarayıcı dosyaları çıkarılıyor... Uygulamayı kapatmayın.",
       "verifying": "Tarayıcı dosyaları doğrulanıyor...",
       "downloadingRolling": "Sürekli yayın (rolling release) derlemesi indiriliyor...",
       "geoipDownloading": "GeoIP veritabanı indiriliyor",
-      "geoipDownloaded": "GeoIP veritabanı başarıyla indirildi!",
-      "downloadFailedDescription": "İndirme tamamlanamadı. Bağlantınızı kontrol edip tekrar deneyin."
+      "geoipDownloaded": "GeoIP veritabanı başarıyla indirildi",
+      "downloadFailedDescription": "İndirme tamamlanamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+      "geoipFailed": "GeoIP veritabanı indirilemedi"
     }
   },
   "versionUpdater": {
@@ -2737,25 +2742,10 @@
     }
   },
   "profilePassword": {
-    "set": {
-      "title": "Profil Parolası Belirle",
-      "description": "{{name}} profilinin diskteki verilerini şifreleyin. Profili her başlattığınızda bu parolaya ihtiyacınız olacak.",
-      "button": "Profili Şifrele"
-    },
     "unlock": {
       "title": "Profilin Kilidini Aç",
       "description": "{{name}} profilinin kilidini açmak için parolayı girin.",
       "button": "Kilidi Aç"
-    },
-    "change": {
-      "title": "Profil Parolasını Değiştir",
-      "description": "{{name}} profilini yeni bir parolayla yeniden şifreleyin.",
-      "button": "Parolayı Değiştir"
-    },
-    "remove": {
-      "title": "Profil Parolasını Kaldır",
-      "description": "{{name}} profilinin diskteki verilerinin şifresini çözün. Profil artık parola korumalı olmayacak.",
-      "button": "Parolayı Kaldır"
     },
     "fields": {
       "password": "Parola",
@@ -2765,7 +2755,6 @@
       "confirmPassword": "Yeni parolayı onaylayın"
     },
     "errors": {
-      "oldPasswordRequired": "Mevcut parola zorunludur",
       "passwordRequired": "Parola zorunludur",
       "tooShort": "Parola en az 8 karakter olmalıdır",
       "mismatch": "Parolalar eşleşmiyor"
@@ -2776,7 +2765,6 @@
       "removed": "Profil parolası kaldırıldı"
     },
     "warnings": {
-      "forgetWarningTitle": "Önemli: bu parola kurtarılamaz",
       "forgetWarningBody": "Owl bu parolayı sıfırlayamaz, kurtaramaz veya atlayamaz. Unutursanız bu profilin verilerine erişimi kalıcı olarak kaybedersiniz."
     },
     "modes": {
@@ -2804,7 +2792,7 @@
     "profileNotProtected": "Profil parola korumalı değil",
     "profileAlreadyProtected": "Profil zaten parola korumalı",
     "profileRunning": "Profil çalışırken bu işlem gerçekleştirilemez",
-    "profileEphemeral": "Geçici profiller parolayla korunamaz — verileri çıkışta silinir.",
+    "profileEphemeral": "Geçici profiller parolayla korunamaz. Verileri çıkışta silinir.",
     "profileMissingSalt": "Profilin şifreleme tuzu (salt) eksik",
     "profileLocked": "Profil kilitli. Önce parolayı girin.",
     "invalidProfileId": "Geçersiz profil kimliği",
@@ -2829,26 +2817,26 @@
     "syncNotConfigured": "Eşitleme yapılandırılmadı. Önce oturum açın veya kendi sunucunuzu yapılandırın.",
     "internal": "Bir şeyler ters gitti: {{detail}}",
     "invalidLaunchHookUrl": "Geçersiz başlatma kancası URL'si. Tam bir http:// veya https:// URL'si kullanın.",
-    "cookieDbLocked": "Çerezler okunamadı — veritabanı kilitli. Tarayıcıyı kapatıp yeniden deneyin.",
+    "cookieDbLocked": "Çerezler okunamadı: veritabanı kilitli. Tarayıcıyı kapatıp yeniden deneyin.",
     "droppedFileNotAllowed": "Yalnızca pencereye bırakılan bir dosya okunabilir. Yeniden bırakın.",
     "droppedFileTooLarge": "Dosya çok büyük (8 MB'tan fazla).",
     "droppedFileUnreadable": "Bırakılan dosya okunamadı.",
     "droppedFileNotText": "Bırakılan dosya bir metin dosyası değil.",
-    "cookieDbUnavailable": "Çerezler okunamadı — çerez deposu kullanılamıyor.",
+    "cookieDbUnavailable": "Çerezler okunamadı: çerez deposu kullanılamıyor.",
     "cookieImportBrowserRunning": "Tarayıcı çalışırken çerezler içe aktarılamaz. Tarayıcıyı kapatıp yeniden deneyin.",
     "cookieImportProfileProtected": "Parola korumalı bir profile çerez içe aktarılamaz. Önce parolayı kaldırın.",
     "cookieImportRemoteSession": "Bu profili bir uzak oturum kullanırken çerezler içe aktarılamaz. Eşitlemenin bitmesini bekleyin.",
     "cookieImportNoCookies": "Yapıştırdığınız içerikte çerez bulunamadı.",
     "selfHostedRequiresLogout": "Kendi sunucunuzu yapılandırmadan önce Donut hesabınızdan çıkış yapın.",
-    "fingerprintRequiresPro": "Parmak izini görüntülemek veya düzenlemek etkin bir ücretli plan gerektirir. Koruma tüm planlara dahildir.",
+    "fingerprintRequiresPro": "Parmak izini görüntülemek veya düzenlemek etkin bir ücretli plan gerektirir.",
     "proxyNotWorking": "Seçilen proxy çalışmıyor, bu nedenle profil oluşturulmadı.",
-    "proxyPaymentRequired": "Seçilen proxy ödeme gerektiriyor (402) — aboneliği sona ermiş olabilir — bu nedenle profil oluşturulmadı.",
+    "proxyPaymentRequired": "Seçilen proxy ödeme gerektiriyor (402). Aboneliği sona ermiş olabilir. Profil oluşturulmadı.",
     "vpnNotWorking": "Seçilen VPN çalışmıyor, bu nedenle profil oluşturulmadı.",
-    "camoufoxImportDeprecated": "Bu profil türünün içe aktarılması artık desteklenmiyor. Lütfen bunun yerine Wayfern kullanın.",
+    "camoufoxImportDeprecated": "Bu profil türünün içe aktarılması artık desteklenmiyor. Bunun yerine Wayfern kullanın.",
     "updateChecksumsUnavailable": "{{version}} güncellemesi doğrulanamadı çünkü sağlama toplamı dosyası alınamadı. Güncelleme yüklenmedi; daha sonra yeniden denenecek.",
-    "updateChecksumMismatch": "İndirilen güncelleme dosyası {{file}} sağlama toplamı doğrulamasını geçemedi ve silindi. Lütfen yeniden deneyin.",
+    "updateChecksumMismatch": "İndirilen güncelleme dosyası {{file}} sağlama toplamı doğrulamasını geçemedi ve silindi. Yeniden deneyin.",
     "browserChecksumUnavailable": "{{browser}} {{version}} doğrulanamadı çünkü sağlama toplamı dosyası alınamadı. İndirme durduruldu; daha sonra yeniden denenecek.",
-    "browserChecksumMismatch": "İndirilen {{browser}} {{version}} arşivi sağlama toplamı doğrulamasını geçemedi ve silindi. Lütfen yeniden deneyin.",
+    "browserChecksumMismatch": "İndirilen {{browser}} {{version}} arşivi sağlama toplamı doğrulamasını geçemedi ve silindi. Yeniden deneyin.",
     "nameCannotBeEmpty": "Ad boş olamaz",
     "wayfernVersionNotAvailable": "Wayfern {{requested}} sürümü indirilemiyor. Güncel sürüm: {{current}}.",
     "profileNameExists": "\"{{name}}\" adlı bir profil zaten var",
@@ -2911,7 +2899,7 @@
     "cookieBotExitCheckFailed": "Son kontrol bu profilin proxy'sine veya VPN'ine ulaşamadı. Kontrol edip tekrar deneyin.",
     "cookieBotProxyKindUnsupported": "Bu profil {{kind}} proxy kullanıyor; bunun için sunucularımızda çalışmayan Xray bileşeni gerekiyor. Cookie Bot bizim sunucularımızda çalıştığı için HTTP, HTTPS, SOCKS veya WireGuard çıkışı bağlayın.",
     "unknownCode": "Bir sorun oluştu: {{code}}",
-    "cookieBotTouchFingerprintUnsupported": "Bu profil dokunmatik bir cihaz olduğunu bildiriyor ve bot bunu süremez. Masaüstü parmak izi kullanın.",
+    "cookieBotTouchFingerprintUnsupported": "Bu profilin parmak izi dokunmatik bir cihaza ait ve bot bunu süremez. Masaüstü parmak izi kullanın.",
     "profileRunningRemotely": "Bu profil uzak bir makinede çalışıyor. Önce uzak oturumu durdurun.",
     "profileRemoteSyncPending": "Uzak oturum az önce bitti. Bu profili burada açmadan önce değişikliklerinin inmesi bekleniyor.",
     "profileDataNotDownloaded": "Bu profilin dosyaları henüz bu bilgisayara inmedi. Eşitlemenin bağlı olduğunu kontrol edip tekrar deneyin.",
@@ -2945,14 +2933,14 @@
     "wayfernFingerprintGenerationFailed": "Bu profil için parmak izi oluşturulamadı. {{detail}}",
     "wayfernGenerationLimitReached": "Geçici parmak izi oluşturma sınırına ulaşıldı. Daha sonra tekrar deneyin.",
     "wayfernCrossOsRequiresPlan": "Bu profil {{detail}} olarak çalışıyor ve bu bilgisayarda başka bir işletim sistemi var. Burada açmak için Pro veya Team planı gerekir.",
-    "wayfernIdentityRefused": "Tarayıcı bu profilin kimliğiyle başlamadığı için kapatıldı. {{detail}}",
+    "wayfernIdentityRefused": "Tarayıcı bu profili açamadı ve kapatıldı. {{detail}}",
     "wayfernInstanceLimitReached": "Planınız için çok fazla tarayıcı açık. Bir tarayıcıyı kapatıp tekrar deneyin.",
     "tooManyBrowsersRunning": "Devam etmek için bir tarayıcı penceresini kapatın.",
     "wayfernPlanCheckUnavailable": "Planınız şu anda kontrol edilemedi. Kısa süre sonra yeniden deneyin.",
     "wayfernCustomFingerprintRequiresPlan": "Planınız özel parmak izlerini içermiyor.",
     "wayfernGenerationUnavailable": "Şu anda parmak izi oluşturulamadı. Daha sonra tekrar deneyin.",
-    "profileGenerationLimitReached": "Son bir saatte {{limit}} profil oluşturdunuz; bu, planınızın sınırıdır. Yenisini oluşturmadan önce yaklaşık {{minutes}} dakika bekleyin.",
-    "wayfernBrowserBusy": "Tarayıcı bir parmak izi uygulamakla meşguldü. Tekrar deneyin.",
+    "profileGenerationLimitReached": "Planınızın yeni profil sınırına ulaştınız. Yenisini oluşturmadan önce yaklaşık {{minutes}} dakika bekleyin.",
+    "wayfernBrowserBusy": "Tarayıcı meşguldü. Tekrar deneyin.",
     "wayfernBrowserExited": "Tarayıcı başlatılırken kapandı. {{detail}}",
     "profileExportFailed": "Bu profil dışa aktarılamadı. {{detail}}",
     "profileExportTooLarge": "Bu profil dışa aktarmak için fazla büyük. Gezinme verilerinin bir kısmını silip yeniden deneyin.",
@@ -2961,7 +2949,6 @@
     "profileImportUnsafeArchive": "Bu arşiv profil klasörünün dışına yazmaya çalıştığı için reddedildi.",
     "recordingAlreadyRunning": "Zaten bir kayıt sürüyor. Yenisine başlamadan önce durdurun.",
     "profileNotRunning": "Bu profilin tarayıcısı çalışmıyor. Önce başlatın.",
-    "wayfern152Required": "Kayıt için Wayfern 152 veya üzeri gerekir. Bu profilin tarayıcısını güncelleyin.",
     "recordingFailed": "Kayıt başlatılamadı. {{detail}}",
     "mcpRemoteRequiresSignIn": "Uzaktan kontrolü açmadan önce Donut hesabınıza giriş yapın.",
     "mcpRemoteUnauthorized": "Donut cloud bu cihazın kimlik bilgilerini reddetti. Çıkış yapıp yeniden giriş yapın.",
@@ -2977,7 +2964,7 @@
     "proxyTlsHandshakeFailed": "{{proxy}} ile TLS bağlantısı kurulamadı. Proxy bu bağlantı noktasında TLS'i sonlandırmıyor olabilir veya sertifikası bu ana makine adı için geçerli değil.",
     "remoteNoCapacityPlatform": "Şu anda boş {{platform}} makinesi yok. Bir dakika sonra tekrar deneyin.",
     "remoteNotConfigured": "Bu dağıtımda uzaktan yürütme yapılandırılmamış.",
-    "remoteLaunchRefused": "Uzak sunucu bu oturumu başlatmayı reddetti. Lütfen tekrar deneyin.",
+    "remoteLaunchRefused": "Uzak sunucu bu oturumu başlatmayı reddetti. Tekrar deneyin.",
     "remoteLaunchRefusedDetail": "Uzak sunucu bu oturumu başlatmayı reddetti: {{detail}}",
     "remoteFleetUnreachable": "Uzak filo yanıt vermedi. Bir dakika sonra tekrar deneyin.",
     "remoteConcurrencyLimit": "Bu hesapta zaten {{limit}} uzaktan oturumdan {{live}} tanesi çalışıyor. Birini durdurup tekrar deneyin.",
@@ -3170,7 +3157,7 @@
     "proxyUpstreamUnreachable": "Proxy'ye bağlanılamadı.",
     "proxyUpstreamTimeout": "Proxy yanıt vermiyor.",
     "proxyAuthFailed": "Proxy kullanıcı adını veya parolayı reddetti.",
-    "vpnUnreachable": "VPN sunucusu yanıt vermiyor.",
+    "vpnUnreachable": "VPN sunucusu yanıt vermiyor. Ağınız WireGuard'ı engelliyorsa VPN sağlayıcınızdan bir AmneziaWG yapılandırması isteyin.",
     "entityInUse": "{{count}} profil tarafından kullanılıyor. Önce onları başka bir proxy'ye veya VPN'e geçirin.",
     "syncPasswordBlocksRemoteRun": "Eşitleme şifrelemesi parolası bu profilin eşitlenen ayarlarını şifreler ve uzak sunucu bunları çözemez. Uzakta çalıştırmak için Eşitleme şifrelemesi ayarlarından parolayı kaldırın.",
     "templateEngineUnsupported": "Şablon, bu uygulamada olmayan bir motor belirtiyor.",
@@ -3181,7 +3168,7 @@
     "browserUpdateFailed": "Tarayıcı güncellemesi tamamlanamadı: {{detail}}",
     "browserVersionsUnavailable": "Tarayıcı sürümleri alınamadı: {{detail}}",
     "browserVersionsRefreshFailed": "Tarayıcı sürümleri yenilenemedi: {{detail}}",
-    "browserDownloadFailed": "Tarayıcı indirilemedi: {{detail}}",
+    "browserDownloadFailed": "İndirme başarısız oldu. Bağlantıyı kontrol edip yeniden deneyin.",
     "browserLaunchFailed": "Tarayıcı başlatılamadı: {{detail}}",
     "browserOpenUrlFailed": "Bağlantı tarayıcıda açılamadı: {{detail}}",
     "browserStopFailed": "Tarayıcı durdurulamadı: {{detail}}",
@@ -3252,7 +3239,76 @@
     "proxyGeneratorPoolExhausted": "Proxy oluşturucuda boş port kalmadı. Yöneticisine bildirin.",
     "proxyGeneratorRateLimited": "Proxy oluşturucuya çok fazla istek gitti. Bir dakika bekleyip yeniden deneyin.",
     "proxyGeneratorUnavailable": "Proxy oluşturucuya ulaşılamıyor: {{detail}}",
-    "proxyGeneratorRejected": "Proxy oluşturucu isteği reddetti: {{detail}}"
+    "proxyGeneratorRejected": "Proxy oluşturucu isteği reddetti: {{detail}}",
+    "portableUpdateFailed": "Owl taşınabilir klasördeki dosyalarını değiştiremedi ve mevcut sürümü korudu. Bu klasördeki dosyaları kullanan programları kapatıp yeniden başlatın.",
+    "cloudBrowserUpdating": "Bulut tarayıcısı Wayfern sürümünüze güncelleniyor. Birkaç dakika sonra tekrar deneyin.",
+    "cookieBotCustomDnsUnsupported": "Bu profil yalnızca bu bilgisayarda bulunan özel DNS listesini kullanıyor. Cookie Bot sunucularımızda çalışır; yerleşik bir engelleme listesi düzeyi seçin veya hiçbirini seçmeyin.",
+    "wayfernCrossOsPrimaryDevice": "Bu profil {{detail}} olarak çalışıyor. Başka bir işletim sistemi için olan profiller yalnızca birincil cihazınızda çalışır. Diğer bilgisayarlarınızda Owl oturumunu kapatın, ardından yeniden deneyin.",
+    "wayfernScreenNotOffered": "Bu ekran boyutu kullanılamıyor. Başka bir boyut veya Herhangi seçin.",
+    "wayfernScreenNotFound": "Bu ekran boyutuyla profil oluşturulamadı. Tekrar deneyin veya Herhangi seçin.",
+    "wayfernScreenOptionsFailed": "Ekran boyutları okunamadı. {{detail}}",
+    "browserUpdateRequired": "Bu profili başlatmak için tarayıcıyı güncelleyin.",
+    "bypassRuleInvalid": "\"{{rule}}\" geçerli bir atlama kuralı değil. Bir alan adı, bir IP adresi, 10.0.0.0/8 gibi bir aralık veya bir düzenli ifade kullanın.",
+    "agentNotEntitled": "Ajan bu hesapta kullanılamıyor.",
+    "noCredits": "Ajan için kredi kalmadı.",
+    "agentPlanRequired": "Ajan kredileri ücretli planlarla gelir.",
+    "taskBudget": "Görev kredi sınırına ulaştı.",
+    "agentUnsupported": "Bu tarayıcı sürümü ajanı çalıştıramaz. Wayfern'i güncelle.",
+    "agentBusy": "Bu profil zaten bir görev çalıştırıyor.",
+    "agentTokenRequired": "Ajan oturum açamadı. Yeniden dene.",
+    "agentEngineFailed": "Ajan bunu yapamadı.",
+    "agentTaskEnded": "Bu görev zaten sona erdi.",
+    "agentEngineRestarted": "Ajan beklenmedik şekilde durdu. Mesajınızı yeniden gönderin.",
+    "agentApprovalClosed": "Bu soru artık açık değil.",
+    "agentBrowserUnreachable": "Profilin tarayıcısı yanıt vermedi.",
+    "agentBrowserClosed": "Tarayıcı, görev bitmeden kapandı.",
+    "agentTaskSilent": "Ajan 15 dakika boyunca hiçbir şey göndermedi, bu yüzden görev sonlandırıldı.",
+    "agentPromptEmpty": "Önce bir görev yaz.",
+    "agentStartUrlInvalid": "Başlangıç sayfası bir http veya https adresi olmalı.",
+    "agentRoutineInvalid": "Rutin geçerli değil. Alanlarını kontrol et.",
+    "agentRoutineNotFound": "Bu rutin artık yok.",
+    "agentNoProfiles": "En az bir profil seç.",
+    "agentTooManyProfiles": "Çok fazla profil. Sınır {{max}}.",
+    "agentTaskNotFound": "Bu görev artık çalışmıyor.",
+    "agentBatchNotFound": "Bu çalıştırma artık listede değil.",
+    "agentActionInvalid": "Ajan bu eylemi bilmiyor.",
+    "siteStorageNotFound": "Bu site verisi artık profilde değil.",
+    "siteStorageUnsafePath": "Bu site verisi profil klasörünün dışını gösteriyor, bu yüzden Owl onu değiştirmedi.",
+    "siteStorageIoFailed": "Owl site verisini değiştiremedi: {{detail}}",
+    "agentChatNotFound": "Bu sohbet artık yok.",
+    "profileLeaseHeld": "Bu profil {{device}} üzerinde açık. {{time}} saatinde veya o cihaz kapattığında serbest kalır.",
+    "profileStillSyncing": "Bu profil hâlâ eşitleniyor. Birazdan yeniden deneyin.",
+    "launchCancelled": "Başlatma iptal edildi.",
+    "extensionUpdateCheckFailed": "Chrome Web Mağazası'nda güncellemeler denetlenemedi.",
+    "extensionNotFromStore": "Bu uzantı Chrome Web Mağazası'ndan gelmedi.",
+    "extensionUpdateNeedsConsent": "Yeni sürüm daha fazla erişim istiyor: {{permissions}}",
+    "bookmarksFileInvalid": "Owl bu dosyadan yer imlerini okuyamıyor. Chrome'un Bookmarks dosyasını veya dışa aktarılmış bir HTML dosyasını kullanın.",
+    "previewsNotEntitled": "Canlı önizlemeler için Pro veya üstü plan gerekir.",
+    "agentRoutineLimit": "En fazla rutin sayısına ulaştınız. Yeni bir rutin eklemek için birini silin.",
+    "agentScheduleTooOften": "Bir rutin en fazla 5 dakikada bir çalışabilir.",
+    "desktopOffline": "Owl planlanan saatte açık değildi.",
+    "desktopRefused": "Owl bu çalıştırmayı başlatamadı.",
+    "runLost": "Donut bu çalıştırma hakkında bilgi göndermeyi bıraktı.",
+    "agentColumnDuplicate": "Her sütunun kendi adı olmalı.",
+    "agentExportFailed": "Dosya kaydedilemedi.",
+    "agentSettingsNotSaved": "Görev başlamadı: sınırları kaydedilemedi.",
+    "agentMemoryUnreadable": "Ajanın bu profile ait notları okunamıyor.",
+    "agentNoteNotFound": "Bu not artık yok.",
+    "agentPlaybookInvalid": "Kılavuzun adını, talimatlarını ve sitelerini kontrol edin.",
+    "agentPlaybookReadOnly": "Bu kılavuzu yalnızca yazarı veya bir ekip yöneticisi değiştirebilir.",
+    "agentPlaybookNotFound": "Bu kılavuz artık yok.",
+    "agentPlaybookLimit": "İzin verilen en fazla kılavuz sayısına ulaştınız.",
+    "agentPlaybookSiteInvalid": "Site, shop.example.com gibi bir alan adı olmalı.",
+    "agentSubscriptionInvalid": "Adresi ve olayı kontrol edin.",
+    "agentSubscriptionUrlInvalid": "Bir https adresi kullanın.",
+    "agentSubscriptionNotFound": "Bu teslimat artık yok.",
+    "agentSubscriptionLimit": "İzin verilen en fazla teslimat sayısına ulaştınız.",
+    "agentIntegrationsNotEntitled": "Bu hesapta webhook’lar ve teslimatlar açık değil.",
+    "agentFieldInvalid": "Bir alan geçersiz.",
+    "agentHookNotFound": "Bu rutinin webhook’u yok.",
+    "agentHookBusy": "Bu rutini bekleyen çok fazla webhook çağrısı var.",
+    "agentRoutineDisabled": "Rutin kapalı.",
+    "agentActionCap": "Günlük eylem sınırına ulaşıldı."
   },
   "rail": {
     "profiles": "Profiller",
@@ -3273,13 +3329,15 @@
       "tips": "İpuçları",
       "tipsHint": "Özellik turları",
       "feedback": "Geri bildirim gönder",
-      "feedbackHint": "Hata bildirin veya fikir paylaşın"
+      "feedbackHint": "Hata bildirin veya fikir paylaşın",
+      "previews": "Canlı önizlemeler",
+      "previewsHint": "Çalışan tüm profiller tek bakışta"
     },
     "network": "Ağ",
     "integrations": "Entegrasyonlar",
     "account": "Hesap",
     "cookieBot": "Cookie Bot",
-    "cookieBotRunning": "Cookie Bot — şu anda çalışıyor",
+    "cookieBotRunning": "Cookie Bot: şu anda çalışıyor",
     "agent": "Ajan",
     "agentWaiting": "Ajan, bekleyen istekler: {{count}}",
     "brand": "Owl",
@@ -3300,11 +3358,12 @@
     "trash": "Çöp Kutusu",
     "agent": "Ajan",
     "workspace": "Owl sunucusu",
-    "cloudflare": "Cloudflare"
+    "cloudflare": "Cloudflare",
+    "previews": "Canlı önizlemeler"
   },
   "encryption": {
     "required": {
-      "title": "Eşitleme duraklatıldı — parola gerekli",
+      "title": "Eşitleme duraklatıldı: parola gerekli",
       "description": "Şifrelenmiş veriler indirildi ancak bu cihazda uçtan uca şifreleme parolası ayarlanmadı. Eşitlemeye devam etmek için Ayarlar → Şifreleme bölümünü açın ve parolayı girin.",
       "openSettings": "Ayarları Aç"
     },
@@ -3330,17 +3389,15 @@
     "loggedOut": "Çıkış yapıldı",
     "signedOut": "Oturum kapatıldı",
     "signedOutDescription": "Bulut eşitlemesi, şifreli profiller ve ekip özelliklerini etkinleştirmek için oturum açın.",
-    "plan": "Plan: {{plan}} · {{period}}",
+    "plan": "{{plan}} planı · {{period}}",
     "teamSeat": "{{team}} ekibinde {{role}} koltuğu",
     "teamSeatUnnamed": "Bir ekipte {{role}} koltuğu",
     "refresh": "Yenile",
     "logout": "Çıkış yap",
     "signIn": "Oturum aç",
     "fields": {
-      "plan": "Plan",
       "status": "Durum",
       "teamRole": "Ekip rolü",
-      "period": "Faturalama dönemi",
       "device": "Cihaz"
     },
     "tabs": {
@@ -3374,10 +3431,40 @@
       "removed": "Eşitleme sunucusu kaldırıldı.",
       "switched": "{{server}} ile eşitleniyor.",
       "tokenServer": "{{host}} (eşitleme jetonu)"
+    },
+    "planOnly": "{{plan}} planı",
+    "plans": {
+      "free": "Ücretsiz",
+      "solo": "Solo",
+      "pro": "Pro",
+      "team": "Team",
+      "enterprise": "Enterprise"
+    },
+    "periods": {
+      "monthly": "Aylık",
+      "yearly": "Yıllık"
+    },
+    "statuses": {
+      "active": "Etkin",
+      "trialing": "Deneme",
+      "past_due": "Ödeme gecikti",
+      "unpaid": "Ödenmedi",
+      "canceled": "İptal edildi",
+      "incomplete": "Tamamlanmadı",
+      "incomplete_expired": "Süresi doldu",
+      "paused": "Duraklatıldı"
+    },
+    "seePlans": "Planları gör",
+    "manageSubscription": "Aboneliği yönet",
+    "hoursLeftOf": "{{total}} saatten {{left}} saat kaldı",
+    "benefits": {
+      "sync": "Profilleri, proxy'leri ve grupları cihazlarınız arasında eşitleyin",
+      "backup": "Profillerinizin şifreli bir kopyasını bulutta saklayın",
+      "team": "Profilleri ekibinizle paylaşın",
+      "remote": "Profilleri bulutta çalıştırın ve çerezlerini Cookie Bot ile canlı tutun"
     }
   },
   "shortcutsPage": {
-    "title": "Klavye kısayolları",
     "description": "Bu kısayollarla iş akışınızı hızlandırın.",
     "paletteHint": "Tüm sayfa, profil ve işlemlerde arar.",
     "holdHint": "Bu tuşları basılı tutun, hangi kısayolların kullandığını görün.",
@@ -3387,7 +3474,9 @@
       "run": "Seçili komutu çalıştır",
       "back": "Arama boşken geri dön",
       "close": "Paleti kapat"
-    }
+    },
+    "reorderTab": "Odaklanan grup sekmesini taşı",
+    "reorderRow": "Odaklanan satırı taşı"
   },
   "commandPalette": {
     "placeholder": "Bir komut yazın veya arayın...",
@@ -3396,14 +3485,17 @@
       "profiles": "Profiller",
       "actions": "İşlemler",
       "profileGroups": "Profil grupları",
-      "recent": "Son kullanılanlar"
+      "recent": "Son kullanılanlar",
+      "pinned": "Sabitlenenler"
     },
     "actions": {
       "launchProfile": "{{name}} profilini başlat",
       "stopProfile": "{{name}} profilini durdur",
-      "profileInfo": "Bilgi — {{name}}",
+      "profileInfo": "Bilgi: {{name}}",
       "createProfile": "Profil oluştur",
-      "about": "Owl Hakkında"
+      "about": "Owl Hakkında",
+      "agentChat": "Yeni ajan sohbeti",
+      "showWindow": "{{name}} penceresini göster"
     },
     "pages": {
       "launch": {
@@ -3429,6 +3521,12 @@
         "title": "Gruplar",
         "placeholder": "Grupları arayın...",
         "empty": "Henüz grup yok."
+      },
+      "window": {
+        "entry": "Pencereyi göster…",
+        "title": "Pencereyi göster",
+        "placeholder": "Çalışan profilleri arayın...",
+        "empty": "Çalışan profil yok."
       }
     },
     "emptyFor": "“{{query}}” için sonuç yok.",
@@ -3467,7 +3565,12 @@
       "newProfile": "yeni ekle oluştur profil tarayıcı",
       "stopAllRunning": "durdur tümü çalışan kapat sonlandır",
       "focusSearch": "ara bul filtrele",
-      "goBack": "geri escape ana sayfa"
+      "goBack": "geri escape ana sayfa",
+      "agentChat": "ajan sohbet sor asistan yapay zeka konuşma görev",
+      "window": "pencere göster öne getir geçiş",
+      "zoomIn": "yakınlaştır büyüt boyut ölçek",
+      "zoomOut": "uzaklaştır küçült boyut ölçek",
+      "zoomReset": "yakınlaştırma sıfırla varsayılan boyut 100"
     },
     "listLabel": "Komutlar"
   },
@@ -3491,7 +3594,10 @@
     "newProfile": "Yeni profil",
     "stopAllRunning": "Çalışan tüm profilleri durdur",
     "focusSearch": "Profillerde ara",
-    "goBack": "Profiller'e dön"
+    "goBack": "Profiller'e dön",
+    "zoomIn": "Arayüzü büyüt",
+    "zoomOut": "Arayüzü küçült",
+    "zoomReset": "Varsayılan arayüz boyutu"
   },
   "closeConfirm": {
     "title": "Owl kapatılsın mı?",
@@ -3506,25 +3612,16 @@
   "onboarding": {
     "steps": {
       "createProfile": {
-        "title": "İlk profilinizi oluşturun",
         "content": "İlk profilinizi oluşturmak için buraya tıklayın. Owl ile gelen anti-detect Firefox, Camoufox'ta açılır."
-      },
-      "dnsBlocking": {
-        "title": "DNS engelleme",
-        "content": "Profil için bir DNS engel listesi düzeyi belirlemek üzere bu açılır menüyü kullanın — reklamları, izleyicileri ve kötü amaçlı yazılımları ağ düzeyinde engeller. Daha yüksek düzeyler daha fazlasını engeller."
       }
     },
-    "buttons": {
-      "skip": "Atla",
-      "finish": "Bitir"
-    },
     "thankYou": {
-      "title": "Owl'ı seçtiğiniz için teşekkürler",
-      "body": "Umarız gezinmenizi daha gizli hale getirmenize yardımcı olur — her kimlik kendine ait kalır ve hiçbir şey makinenizden dışarı çıkmaz. İyi kullanımlar.",
-      "cta": "Gezinmeye başla"
+      "title": "Owl'ı seçtiğiniz için teşekkürler"
     },
-    "stepOf": "Adım {{current}}/{{total}}",
-    "progress": "Tur ilerlemesi"
+    "launch": {
+      "title": "Profilinizi açın",
+      "content": "Başlat, bu profili kendi tarayıcısında açar."
+    }
   },
   "welcome": {
     "title": "Owl'a Hoş Geldiniz",
@@ -3534,40 +3631,11 @@
     "permissions": {
       "title": "Mikrofon ve kameraya izin verin",
       "desc": "Mikrofon veya kamera gerektiren sitelerin tarayıcı profillerinizde çalışması için erişim verin. macOS bir kez sorar; her site yine de size ayrıca sorar.",
-      "skip": "Şimdi değil",
       "grant": "Erişime izin ver",
       "requesting": "İsteniyor…"
     },
     "ready": {
-      "title": "Her şey hazırlanıyor",
-      "descDownloading": "İlk tarayıcınız (Camoufox) indiriliyor. Bu tek seferlik kurulum arka planda çalışır — biraz bekleyin.",
-      "descReady": "Tarayıcınız hazır. Hadi ilk profilinizi oluşturalım.",
-      "cta": "İlk profilimi oluştur",
-      "downloading": "İndiriliyor…",
-      "extracting": "Çıkarılıyor…",
-      "stats": "{{downloaded}} / {{total}}",
-      "speed": "{{speed}}/sn",
-      "timeLeft": "{{time}} kaldı",
-      "descExtracting": "Tarayıcınız çıkarılıyor. Bu tek seferlik kurulum arka planda çalışır — biraz bekleyin.",
-      "almostFinished": "Neredeyse bitti…",
-      "errorTitle": "Kurulum başarısız",
-      "errorDownload": "{{browser}} indirilemedi. Bağlantınızı kontrol edip yeniden deneyin.",
-      "errorExtraction": "{{browser}} çıkarılamadı. Lütfen yeniden deneyin.",
-      "errorGeneric": "{{browser}} kurulurken bir şeyler ters gitti. Lütfen yeniden deneyin.",
-      "retry": "Yeniden dene"
-    },
-    "features": {
-      "title": "Özellikler",
-      "items": {
-        "setDefault": "Varsayılan Tarayıcı Olarak Ayarlama",
-        "proxy": "Proxy Desteği (HTTP/SOCKS5)",
-        "vpn": "VPN Desteği (WireGuard)",
-        "profiles": "Sınırsız Yerel Profil",
-        "api": "Profil Yönetimi API'si",
-        "openSource": "Açık Kaynak",
-        "groups": "Profil Grupları",
-        "cookies": "Çerez İçe/Dışa Aktarma"
-      }
+      "descDownloading": "İlk tarayıcınız (Camoufox) indiriliyor. Bu tek seferlik kurulum arka planda çalışır — biraz bekleyin."
     },
     "license": {
       "title": "Lisanslama",
@@ -3576,24 +3644,23 @@
       "personalTitle": "Kişisel kullanım",
       "personalDesc": "Sonsuza dek ücretsiz.",
       "commercialTitle": "Ticari kullanım",
-      "trialBadge": "2 hafta ücretsiz",
       "commercialDesc": "2 haftalık değerlendirme için ücretsiz. Sonrasında ücretli bir plan, projenin bakımını ve gelişimini sürdürmesini sağlar."
     },
     "progress": "Kurulum ilerlemesi"
   },
   "wayfernBlocked": {
-    "title": "Tarayıcı otomasyonu duraklatıldı",
-    "description": "Tarayıcı otomasyonu aynı anda yalnızca tek bir cihazda çalışır ve şu anda oturum açmış başka bir cihaz tarafından kullanılıyor. O cihazdan çıkış yapın, ardından profili yeniden başlatın."
+    "title": "Birincil cihazınız değil",
+    "description": "Tarayıcı otomasyonu ve başka bir işletim sistemi için olan profiller yalnızca birincil cihazınızda çalışır. Diğer bilgisayarlarınızda Owl oturumunu kapatın, ardından yeniden deneyin."
   },
   "profileGenerationLimit": {
-    "title": "Saatlik profil sınırına ulaşıldı",
-    "description": "Planınızın yeni profiller için saatlik sınırına ulaşıldı. Saat ilerledikçe oluşturma yeniden açılır; hesabınız engellenmez."
+    "title": "Profil sınırına ulaşıldı",
+    "description": "Planınızın yeni profil sınırına ulaşıldı. Yakında yeniden profil oluşturabilirsiniz. Hesabınız engellenmedi."
   },
   "wayfernConfigDialog": {
     "titleView": "Parmak İzi Ayarlarını Görüntüle - {{name}} ({{browser}})",
     "titleConfigure": "Parmak İzi Ayarlarını Yapılandır - {{name}} ({{browser}})",
     "invalidFingerprint": "Geçersiz parmak izi yapılandırması",
-    "invalidFingerprintDescription": "Parmak izi yapılandırması geçersiz JSON içeriyor. Lütfen gelişmiş ayarlarınızı kontrol edin.",
+    "invalidFingerprintDescription": "Parmak izi yapılandırması geçersiz JSON içeriyor. Gelişmiş ayarlarınızı kontrol edin.",
     "saveFailed": "Yapılandırma kaydedilemedi"
   },
   "cookieCopy": {
@@ -3632,9 +3699,6 @@
     },
     "diagnostics": {
       "title": "Tanılama",
-      "version": "Sürüm",
-      "channel": "Kanal",
-      "system": "Sistem",
       "yes": "Evet",
       "no": "Hayır",
       "notInstalled": "Yüklü değil",
@@ -3666,7 +3730,7 @@
   "consistencyWarning": {
     "timezoneDetail": "Çıkış düğümü {{exit}} konumunda, ancak parmak izi {{fingerprint}} bildiriyor.",
     "languageDetail": "Çıkış ülkesi {{country}}, ancak parmak izi dili {{fingerprint}}.",
-    "explainer": "Çıkış IP'nizle uyuşmayan bir saat dilimi veya dil, gerçek cihazınız hiç sızdırmasa bile güçlü bir anti-bot sinyalidir. Şüpheli muameleyi azaltmak için parmak izini proxy konumuyla hizalayın.",
+    "explainer": "Çıkış IP'nizle uyuşmayan bir saat dilimi veya dil güçlü bir anti-bot sinyalidir. Şüpheli muameleyi azaltmak için parmak izini proxy konumuyla hizalayın.",
     "matchToProxy": "Parmak izini proxy'ye eşle",
     "matching": "Eşleniyor…",
     "matchSuccess": "Parmak izi proxy'ye uyacak şekilde güncellendi. Uygulamak için profili yeniden başlatın.",
@@ -3972,7 +4036,7 @@
       "encryptedSync": "Uçtan uca şifreli eşitleme desteklenmiyor",
       "proxyRequired": "Bağlı proxy veya VPN yok",
       "proxyLocalOnly": "Proxy yalnızca bu bilgisayarda çalışıyor, genel adresli bir proxy bağlayın",
-      "proxyDead": "Son kontrol proxy'ye veya VPN'e ulaşamadı. Lütfen kontrol edin.",
+      "proxyDead": "Son kontrol proxy'ye veya VPN'e ulaşamadı. Kontrol edin.",
       "touchFingerprint": "Dokunmatik parmak izleri desteklenmiyor",
       "platformUnsupported": "Bu profilin sistemini çalıştıran makine yok",
       "noSites": "Ziyaret edilecek site yok",
@@ -3986,10 +4050,11 @@
       "profileNotSynced": "Buluttaki kopya eksik, eşitlemeyi bir masaüstünden tamamlayın",
       "profileOsMismatch": "Profil, onu çalıştıran sunucudan farklı bir işletim sisteminde oluşturulmuş",
       "cancelledByUser": "Elle durduruldu",
-      "unknown": "Bilinmeyen neden ({{code}})"
+      "unknown": "Bilinmeyen neden ({{code}})",
+      "cloudBrowserUpdating": "Bulut tarayıcısı Wayfern sürümünüze güncelleniyordu"
     },
     "exitCheck": {
-      "failed": "Son kontrol ({{time}}) proxy'ye veya VPN'e ulaşamadı. Lütfen kontrol edin.",
+      "failed": "Son kontrol ({{time}}) proxy'ye veya VPN'e ulaşamadı. Kontrol edin.",
       "passed": "Proxy veya VPN'e ulaşıldı: {{time}}"
     },
     "next": {
@@ -4032,21 +4097,23 @@
     "dontWarnExtensions": "Bu uzantılar için bir daha uyarma",
     "applyToRemaining": "Bu seçimi kalan profillere uygula",
     "cancelledSummary": "{{total}} başlatmadan {{cancelled}} tanesi iptal edildi",
-    "vpnExtensionEntry": " {{version}} — {{capability}}, {{source}}",
-    "vpnExtensionEntryNoVersion": " — {{capability}}, {{source}}",
+    "vpnExtensionEntry": " {{version}}: {{capability}}, {{source}}",
+    "vpnExtensionEntryNoVersion": ": {{capability}}, {{source}}",
     "scanIncompleteMissing": "Bu profil henüz başlatılmadığından yalnızca Owl tarafından yönetilen uzantılar denetlenebildi.",
     "exitUnverifiedTimezone": "Bu profilin parmak izinde saat dilimi belirtilmediği için çıkış kontrolü bunu doğrulayamaz. Başlatma engellenmez, ancak hiçbir karşılaştırma da yapılmadı.",
     "exitUnverifiedLanguage": "Bu profilin parmak izi dili çıkış ülkesiyle karşılaştırılamıyor, bu nedenle bu kontrol geçmiş değil doğrulanmamış sayılır.",
     "routeProxyHeading": "Proxy yanıt vermiyor",
     "routeVpnHeading": "VPN yanıt vermiyor",
-    "routeExplainer": "Sayfalar yüklenmeyebilir. Proxy'yi veya VPN'i kontrol edin ya da yine de başlatın."
+    "routeExplainer": "Sayfalar yüklenmeyebilir. Proxy'yi veya VPN'i kontrol edin ya da yine de başlatın.",
+    "routeMissingHeading": "Proxy veya VPN yok",
+    "routeMissingBody": "Siteler gerçek IP adresinizi görür."
   },
   "profileMotion": {
     "inspectorSections": "Profil bölümleri",
     "dragHandle": "{{name}} profilini bir gruba taşı",
-    "dragHint": "Bir gruba sürükleyin veya seçmek için tıklayın. Escape iptal eder.",
+    "dragHint": "Bir gruba veya satırların arasına sürükleyin ya da grup seçmek için tıklayın. Escape iptal eder.",
     "dragSelection": "Seçilen profiller: {{count}}",
-    "dragPickedUp": "Seçim taşınıyor ({{count}}). Bir gruba bırakın veya iptal etmek için Escape tuşuna basın.",
+    "dragPickedUp": "Seçim taşınıyor ({{count}}). Bir gruba veya satırların arasına bırakın ya da iptal etmek için Escape tuşuna basın.",
     "dragTarget": "{{group}} grubuna taşı",
     "dragUnavailable": "Bu profiller şu anda taşınamaz.",
     "dragCancelled": "Taşıma iptal edildi.",
@@ -4073,35 +4140,10 @@
     "starting": "Profiller başlatılıyor ve eşitleyici bağlanıyor…",
     "startError": "Eşitleyici başlatılamadı. Seçiminiz korundu. Profilleri kontrol edip tekrar deneyin."
   },
-  "isolationDemo": {
-    "title": "Bir değişiklik. Bir profil.",
-    "description": "Bu örnek profilleri deneyin. Buradaki hiçbir şey gerçek profillerinizi değiştirmez.",
-    "research": "Araştırma",
-    "shopping": "Alışveriş",
-    "cookies": "Oturum çerezi",
-    "noCookie": "Oturum çerezi yok",
-    "savedCookie": "Oturum çerezi kaydedildi",
-    "route": "Rota",
-    "direct": "Doğrudan",
-    "proxy": "Örnek proxy",
-    "signIn": "Oturum aç",
-    "signOut": "Oturumu kapat",
-    "switchRoute": "Rotayı değiştir",
-    "reset": "Örneği sıfırla",
-    "hint": "Bir profil seçin, ardından çerezini veya rotasını değiştirin.",
-    "changed": "{{name}} değişti. Diğer profil kendi çerezini ve rotasını korudu.",
-    "resetDone": "Her iki örnek sıfırlandı.",
-    "device": "Cihaz",
-    "site": "Site"
-  },
   "appFeedback": {
     "saveFailed": "Ayarlar kaydedilemedi",
     "searchSettings": "Ayarlarda ara…",
-    "pendingChanges": "Kaydedilmemiş değişiklikler: {{count}}",
-    "reviewChanges": "Değişiklikleri incele",
-    "noChanges": "Kaydedilmemiş değişiklik yok",
     "discardChanges": "Değişiklikleri iptal et",
-    "appliesImmediately": "Bu bölümdeki işlemler hemen uygulanır.",
     "searchShortcuts": "Kısayollarda ara…",
     "requestedSchedule": "Çubuklar her saat diliminde istenen en uzun süreyi gösterir. Çakışmalar aynı günleri paylaşır; gerçek çalıştırmalar farklı olabilir.",
     "overlappingBookings": "Çakışan zamanlamalar: {{count}}",
@@ -4139,7 +4181,8 @@
       "starting": "Tarayıcı başlatılıyor",
       "running": "Tarayıcı çalışıyor",
       "failed": "Başlatma başarısız",
-      "stopped": "Son başlatma tamamlandı; tarayıcı durduruldu"
+      "stopped": "Son başlatma tamamlandı; tarayıcı durduruldu",
+      "cancelled": "Başlatma iptal edildi"
     },
     "checking": "Kontrol ediliyor…",
     "testConnection": "Bağlantıyı test et",
@@ -4230,7 +4273,6 @@
     "deletedMany_other": "{{count}} öğe silindi"
   },
   "agent": {
-    "description": "Yapay zekâ ajanınızın Donut'ta ne yaptığını görün, sorularını yanıtlayın ve bir sayfa size ihtiyaç duyduğunda devreye girin.",
     "tabs": {
       "conversation": "Konuşma",
       "profiles": "Profiller",
@@ -4248,7 +4290,6 @@
       "notePlaceholder": "Örneğin: Proxy'leri değiştiriyorum. Devam edene kadar bekleyin.",
       "explain": "Duraklatılmışken ajanlar notlarınızı okumaya ve size soru sormaya devam edebilir.",
       "confirm": "Ajanları duraklat",
-      "banner": "Ajanlar {{time}} saatinden beri duraklatıldı.",
       "bannerNote": "Notunuz: {{note}}",
       "resume": "Devam et",
       "pausedToast": "Ajanlar duraklatıldı",
@@ -4272,11 +4313,9 @@
       "starterCopied": "Talimatlar kopyalandı"
     },
     "request": {
-      "needsYou": "Size ihtiyaç var",
       "waitingCount": "Sizi bekleyen istekler: {{count}}",
       "questionTitle": "{{agent}} soruyor",
       "helpTitle": "{{agent}} bir insana ihtiyaç duyuyor",
-      "choices": "Önerilen yanıtlar",
       "answerLabel": "Yanıtınız",
       "answerPlaceholder": "Bir yanıt yazın",
       "send": "Gönder"
@@ -4325,7 +4364,8 @@
       "joined": "{{agent}} katıldı",
       "left": "{{agent}} ayrıldı",
       "feedbackSent": "Donut ekibine geri bildirim gönderdi",
-      "feedbackLogs": "Günlükler eklendi"
+      "feedbackLogs": "Günlükler eklendi",
+      "feedbackAnonymous": "Anonim olarak gönderildi, bu yüzden Donut ekibi yanıt veremez. Yanıt almak için Diğer menüsünden geri bildirim gönderin."
     },
     "composer": {
       "label": "Ajanınız için not",
@@ -4412,7 +4452,8 @@
         "scroll": "Kaydır",
         "sleep": "Bekle",
         "type": "Yaz",
-        "waitFor": "Bekle"
+        "waitFor": "Bekle",
+        "hold": "Basılı tut"
       },
       "fields": {
         "attribute": "Öznitelik (isteğe bağlı)",
@@ -4507,6 +4548,522 @@
         "testFailed": "Test bildirimi başarısız oldu (webhook durumu {{status}}).",
         "secretRotated": "Yeni imza anahtarı oluşturuldu."
       }
+    },
+    "credits": {
+      "unlimited": "Sınırsız kredi",
+      "detail": "Bu dönemde {{total}} kredinin {{used}} tanesi kullanıldı",
+      "left": "{{n}} kredi kaldı",
+      "meter": "Bu dönemde kalan kredi"
+    },
+    "tasks": {
+      "status": {
+        "queued": "Sırada",
+        "launching": "Başlatılıyor",
+        "running": "Çalışıyor",
+        "paused": "Duraklatıldı",
+        "needs_approval": "Seni bekliyor",
+        "done": "Tamamlandı",
+        "failed": "Başarısız",
+        "stopped": "Durduruldu",
+        "no_credits": "Kredi kalmadı",
+        "budget": "Kredi sınırına ulaşıldı",
+        "missed": "Kaçırıldı",
+        "unknown": "Bilinmiyor",
+        "pending": "Bekliyor"
+      },
+      "chooseProfiles": "Profil seç",
+      "searchProfiles": "Profil ara",
+      "noProfileMatch": "Eşleşen profil yok",
+      "clearProfiles": "Seçimi temizle",
+      "allProfiles": "Tümünü seç",
+      "promptPlaceholder": "Ajana ne yapacağını kendi sözlerinle anlat",
+      "startUrl": "Başlangıç sayfası",
+      "options": "Görev seçenekleri",
+      "autonomy": "Ne zaman harekete geçer",
+      "autonomyOptions": {
+        "ask": "Önemli adımlardan önce sor",
+        "auto": "Kendi başına hareket et"
+      },
+      "creditCap": "Kredi sınırı",
+      "noCap": "Sınır yok",
+      "concurrency": "Aynı anda",
+      "concurrencyDefault": "Varsayılan",
+      "stepKinds": {
+        "think": "Düşünüyor",
+        "act": "Eylem",
+        "observe": "Görüldü"
+      },
+      "approvalTitle": "Ajan soruyor",
+      "decline": "Reddet",
+      "approve": "Onayla",
+      "endedNoCredits": "Durduruldu: kredi kalmadı.",
+      "endedBudget": "Kredi sınırında durduruldu.",
+      "streamLabel": "{{name}} üzerindeki adımlar",
+      "credits": "{{n}} kredi",
+      "resume": "Devam et",
+      "pause": "Duraklat",
+      "stop": "Durdur",
+      "launching": "Tarayıcı başlatılıyor…",
+      "waitingFirstStep": "İlk adım bekleniyor…",
+      "steerLabel": "Ajana mesaj",
+      "steerPlaceholder": "Ajanı yönlendir, örneğin: yalnızca okunmamışlar",
+      "steerSend": "Gönder",
+      "needsYou": "Yanıtını bekliyor",
+      "unknownProfile": "Silinmiş profil",
+      "progress": "{{total}} görevin {{done}} tanesi bitti",
+      "fromRoutine": "Rutin",
+      "stopAll": "Tümünü durdur",
+      "retryFailed": "Başarısızları yeniden dene",
+      "dismiss": "Listeden kaldır",
+      "runOn_one": "{{count}} profilde çalıştır",
+      "runOn_other": "{{count}} profilde çalıştır",
+      "profileCount_one": "{{count}} profil",
+      "profileCount_other": "{{count}} profil",
+      "stepCount_one": "{{count}} adım",
+      "stepCount_other": "{{count}} adım",
+      "filterLabel": "Profilleri duruma göre göster",
+      "rowsLabel": "Bu çalıştırmadaki profiller",
+      "allProfilesBack": "Tüm profillere dön"
+    },
+    "routines": {
+      "updated": "Rutin kaydedildi",
+      "created": "Rutin oluşturuldu",
+      "name": "Ad",
+      "namePlaceholder": "Sabah gelen kutusu kontrolü",
+      "prompt": "Görev",
+      "profiles": "Profiller",
+      "creditCap": "Çalıştırma başına kredi sınırı",
+      "cron": "Cron ifadesi",
+      "noRuns": "Henüz çalıştırma yok",
+      "manual": "Elle çalıştır",
+      "new": "Yeni rutin",
+      "runAria": "{{name}} çalıştır",
+      "run": "Çalıştır",
+      "history": "Çalıştırmalar",
+      "deleteTitle": "{{name}} silinsin mi?",
+      "deleteDescription": "Rutin ve zamanlaması silinir.",
+      "menuAria": "{{name}} için daha fazlası",
+      "every": {
+        "daily": "Her gün {{time}}",
+        "weekdays": "Hafta içi {{time}}",
+        "weekends": "Hafta sonu {{time}}",
+        "weekly": "Her {{day}} {{time}}",
+        "hourly": "Her saat {{minute}}. dakikada",
+        "custom": "Zamanlamaya göre {{cron}}",
+        "minutes_one": "Her dakika",
+        "minutes_other": "{{count}} dakikada bir"
+      },
+      "paused": "Duraklatıldı",
+      "pausedPlan": "Zamanlama duraklatıldı. Zamanlamalar için ücretli plan gerekir.",
+      "pausedResume": "Planınız zamanlama içermediği sırada zamanlama duraklatıldı."
+    },
+    "chat": {
+      "chooseProfile": "Profil seçin",
+      "newChat": "Yeni sohbet",
+      "chats": "Sohbetler",
+      "justNow": "Şimdi",
+      "delete": "Sohbeti sil",
+      "confirmDelete": "Silmek için yeniden tıklayın",
+      "noProfiles": "Önce bir Wayfern profili oluşturun. Ajan onun tarayıcısında çalışır.",
+      "placeholderStart": "Ajandan bir şey isteyin",
+      "placeholderFollowUp": "Devam mesajı yazın",
+      "placeholderSteer": "Ajan çalışırken yönlendirin",
+      "hint": "Göndermek için Enter, yeni satır için Shift+Enter",
+      "send": "Gönder",
+      "steer": "Çalışırken gönderildi",
+      "steps": "Adımlar",
+      "replyLabel": "Ajana yanıt verin",
+      "replyPlaceholder": "Yanıt (isteğe bağlı)",
+      "fresh": "Ajan önceki göreve devam edemedi ve baştan başlıyor. Önceki mesajları görmez.",
+      "noCreditsTitle": "Kredi kalmadı",
+      "noCreditsBody": "Ajan bir sonraki döneme veya kredi satın alana kadar durur.",
+      "worked_one": "{{count}} adım tamamlandı",
+      "worked_other": "{{count}} adım tamamlandı",
+      "groups": "Gruplar",
+      "profiles": "Profiller",
+      "routines": "Rutinler",
+      "placeholderRun": "Her profilde ajandan bir şey isteyin",
+      "placeholderRoutine": "Rutin ne yapsın?",
+      "saveRoutine": "Rutini kaydet",
+      "saveAsRoutine": "Rutin olarak kaydet",
+      "routineOn": "Açık",
+      "routineOff": "Kapalı",
+      "repeat": {
+        "label": "Tekrarla",
+        "once": "Tekrarlama",
+        "hourly": "Her saat",
+        "daily": "Her gün",
+        "weekdays": "Hafta içi",
+        "weekly": "Her hafta",
+        "custom": "Özel",
+        "day": "Gün",
+        "at": "Saat",
+        "needsPlan": "Zamanlamalar ücretli plan gerektirir"
+      },
+      "host": {
+        "save": "Yeni rutin",
+        "edit": "Rutini değiştir",
+        "run": "Rutini çalıştır",
+        "delete": "Rutini sil",
+        "tasks": "Diğer profillerde çalıştır",
+        "saved": "{{name}} kaydedildi",
+        "deleted": "{{name}} silindi",
+        "started_one": "{{count}} profilde başlatıldı",
+        "started_other": "{{count}} profilde başlatıldı",
+        "declined": "İptal edildi"
+      },
+      "sync": {
+        "locked": "Sohbetlerinizi buraya eşitlemek için Owl'u onların bulunduğu bir bilgisayarda açın.",
+        "erase": "Eşitlenen sohbetleri sil",
+        "eraseTitle": "Eşitlenen sohbetler silinsin mi?",
+        "eraseBody": "Tüm cihazlardan kaldırılırlar. Bu bilgisayardaki sohbetler kalır.",
+        "eraseConfirm": "Sil"
+      },
+      "fillBlank": "{{blank}} yerine kendi sözcüklerinizi yazın. Tab sonraki boşluğa geçer."
+    },
+    "shell": {
+      "sidebar": "Sohbetler, çalıştırmalar ve rutinler",
+      "showSidebar": "Kenar çubuğunu göster"
+    },
+    "sidebar": {
+      "live": "Şu anda çalışıyor",
+      "noMatch": "Eşleşen bir şey yok.",
+      "nextRun": "Sonraki {{when}}"
+    },
+    "console": {
+      "title": "Bağlı ajanlar",
+      "back": "Sohbetlere dön"
+    },
+    "home": {
+      "title": "Profilleriniz ne yapsın?"
+    },
+    "live": {
+      "label": "{{name}} canlı görünümü"
+    },
+    "templates": {
+      "title": "Şablonlar",
+      "all": "Tüm şablonlar",
+      "search": "Şablonlarda ara",
+      "categoriesLabel": "Kategoriler",
+      "allCategories": "Tümü",
+      "noMatch": "Eşleşen şablon yok",
+      "asksFirst": "Ajan paylaşmadan, göndermeden, ödeme yapmadan veya ayar değiştirmeden önce size sorar",
+      "scope": {
+        "one": "Tek profil",
+        "each": "Her profil"
+      },
+      "categories": {
+        "accounts": "Hesaplar",
+        "social": "Sosyal medya",
+        "sellers": "Satıcılar",
+        "ads": "Reklam ve affiliate",
+        "research": "Araştırma",
+        "monitoring": "İzleme",
+        "health": "Profil sağlığı"
+      },
+      "items": {
+        "accountStatus": {
+          "title": "Hesap durumunu kontrol et",
+          "description": "Oturum açık, kısıtlı veya kilitli",
+          "prompt": "[site] adresini açın ve bu profildeki hesabı kontrol edin. Tek satırda bildirin: hesap adı, oturumun açık olup olmadığı ve sayfadaki her uyarı; örneğin bir limit, kilit, doğrulama isteği veya ödenmemiş fatura. Oturum kapalıysa ve tarayıcıda şifre kayıtlıysa yeniden giriş yapın. Kod veya captcha isterse durun ve bana söyleyin. Hiçbir ayarı değiştirmeyin."
+        },
+        "warmUp": {
+          "title": "Profili ısıt",
+          "description": "Gerçek bir ziyaretçi gibi gezinme",
+          "prompt": "Bu profili yaklaşık 15 dakika ısıtın. Bu profilin proxy ülkesindeki popüler haber, hava durumu, video ve alışveriş sitelerini ziyaret edin. Çerez bildirimlerini kabul edin, sayfaları kaydırın, birkaç makale ve ürün sayfası açın ve bir videonun bir kısmını izleyin. [konu] araması yapın ve iki sonucu açın. Giriş yapmayın, kayıt olmayın ve hiçbir şey satın almayın. Sonunda ziyaret ettiğiniz siteleri listeleyin."
+        },
+        "sessionCheck": {
+          "title": "Oturumları ve 2FA'yı kontrol et",
+          "description": "Oturum açık cihazlar ve iki adımlı doğrulama",
+          "prompt": "[site] üzerindeki hesabımın güvenlik sayfasını açın. Oturum açık her oturumu veya cihazı konumu, cihaz türü ve son etkinliğiyle listeleyin ve iki adımlı doğrulamanın açık olup olmadığını söyleyin. Bu profilin proxy ülkesinden olmayan her oturumu işaretleyin. Bir oturumu kapatmadan veya bir güvenlik ayarını değiştirmeden önce bana sorun."
+        },
+        "passwordAge": {
+          "title": "Şifre değiştirme hatırlatıcısı",
+          "description": "90 günden eski şifreleri bulur",
+          "prompt": "[site] üzerindeki hesabımın güvenlik ayarlarını açın ve şifrenin en son ne zaman değiştirildiğini bulun. 90 günden uzun süre önceyse veya sayfa bunu göstermiyorsa bana söyleyin. Şifreyi değiştirmeden önce bana sorun ve yalnızca benim verdiğim yeni şifreyi kullanın."
+        },
+        "platformNotices": {
+          "title": "Platform bildirimlerini oku",
+          "description": "Siteden gelen uyarılar ve istekler",
+          "prompt": "[site] adresini bu profilin hesabında açın ve son 7 günde diğer kullanıcılardan değil, platformun kendisinden gelen bildirimleri ve mesajları okuyun. İşlem isteyen her bildirimi listeleyin: tarih, konu, ne istediği ve son tarih. Hiçbir şeye yanıt vermeyin, onay vermeyin veya itiraz etmeyin."
+        },
+        "postAcross": {
+          "title": "Her hesapta paylaş",
+          "description": "Her hesap için yazılmış bir gönderi",
+          "prompt": "[site] adresini bu profilin hesabında açın ve son 5 gönderisini okuyun. [konu] hakkında aynı ton ve dilde, 280 karakterden kısa yeni bir gönderi yazın. Metni bana gösterin ve paylaşmadan önce bana sorun. Paylaştıktan sonra bana bağlantıyı verin."
+        },
+        "dailyPost": {
+          "title": "Listeden paylaş",
+          "description": "Sıradaki gönderiyi bir belgeden alır",
+          "prompt": "[bağlantı] adresindeki belgeyi açın ve tamamlandı olarak işaretlenmemiş ilk gönderiyi bulun. Bu gönderiyi, görseli varsa onunla birlikte, bu profilin hesabından [site] üzerinde paylaşın. Paylaşmadan önce bana sorun. Sonra gönderiyi belgede tamamlandı olarak işaretleyin ve bana gönderinin bağlantısını verin."
+        },
+        "replyComments": {
+          "title": "Yorumları yanıtla",
+          "description": "Yeni yorumlar için yanıt taslakları",
+          "prompt": "Bu profilin [site] üzerindeki hesabının son 3 gönderisini açın ve son 24 saatin yorumlarını okuyun. Her soruya veya şikâyete kısa ve nazik bir yanıt yazın. Spam'i ve hesabın zaten yanıtladığı yorumları atlayın. Tüm yanıtları bana liste olarak gösterin ve paylaşmadan önce bana sorun."
+        },
+        "inboxDigest": {
+          "title": "Gelen kutusu özeti",
+          "description": "Okunmamış mesajlar, acil olanlar önce",
+          "prompt": "Bu profilin [site] üzerindeki hesabının gelen kutusunu açın. Okunmamış her konuşma için göndereni, tek satırlık bir özeti ve bugün, daha sonra veya hiç yanıt gerekip gerekmediğini yazın. Bugün yanıt gerekenleri en başa koyun. Kimseye yanıt vermeyin."
+        },
+        "followerStats": {
+          "title": "Takipçi istatistikleri",
+          "description": "Takipçiler ve erişim bir tabloda",
+          "prompt": "Bu profilin [site] üzerindeki hesabının profil sayfasını ve istatistiklerini açın. Şu sütunlarla bir tablo yapın: hesap, takipçi, takip edilen, gönderi, 7 günlük takipçi değişimi, son 10 gönderinin ortalama beğenisi. Sitenin göstermediği bir değer için \"yok\" yazın. Kimseyi takip etmeyin, hiçbir şeyi beğenmeyin veya paylaşmayın."
+        },
+        "newOrders": {
+          "title": "Yeni siparişler",
+          "description": "Son 24 saatin siparişleri",
+          "prompt": "Bu profilin mağazası için [pazaryeri] satıcı panelini açın. Son 24 saatin siparişlerini şu sütunlarla bir tabloda listeleyin: sipariş numarası, tarih, ürün, adet, toplam, alıcı ülkesi, durum. Tablonun altına sipariş sayısını ve toplam satışı yazın. Hiçbir siparişi onaylamayın, iptal etmeyin veya kargoya vermeyin."
+        },
+        "listingHealth": {
+          "title": "İlan sağlığı",
+          "description": "Pasif, gizlenmiş veya işaretlenmiş ilanlar",
+          "prompt": "Bu profilin mağazası için [pazaryeri] üzerindeki ilanlar veya stok sayfasını açın. Pasif, gizlenmiş, stokta olmayan veya politika uyarısı olan ilanları bulun. Şu sütunlarla bir tablo yapın: ilan başlığı, SKU, sorun, sayfanın düzeltmek için söyledikleri. İlanları düzenlemeyin veya silmeyin."
+        },
+        "reviewReplies": {
+          "title": "Yanıtlanacak yorumlar",
+          "description": "Yanıt taslaklarıyla yeni değerlendirmeler",
+          "prompt": "Bu profilin mağazası için [pazaryeri] üzerindeki değerlendirmeler sayfasını açın. Son 7 günün yanıtsız değerlendirmelerini listeleyin: tarih, puan, ürün, değerlendirme metni. 3 yıldız veya altındaki her değerlendirme için yardım öneren kibar bir yanıt yazın. Herhangi bir yanıtı paylaşmadan önce bana sorun."
+        },
+        "buyerMessages": {
+          "title": "Alıcı mesajları",
+          "description": "Yanıt taslaklarıyla açık sorular",
+          "prompt": "Bu profilin mağazası için [pazaryeri] üzerindeki alıcı mesajlarını açın. Yanıtsız her mesaj için sipariş numarasını, tek satırda soruyu ve sipariş bilgilerine dayanan kısa bir yanıtı yazın. Herhangi bir yanıtı göndermeden önce bana sorun. İade veya indirim yapmayın."
+        },
+        "listingPrice": {
+          "title": "Pazaryerine göre fiyat ve stok",
+          "description": "Teklifiniz, diğerlerinin yanında",
+          "prompt": "Bu profilin hesabında [pazaryeri] üzerindeki [ürün] ilanımı açın. Şu sütunlarla tek bir satır verin: pazaryeri, fiyatım, kargo, stok, satıcı sayısı, diğer satıcıların en düşük fiyatı, en iyi teklif benim (evet veya hayır). Fiyatı veya stoku değiştirmeyin."
+        },
+        "adsByCountry": {
+          "title": "Ülkeye göre arama reklamları",
+          "description": "Her profilin ülkesinde kim reklam veriyor",
+          "prompt": "Bu profilde Google'da [anahtar kelimeler] araması yapın; ülkeyi profilin proxy'si belirler. İlk sayfadaki reklamları şu sütunlarla bir tabloda listeleyin: sıra, reklamveren, başlık, görünen URL. Tablonun altına Google'ın sayfanın en altında gösterdiği ülkeyi ve dili yazın. Hiçbir reklama tıklamayın."
+        },
+        "landingByCountry": {
+          "title": "Ülkeye göre açılış sayfası",
+          "description": "Ülke başına yönlendirmeler, dil ve engeller",
+          "prompt": "[bağlantı] adresini bu profilde açın ve tüm yönlendirmeleri izleyin. Son URL'yi, yönlendirme zincirinin her adımını, sayfanın dilini, gösterilen para birimini ve saniye cinsinden yüklenme süresini bildirin. Sayfa engelliyse, captcha gösteriyorsa veya onay istiyorsa bana söyleyin. Sayfada form doldurmayın ve düğmelere tıklamayın."
+        },
+        "offerLinks": {
+          "title": "Teklif bağlantılarını kontrol et",
+          "description": "Kırık veya süresi dolmuş affiliate bağlantıları",
+          "prompt": "Bu listedeki her bağlantıyı sırayla açın: [bağlantılar]. Şu sütunlarla bir tablo yapın: bağlantı, yönlendirmelerden sonraki son URL, varsa hata, teklif aktif (evet veya hayır), sayfanın hedeflediği ülke. Sayfa bir fiyat veya kayıt formu gösteriyorsa teklif aktiftir. Form doldurmayın ve hiçbir şey satın almayın."
+        },
+        "competitorAds": {
+          "title": "Rakip reklamları",
+          "description": "Bir markanın reklam kitaplığındaki aktif reklamları",
+          "prompt": "[platform] genel reklam kitaplığını açın ve [marka] araması yapın. Her aktif reklam için başlangıç tarihini, biçimi, başlığı, tek satırda ana metni, harekete geçirici mesajı ve açılış sayfası alan adını not edin. Bunları en yeniler önce, en fazla 20 satırlık bir tabloya koyun. Giriş yapmayın."
+        },
+        "adSpend": {
+          "title": "Reklam hesabı harcaması",
+          "description": "Dünün harcaması ve uyarıları",
+          "prompt": "Bu profilin hesabında [platform] reklam yöneticisini açın. Dün için kampanya başına bir satır ve şu sütunlarla bir tablo yapın: kampanya, durum, harcama, gösterim, tıklama, sonuç, sonuç başına maliyet. Tablonun altına hesaptaki her uyarıyı veya reddedilen reklamı listeleyin. Bütçeleri, teklifleri veya reklamları değiştirmeyin."
+        },
+        "pageToTable": {
+          "title": "Sayfadan tabloya",
+          "description": "Bir sayfadaki liste, satırlar hâlinde",
+          "prompt": "[bağlantı] adresini açın ve ana listesindeki her öğeyi şu sütunlarla bir tabloya toplayın: ad, fiyat, puan, değerlendirme sayısı, bağlantı. 50 satıra ulaşana veya başka sayfa kalmayana kadar sonraki sayfa bağlantılarını izleyin. Giriş yapmayın ve sepete hiçbir şey eklemeyin."
+        },
+        "serpByCountry": {
+          "title": "Ülkeye göre arama sonuçları",
+          "description": "Her profilin ülkesinde ilk 10",
+          "prompt": "Bu profilde Google'da [anahtar kelimeler] araması yapın; ülkeyi profilin proxy'si belirler. İlk 10 organik sonucu şu sütunlarla bir tabloya koyun: sıra, başlık, alan adı, URL. Reklamları, haritaları ve videoları atlayın ama tablonun altında hangilerinin çıktığını yazın. Sonuçları açmayın."
+        },
+        "pricesByCountry": {
+          "title": "Ülkeler arasında fiyat karşılaştır",
+          "description": "Tek ürün, her profilin ülkesinden",
+          "prompt": "[ürün bağlantısı] adresini bu profilde açın. Sitenin seçtiği ülkeyi ve para birimini koruyun. Şu sütunlarla tek bir satır verin: ülke, fiyat, para birimi, kargo, indirim. Sepete hiçbir şey eklemeyin."
+        },
+        "enrichList": {
+          "title": "Listeyi zenginleştir",
+          "description": "Bir ad listesi için siteler ve iletişim bilgileri",
+          "prompt": "Bu listedeki her şirket için web sitesini, merkezinin bulunduğu ülkeyi, LinkedIn sayfasını ve kendi sitesindeki bir iletişim e-postasını bulun: [şirketler]. Şu sütunlarla bir tablo yapın: şirket, web sitesi, ülke, LinkedIn, e-posta, kaynak sayfa. Eksik bir değer için \"bulunamadı\" yazın; tahmin etmeyin."
+        },
+        "reviewSummary": {
+          "title": "Değerlendirmeleri özetle",
+          "description": "Alıcıların sevdiği ve sevmediği şeyler",
+          "prompt": "[ürün bağlantısı] adresini açın ve değerlendirmelerini okuyun: o kadar varsa en az 50, iyi ve kötü. En sık geçen 5 övgüyü ve en sık geçen 5 şikâyeti, her biri ne sıklıkla geçtiği ve kısa bir alıntıyla verin. Ortalama puan ve değerlendirme sayısıyla bitirin."
+        },
+        "priceDrop": {
+          "title": "Fiyat düşüşü",
+          "description": "Bir fiyat düştüğünde haber verir",
+          "prompt": "[ürün bağlantısı] adresini açın ve güncel fiyatı okuyun. Fiyat [hedef fiyat] veya altındaysa yanıtınıza \"Fiyat düştü\" ile başlayın ve fiyatı, satıcıyı ve bağlantıyı verin. Değilse tek satırda fiyatı yazın. Hiçbir şey satın almayın."
+        },
+        "pageWatch": {
+          "title": "Sayfada kelime izle",
+          "description": "Bir sayfa onlardan bahsettiğinde haber verir",
+          "prompt": "[bağlantı] adresini açın ve sayfada [kelimeler] arayın. Geçiyorsa yanıtınıza \"Bulundu\" ile başlayın, onları içeren her cümleyi alıntılayın ve bağlantıyı verin. Geçmiyorsa tek satırda \"Bulunamadı\" yazın. Sayfada hiçbir şeye tıklamayın."
+        },
+        "backInStock": {
+          "title": "Yeniden stokta",
+          "description": "Satın alabilene kadar her saat kontrol eder",
+          "prompt": "[ürün bağlantısı] adresini açın ve [beden veya seçenek] şu anda satın alınabiliyor mu kontrol edin. Alınabiliyorsa yanıtınıza \"Stokta\" ile başlayın ve fiyatı ve bağlantıyı verin. Alınamıyorsa tek satırda \"Stokta yok\" yazın. Sepete eklemeyin ve satın almayın."
+        },
+        "rankByCountry": {
+          "title": "Ülkeye göre sıralama",
+          "description": "Sitenizin her ülkedeki sırası",
+          "prompt": "Bu profilde Google'da [anahtar kelimeler] araması yapın; ülkeyi profilin proxy'si belirler. İlk 5 sayfada [alan adınız] adresinden gelen ilk sonucu bulun. Şu sütunlarla tek bir satır verin: ülke, anahtar kelime, sıra, sıralanan URL. İlk 50 sonuçta yoksa \"ilk 50'de değil\" yazın. Sonuçlara tıklamayın."
+        },
+        "accountLimits": {
+          "title": "Hesap limitleri",
+          "description": "Hesap başına kotalar ve kısıtlamalar",
+          "prompt": "Bu profilin [site] üzerindeki hesabının hesap sağlığı, limitler veya kalite sayfasını açın. Sayfanın gösterdiği her limiti güncel kullanımıyla listeleyin; örneğin günlük mesaj, harcama, gönderi veya ilan. Yüzde 80'in üzerindeki her limiti ve her yeni kısıtlamayı işaretleyin. Ayarları değiştirmeyin ve itiraz etmeyin."
+        },
+        "proxyMatch": {
+          "title": "Proxy ve parmak izi uyumu",
+          "description": "IP ülkesi, saat dilimi ve dil",
+          "prompt": "Bu profilde https://ipinfo.io/json adresini açın ve IP adresini, ülkeyi, şehri, saat dilimini ve kuruluşu not edin. Sonra tarayıcının saat dilimini ve dillerini gösteren bir sayfa açın. Şu sütunlarla tek bir satır verin: IP, ülke, IP saat dilimi, tarayıcı saat dilimi, tarayıcı dili, uyumlu (evet veya hayır). Uyumlu değilse nedenini söyleyin."
+        },
+        "stillSignedIn": {
+          "title": "Oturum hâlâ açık",
+          "description": "Kullandığınız sitelerdeki oturumlar",
+          "prompt": "Bu sitelerin her birini bu profilde açın: [siteler]. Her birinde, yeniden giriş yapmadan bir hesabın oturumunun açık olup olmadığını kontrol edin. Şu sütunlarla bir tablo yapın: site, oturum açık (evet veya hayır), görünen hesap adı, doğrulama isteği gibi notlar. Giriş veya çıkış yapmayın ve yeni koşulları kabul etmeyin."
+        },
+        "blockedPages": {
+          "title": "Engeller ve captcha'lar",
+          "description": "Bu profili engelleyen siteler",
+          "prompt": "Bu sitelerin her birini bu profilde açın: [siteler]. Her biri için sayfanın normal yüklenip yüklenmediğini ya da captcha, erişim reddedildi veya olağan dışı trafik sayfası ya da çerez duvarı gösterip göstermediğini söyleyin. Şu sütunlarla bir tablo yapın: site, sonuç, sayfa başlığı, sayfanın istediği. Captcha çözmeyin."
+        },
+        "leakCheck": {
+          "title": "DNS ve WebRTC sızıntıları",
+          "description": "Hiçbir şeyin proxy'yi atlamadığını kontrol eder",
+          "prompt": "Bu profilde bir DNS sızıntı testi sayfası açın ve standart testini çalıştırın. Her DNS sunucusunu ülkesi ve sahibiyle not edin. Sonra bir WebRTC sızıntı testi sayfası açın ve bulduğu her IP adresini not edin. Şu sütunlarla tek bir satır verin: proxy IP, DNS ülkeleri, WebRTC IP'leri, sızıntı (evet veya hayır). Sızıntı, proxy ülkesi dışındaki bir DNS sunucusu veya IP adresidir."
+        }
+      }
+    },
+    "options": {
+      "effort": "Çaba",
+      "efforts": {
+        "fast": "Hızlı",
+        "standard": "Standart",
+        "thorough": "Kapsamlı"
+      },
+      "humanPace": "İnsan hızı",
+      "capDay": "Günlük eylem",
+      "capSite": "Site başına günlük"
+    },
+    "output": {
+      "add": "Sütun ekle",
+      "hint": "Her çalıştırma bu değerlerle biter.",
+      "name": "Sütun adı",
+      "namePlaceholder": "Sütun",
+      "type": "Tür",
+      "types": {
+        "text": "Metin",
+        "number": "Sayı",
+        "bool": "Evet veya hayır",
+        "url": "Bağlantı"
+      },
+      "remove": "Sütunu kaldır",
+      "copy": "Kopyala",
+      "copied": "Tablo kopyalandı",
+      "export": "CSV",
+      "exported_one": "{{count}} satır kaydedildi",
+      "exported_other": "{{count}} satır kaydedildi",
+      "profile": "Profil",
+      "result": "Sonuç",
+      "yes": "Evet",
+      "no": "Hayır"
+    },
+    "playbooks": {
+      "title": "Kılavuzlar",
+      "new": "Yeni kılavuz",
+      "pick": "Kılavuzlar",
+      "count_one": "{{count}} kılavuz",
+      "count_other": "{{count}} kılavuz",
+      "search": "Kılavuz ara",
+      "none": "Henüz kılavuz yok.",
+      "noMatch": "Eşleşen kılavuz yok.",
+      "bySite": "Rutinin sitesine ait kılavuzlar kendiliğinden eklenir.",
+      "saved": "Kılavuz kaydedildi",
+      "name": "Ad",
+      "namePlaceholder": "Kılavuz adı",
+      "instructions": "Talimatlar",
+      "instructionsPlaceholder": "Sitede nasıl çalışılır: neyin nerede olduğu, neyin kontrol edileceği, nelerden kaçınılacağı",
+      "sites": "Siteler",
+      "shared": "Ekiple paylaş",
+      "deleteTitle": "{{name}} silinsin mi?",
+      "deleteDescription": "Görevler artık bu kılavuzu almaz.",
+      "empty": "Bir sitede nasıl çalışılacağını bir kez yazın. Oradaki her görev onu alır.",
+      "anySite": "Her site",
+      "team": "Ekip"
+    },
+    "triggers": {
+      "webhook": "Webhook",
+      "hookHint": "Bir webhook’a yapılan POST, gövdeyi girdi olarak alıp bu rutini çalıştırır.",
+      "hookCreate": "Webhook oluştur",
+      "hookUse": "Bu adrese yapılan POST rutini çalıştırır. Gövde, rutinin girdisidir.",
+      "hookRotate": "Yeni adres",
+      "hookDelete": "Webhook’u sil",
+      "copy": "Kopyala",
+      "copied": "Kopyalandı",
+      "sendTo": "Sonuçları gönder",
+      "events": {
+        "run": {
+          "finished": "Çalıştırma bitti",
+          "needs_you": "Çalıştırma sizi bekliyor"
+        },
+        "batch": {
+          "finished": "Tüm çalıştırmalar bitti"
+        }
+      },
+      "slack": "Slack",
+      "failed": "Teslim edilemedi",
+      "test": "Dene",
+      "testSent": "Deneme teslim edildi",
+      "testFailed": "Deneme teslim edilemedi: {{error}}",
+      "remove": "Kaldır",
+      "url": "Slack veya webhook URL’si",
+      "urlPlaceholder": "https://hooks.slack.com/…",
+      "event": "Olay",
+      "add": "Ekle",
+      "secret": "İmza anahtarı, bir kez gösterilir:"
+    },
+    "inbox": {
+      "title": "Gelen kutusu",
+      "empty": "Sizi bekleyen bir şey yok.",
+      "notifyQuestion": "{{name}} sizi bekliyor",
+      "notifyChange": "{{name}} uygulamada değişiklik istiyor",
+      "changes": {
+        "routines": {
+          "save": "{{name}} rutinini kaydet",
+          "run": "{{name}} rutinini çalıştır",
+          "delete": "{{name}} rutinini sil"
+        },
+        "tasks": {
+          "run": "{{name}} görevini diğer profillerde çalıştır"
+        }
+      }
+    },
+    "memory": {
+      "title": "Bellek",
+      "choose": "Bir profil seçin.",
+      "notes": "Ajanın bildikleri",
+      "note": "Not",
+      "notePlaceholder": "Sonraki görevler için bir bilgi ekleyin",
+      "add": "Ekle",
+      "edit": "Düzenle",
+      "delete": "Notu sil",
+      "empty": "Henüz not yok. Görevler öğrendiklerini ekler.",
+      "useHistory": "Bu profilin geçmişini kullan",
+      "historyHint": "Görevler, bu profilin son 14 günde en çok ziyaret ettiği siteleri görür. Bu bilgi bu cihazda kalır.",
+      "historySites": "Görevlerin gördükleri: {{sites}}",
+      "actionsToday_one": "Bugün {{n}} eylem",
+      "actionsToday_other": "Bugün {{n}} eylem"
+    },
+    "alerts": {
+      "label": "Ajanlar sizi bekliyor",
+      "help": "{{agent}}, {{profile}} içinde size ihtiyaç duyuyor",
+      "question": "{{agent}}, {{profile}} hakkında soruyor",
+      "helpHint": "Geri verene veya penceresini kapatana kadar ajanlar bu profili kullanamaz.",
+      "held": "{{profile}} sizde",
+      "heldHint": "Geri verene kadar ajanlar bu profili kullanamaz.",
+      "paused": "Ajanlar duraklatıldı",
+      "showMore": "{{count}} tane daha göster",
+      "showLess": "Daha az göster"
     }
   },
   "proxyDistribution": {
@@ -4546,7 +5103,12 @@
     "titlePlaceholder": "Destek masası",
     "urlPlaceholder": "https://ornek.com",
     "folderPlaceholder": "İsteğe bağlı",
-    "saved": "Grup yer imleri kaydedildi"
+    "saved": "Grup yer imleri kaydedildi",
+    "import": "Dosyadan içe aktar",
+    "imported": "Eklenen yer imi: {{count}}",
+    "everyProfileAction": "Tüm profiller için yer imleri",
+    "everyProfileTitle": "Tüm profiller için yer imleri",
+    "everyProfileDescription": "Bu cihazdaki her profil bu yer imlerini Owl'ın yönettiği bir klasörde alır. Diğer yer imleri değişmez."
   },
   "tips": {
     "title": "İpuçları",
@@ -4709,7 +5271,7 @@
       "vpn": {
         "label": "VPN",
         "title": "Bir profili VPN üzerinden geçirin",
-        "body": "Ağ sayfasında bir WireGuard dosyası veya VLESS, VMess, Trojan ya da Hysteria2 bağlantısı içe aktarın. Sonra onu bir profil için seçin: tüneli yalnızca o profil kullanır.",
+        "body": "Ağ sayfasında bir WireGuard/AmneziaWG dosyası veya VLESS, VMess, Trojan ya da Hysteria2 bağlantısı içe aktarın. Sonra onu bir profil için seçin: tüneli yalnızca o profil kullanır.",
         "action": "VPN'leri aç"
       },
       "requireRoute": {
@@ -4729,6 +5291,30 @@
         "title": "Birçok profili aynı anda yönetin",
         "body": "Bir profilin menüsünden Eşitleyici ile Başlat'ı seçin ve takipçileri belirleyin. Liderdeki her tıklama ve tuş vuruşu her takipçide tekrarlanır.",
         "action": "Profilleri aç"
+      },
+      "agentChat": {
+        "label": "Profilde sohbet",
+        "title": "Ajana bir profilde iş verin",
+        "body": "İhtiyacınızı kendi sözlerinizle yazın. Ajan profilin tarayıcısında çalışır, siz canlı izlersiniz; önemli adımlardan önce sorar.",
+        "action": "Ajanı aç"
+      },
+      "agentRun": {
+        "label": "Tek görev, çok profil",
+        "title": "Bir görevi birçok profilde çalıştırın",
+        "body": "Profilleri seçin, ardından tablonun altındaki çubukta Ajan'ı seçin. Her satırın görevinin gidişatı Ajan sütununda görünür.",
+        "action": "Profilleri aç"
+      },
+      "agentRoutine": {
+        "label": "Rutinler",
+        "title": "Bir görevi rutinle tekrarlayın",
+        "body": "Bir görevi rutin olarak kaydedin, sonra elle ya da zamanlamayla çalıştırın. Her çalıştırma her profil için sonucunu saklar.",
+        "action": "Ajanı aç"
+      },
+      "agentTemplates": {
+        "label": "Şablonlar",
+        "title": "Bir şablonla başlayın",
+        "body": "Hesaplar, mağazalar, reklamlar, araştırma ve profil sağlığı için hazır görevler. Birini seçip boşlukları doldurun.",
+        "action": "Şablonlara göz atın"
       }
     },
     "sections": {
@@ -4736,7 +5322,8 @@
       "network": "Ağ",
       "privacy": "Gizlilik ve veriler",
       "connect": "Bağlantılar",
-      "plan": "Planınıza dahil"
+      "plan": "Planınıza dahil",
+      "agent": "Ajan"
     },
     "progress": "{{total}} ipucundan {{read}} tanesi okundu",
     "unread": "Henüz okunmadı",
@@ -4766,7 +5353,6 @@
     "noOptions": "Eşleşen seçenek yok.",
     "removeFilter": "Filtreyi kaldır: {{filter}}",
     "clearFilters": "Filtreleri temizle",
-    "results": "{{total}} satırdan {{count}} tanesi",
     "sortSummary": "{{column}}: {{direction}}",
     "descending": "Azalan",
     "ascending": "Artan",
@@ -4811,7 +5397,11 @@
     "moveColumnLeft": "{{column}} sütununu sola taşı",
     "moveColumnRight": "{{column}} sütununu sağa taşı",
     "selectRowNamed": "{{name}} öğesini seç",
-    "rowAction": "{{action}}: {{name}}"
+    "rowAction": "{{action}}: {{name}}",
+    "results_one": "{{count}} satırdan {{shown}} tanesi",
+    "results_other": "{{count}} satırdan {{shown}} tanesi",
+    "invertSelection": "Seçimi tersine çevir",
+    "dragToReorder": "Sırayı değiştirmek için sürükleyin"
   },
   "camoufoxDialog": {
     "invalidFingerprint": "Geçersiz parmak izi yapılandırması",
@@ -4987,11 +5577,15 @@
     "included": "Ayrıca gönderilir: Owl {{version}}, {{os}} {{arch}}",
     "send": "Gönder",
     "success": {
-      "title": "Teşekkürler!",
+      "title": "Teşekkürler",
       "body": "Geri bildiriminiz Donut ekibine ulaştı.",
       "bodyWithLogs": "Geri bildiriminiz ve günlükleriniz Donut ekibine ulaştı.",
       "reply": "Daha fazla ayrıntıya ihtiyacımız olursa {{email}} adresine yazarız.",
       "done": "Tamam"
+    },
+    "profile": {
+      "label": "İlgili profil",
+      "idOnly": "Yalnızca profil kimliği gönderilir."
     }
   },
   "teamRoles": {
@@ -5152,6 +5746,18 @@
       "notChecked": "Kontrol edilmedi",
       "valid": "Geçerli",
       "invalid": "Geçersiz"
+    },
+    "filters": {
+      "country": "Ülke",
+      "city": "Şehir",
+      "inUse": "Kullanımda",
+      "unused": "Kullanılmıyor"
+    },
+    "bulkCheck": {
+      "proxies": "Proxy'ler kontrol ediliyor: {{done}}/{{total}}",
+      "vpns": "VPN'ler kontrol ediliyor: {{done}}/{{total}}",
+      "tally": "Başarılı: {{passed}}. Başarısız: {{failed}}.",
+      "stopped": "Kontrol durduruldu. Başarılı: {{passed}}. Başarısız: {{failed}}. Kontrol edilmedi: {{left}}."
     }
   },
   "leavePrompt": {
@@ -5489,5 +6095,101 @@
       "failed": "Hata"
     },
     "delete": "Sil"
+  },
+  "siteStorage": {
+    "title": "Site verisi çok büyük",
+    "description": "Aşağıdaki her site {{size}} boyutundan fazla veri saklıyor. Bu kadar büyük bir site, tarayıcının açıldıktan kısa süre sonra kapanmasına neden olabilir. Onar, sitenin verisini profilin içinde kenara taşır. Çerezler, oturumlar, uzantılar ve diğer siteler kalır.",
+    "repair": "Onar",
+    "stopFirst": "Onarmak için tarayıcıyı durdurun.",
+    "repaired": "{{site}} verisi kenara taşındı",
+    "deleted": "Eski site verisi silindi",
+    "backupsTitle": "Kenara taşınan site verisi",
+    "backupMeta": "{{size}}, {{date}} tarihinde taşındı",
+    "deleteTitle": "{{site}} için eski veri silinsin mi?",
+    "deleteDescription": "Bu, bir onarımın kenara taşıdığı {{size}} veriyi kalıcı olarak siler.",
+    "unknownSite": "Bilinmeyen site ({{folder}})",
+    "kinds": {
+      "indexed_db": "IndexedDB",
+      "cache_storage": "Cache Storage",
+      "file_system": "Dosya Sistemi",
+      "storage_bucket": "Depolama kovası"
+    },
+    "notice": {
+      "title": "{{name}} başlatıldıktan kısa süre sonra kapandı: {{site}} {{size}} saklıyor",
+      "description": "Bu kadar büyük bir site tarayıcıyı kapatabilir. Onar, sitenin verisini profilde kenara taşır. Çerezler, oturumlar ve diğer siteler kalır."
+    }
+  },
+  "leaseTakeOver": {
+    "title": "Bu profili devralmak istiyor musunuz?",
+    "description": "{{profile}}, {{time}} saatine kadar {{device}} üzerinde açık. Devralırsanız o cihaz eşitlemeyi durdurur ve açıldığından beri yaptığı değişiklikler kaybolur.",
+    "confirm": "Devral",
+    "lost": "{{device}}, {{profile}} profilini devraldı. Burada yapılan değişiklikler eşitlenmeyecek."
+  },
+  "previews": {
+    "description": "Penceresini öne getirmek için bir önizlemeye tıklayın.",
+    "locked": "Çalışan profillerin canlı önizlemeleri Pro ve üstü planlara dahildir.",
+    "seePlans": "Planları gör",
+    "empty": "Çalışan profil yok",
+    "emptyBody": "Penceresini burada görmek için bir profil çalıştırın."
+  },
+  "whatsNew": {
+    "updated": "{{version}} sürümüne güncellendi",
+    "open": "Yenilikler",
+    "title": "{{version}} sürümündeki yenilikler"
+  },
+  "errorBoundary": {
+    "title": "Bir hata oluştu",
+    "description": "Owl'un bu bölümü bir hata nedeniyle durdu. Devam etmek için yeniden yükleyin. Hata günlükte.",
+    "reload": "Yeniden yükle",
+    "copyDetails": "Ayrıntıları kopyala"
+  },
+  "agentIntro": {
+    "notNow": "Şimdi değil",
+    "hide": "Gizle",
+    "done": "Tamam",
+    "offer": {
+      "title": "Ajanınızı deneyin",
+      "body": "Bu profilin kendi tarayıcısında bir insan gibi çalışır. Gerçek bir görev çalıştırın: proxy ile parmak izinin uyuştuğunu kontrol edin.",
+      "start": "Çalıştır"
+    },
+    "working": {
+      "title": "Ajan çalışıyor",
+      "body": "Bu, canlı penceresidir. Çalışmaya devam edebilirsiniz: Ajan sütunu gidişatı gösterir."
+    },
+    "result": {
+      "title": "Bulduğu sonuç",
+      "body": "İstediğiniz profillerde yeniden ya da bir zamanlamayla çalıştırmak için rutin olarak kaydedin."
+    },
+    "ended": {
+      "title": "Görev tamamlanmadı"
+    },
+    "saved": {
+      "title": "Rutin kaydedildi",
+      "body": "Tabloda profilleri seçip Ajan menüsünden çalıştırın ya da Ajan sayfasında bir zamanlama verin.",
+      "open": "Rutini aç"
+    }
+  },
+  "create": {
+    "tooltip": "Profil, grup, proxy veya VPN oluştur",
+    "kinds": {
+      "profile": "Profil",
+      "group": "Grup",
+      "proxy": "Proxy",
+      "vpn": "VPN"
+    },
+    "job": {
+      "title": "{{name}} oluşturuluyor",
+      "titleMany": "Profiller oluşturuluyor",
+      "waitTerms": "{{browser}} koşullarını kabul ettiğinizde profil oluşturulur.",
+      "working": "Profil ve parmak izi oluşturuluyor.",
+      "queued": "Önceki profiller bekleniyor.",
+      "stopping": "Durduruluyor…",
+      "created": "{{name}} oluşturuldu",
+      "stopped": "{{name}} oluşturulmadı",
+      "stoppedLate": "{{name}} zaten oluşturulmuştu, bu yüzden Çöp Kutusu'na taşındı",
+      "stoppedLateDeleted": "{{name}} zaten oluşturulmuştu, bu yüzden silindi",
+      "stoppedLateKept": "{{name}} zaten oluşturulmuştu ve silinemedi",
+      "downloadFailed": "Wayfern indirmesi durdu, bu yüzden {{name}} oluşturulmadı"
+    }
   }
 }

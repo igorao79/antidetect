@@ -1,5 +1,3 @@
-"use client";
-
 import { type RowSelectionState } from "@tanstack/react-table";
 import {
   type LegacyColumnDef as ColumnDef,
@@ -14,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,7 +24,6 @@ import {
   LuRefreshCw,
   LuTrash2,
 } from "react-icons/lu";
-import { CreateGroupDialog } from "@/components/create-group-dialog";
 import {
   DataTableActionBar,
   DataTableActionBarAction,
@@ -39,6 +37,7 @@ import {
   RowAction,
   RowActions,
   SyncCell,
+  SyncColumnHeader,
   type SyncStatus,
   TickingCount,
 } from "@/components/entity-page";
@@ -49,13 +48,8 @@ import {
   useEntityTableTools,
 } from "@/components/managed-data-table";
 import { ProfileUsageButton } from "@/components/profile-usage-button";
+import { RowReorderHandle, reorderStep } from "@/components/row-reorder";
 import { SortableColumnHeader } from "@/components/table-controls";
-import { GroupsScene } from "@/components/tips/scenes-essentials";
-import {
-  AnimatedTabs,
-  AnimatedTabsList,
-  AnimatedTabsTrigger,
-} from "@/components/ui/animated-tabs";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -70,10 +64,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useGroupOrder } from "@/hooks/use-group-order";
 import { useProfileReferences } from "@/hooks/use-profile-references";
 import { useEntityTrash } from "@/hooks/use-trash-events";
 import { parseBackendError, translateBackendError } from "@/lib/backend-errors";
 import { DONUT_CLOUD } from "@/lib/cloud-only-pages";
+import { stepRows } from "@/lib/table-views";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 import type { GroupWithCount, ProfileGroup } from "@/types";
 import { RippleButton } from "./ui/ripple";
@@ -82,6 +78,8 @@ interface GroupManagementDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onGroupManagementComplete: () => void;
+  /** Opens the New surface on its Group tab. */
+  onCreateGroup: () => void;
   subPage?: boolean;
   /** Drawn in place of the groups count, such as the profiles | groups switch. */
   headerTabs?: ReactNode;
@@ -91,6 +89,7 @@ export function GroupManagementDialog({
   isOpen,
   onClose,
   onGroupManagementComplete,
+  onCreateGroup,
   subPage,
   headerTabs,
 }: GroupManagementDialogProps) {
@@ -102,13 +101,14 @@ export function GroupManagementDialog({
   const [error, setError] = useState<string | null>(null);
 
   // Dialog states
-  const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [groupToDelete, setGroupToDelete] = useState<GroupWithCount | null>(
     null,
   );
   const [isDeleting, setIsDeleting] = useState(false);
   const [bookmarksDialogOpen, setBookmarksDialogOpen] = useState(false);
+  /** The bookmarks dialog edits every profile's set instead of a group's. */
+  const [bookmarksForAll, setBookmarksForAll] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<GroupWithCount | null>(
@@ -183,14 +183,6 @@ export function GroupManagementDialog({
     }
   }, [t]);
 
-  const handleGroupCreated = useCallback(
-    (_newGroup: ProfileGroup) => {
-      void loadGroups();
-      onGroupManagementComplete();
-    },
-    [loadGroups, onGroupManagementComplete],
-  );
-
   const handleGroupUpdated = useCallback(
     (_updatedGroup: ProfileGroup) => {
       void loadGroups();
@@ -263,6 +255,7 @@ export function GroupManagementDialog({
 
   const handleEditBookmarks = useCallback((group: GroupWithCount) => {
     setSelectedGroup(group);
+    setBookmarksForAll(false);
     setBookmarksDialogOpen(true);
   }, []);
 
@@ -304,6 +297,17 @@ export function GroupManagementDialog({
     }
   }, [isOpen, loadGroups]);
 
+  // One order with the group tabs on the Profiles page. A move rewrites the
+  // rows on screen, top to bottom.
+  const groupOrder = useGroupOrder(groups);
+  const shownRef = useRef<string[]>([]);
+  const moveGroups = groupOrder.move;
+  const reorderGroups = useCallback(
+    (ids: string[], target: string, after: boolean) =>
+      moveGroups(shownRef.current, ids, target, after),
+    [moveGroups],
+  );
+
   const columns = useMemo<ColumnDef<GroupWithCount>[]>(
     () => [
       { id: "select", size: 36, enableSorting: false },
@@ -317,20 +321,31 @@ export function GroupManagementDialog({
             label={t("common.labels.name")}
           />
         ),
-        cell: ({ row }) => (
-          <button
-            type="button"
-            className="flex max-w-full min-w-0 items-center gap-2 rounded-sm text-left font-medium hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            onClick={() => {
-              handleEditGroup(row.original);
-            }}
-          >
-            <LuFolder
-              aria-hidden="true"
-              className="size-4 shrink-0 text-muted-foreground"
+        cell: ({ row, table }) => (
+          <div className="-ml-1 flex max-w-full min-w-0 items-center gap-0.5">
+            <RowReorderHandle
+              title={t("tables.dragToReorder")}
+              ids={() =>
+                row.getIsSelected()
+                  ? table.getSelectedRowModel().rows.map((item) => item.id)
+                  : [row.id]
+              }
+              onDrop={reorderGroups}
             />
-            <span className="truncate">{row.original.name}</span>
-          </button>
+            <button
+              type="button"
+              className="flex max-w-full min-w-0 items-center gap-2 rounded-sm text-left font-medium hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => {
+                handleEditGroup(row.original);
+              }}
+            >
+              <LuFolder
+                aria-hidden="true"
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span className="truncate">{row.original.name}</span>
+            </button>
+          </div>
         ),
       },
       {
@@ -390,7 +405,7 @@ export function GroupManagementDialog({
         id: "sync",
         size: 80,
         enableSorting: false,
-        header: () => t("proxies.management.syncCol"),
+        header: () => <SyncColumnHeader />,
         cell: ({ row }) => {
           const group = row.original;
           return (
@@ -452,10 +467,16 @@ export function GroupManagementDialog({
       handleEditGroup,
       handleDeleteGroup,
       handleEditBookmarks,
+      reorderGroups,
     ],
   );
 
-  const tableTools = useEntityTableTools("groups", groups, setRowSelection);
+  const tableTools = useEntityTableTools(
+    "groups",
+    groupOrder.groups,
+    setRowSelection,
+    columns,
+  );
   const table = useReactTable({
     data: tableTools.filters.rows,
     columns: useMemo(() => configureEntityColumns(columns), [columns]),
@@ -473,6 +494,23 @@ export function GroupManagementDialog({
     getSortedRowModel: getSortedRowModel(),
     getRowId: (row) => row.id,
   });
+  shownRef.current = table.getRowModel().rows.map((row) => row.id);
+
+  /** Alt+Shift+Up or Down on a focused cell moves its row, or the selection. */
+  const handleReorderKey = (event: React.KeyboardEvent) => {
+    const step = reorderStep(event, "y");
+    const rowId = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-table-row]",
+    )?.dataset.tableRow;
+    if (!step || !rowId) return;
+    event.preventDefault();
+    const shown = shownRef.current;
+    const moving = rowSelection[rowId]
+      ? shown.filter((id) => rowSelection[id])
+      : [rowId];
+    const place = stepRows(shown, moving, step);
+    if (place) reorderGroups(moving, place.target, place.after);
+  };
 
   // A selected row that a search or filter hides is still selected: bulk
   // actions take the selection from the full list.
@@ -555,29 +593,31 @@ export function GroupManagementDialog({
           <div className="@container flex min-h-0 w-full flex-1 flex-col">
             <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-2">
               {headerTabs ?? (
-                <AnimatedTabs value="groups">
-                  <AnimatedTabsList>
-                    <AnimatedTabsTrigger value="groups" data-summary="groups">
-                      <span data-slot="group-summary-title">
-                        {t("groups.pageTitle")}
-                      </span>
-                      <TickingCount
-                        slot="group-summary-count"
-                        value={groups.length}
-                        className="text-xs"
-                      />
-                    </AnimatedTabsTrigger>
-                  </AnimatedTabsList>
-                </AnimatedTabs>
+                <p
+                  data-summary="groups"
+                  className="flex items-center gap-2 text-sm font-medium text-foreground"
+                >
+                  <span data-slot="group-summary-title">
+                    {t("groups.pageTitle")}
+                  </span>
+                  <TickingCount
+                    slot="group-summary-count"
+                    value={groups.length}
+                    className="text-xs text-muted-foreground"
+                  />
+                </p>
               )}
-              <PageAction
-                primary
-                icon={<LuPlus className="size-4" />}
-                label={t("groupManagement.newGroup")}
-                onClick={() => {
-                  setCreateDialogOpen(true);
-                }}
-              />
+              <div className="flex items-center gap-2">
+                <PageAction
+                  data-slot="every-profile-bookmarks"
+                  icon={<LuBookmark className="size-4" />}
+                  label={t("groupBookmarks.everyProfileAction")}
+                  onClick={() => {
+                    setBookmarksForAll(true);
+                    setBookmarksDialogOpen(true);
+                  }}
+                />
+              </div>
             </div>
 
             {error && (
@@ -597,32 +637,33 @@ export function GroupManagementDialog({
               </div>
             )}
 
-            <ManagedDataTable
-              table={table}
-              tools={tableTools}
-              loading={isLoading}
-              empty={
-                error ? undefined : (
-                  <EntityEmptyState
-                    entity="groups"
-                    scene={<GroupsScene />}
-                    title={t("entities.empty.groups.title")}
-                    description={t("entities.empty.groups.body")}
-                  >
-                    <RippleButton
-                      size="sm"
-                      className="gap-2"
-                      onClick={() => {
-                        setCreateDialogOpen(true);
-                      }}
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: keys from the focused cells below bubble here; the wrapper takes no focus */}
+            <div className="contents" onKeyDown={handleReorderKey}>
+              <ManagedDataTable
+                table={table}
+                tools={tableTools}
+                loading={isLoading}
+                empty={
+                  error ? undefined : (
+                    <EntityEmptyState
+                      entity="groups"
+                      icon={LuFolder}
+                      title={t("entities.empty.groups.title")}
+                      description={t("entities.empty.groups.body")}
                     >
-                      <LuPlus className="size-4" />
-                      {t("groupManagement.newGroup")}
-                    </RippleButton>
-                  </EntityEmptyState>
-                )
-              }
-            />
+                      <RippleButton
+                        size="sm"
+                        className="gap-2"
+                        onClick={onCreateGroup}
+                      >
+                        <LuPlus className="size-4" />
+                        {t("groupManagement.newGroup")}
+                      </RippleButton>
+                    </EntityEmptyState>
+                  )
+                }
+              />
+            </div>
           </div>
 
           {!subPage && (
@@ -676,14 +717,6 @@ export function GroupManagementDialog({
         isLoading={isBulkDeleting}
       />
 
-      <CreateGroupDialog
-        isOpen={createDialogOpen}
-        onClose={() => {
-          setCreateDialogOpen(false);
-        }}
-        onGroupCreated={handleGroupCreated}
-      />
-
       <EditGroupDialog
         isOpen={editDialogOpen}
         onClose={() => {
@@ -698,7 +731,7 @@ export function GroupManagementDialog({
         onClose={() => {
           setBookmarksDialogOpen(false);
         }}
-        groupId={selectedGroup?.id ?? null}
+        groupId={bookmarksForAll ? null : (selectedGroup?.id ?? null)}
         groupName={selectedGroup?.name ?? ""}
         onBookmarksSaved={() => {
           void loadGroups();

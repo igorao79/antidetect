@@ -10,6 +10,8 @@ extend-exclude = [
     # Upstream patches for the Flatpak's tray libraries, applied verbatim.
     # Camoufox fingerprint data (font names, device strings) copied verbatim.
     "src-tauri/src/camoufox/data/",
+    # Keys and ciphertext of the chat sync test vector, in base64url.
+    "src-tauri/src/agent_tasks/chat_sync/test-vector.json",
 ]
 
 [default.extend-words]

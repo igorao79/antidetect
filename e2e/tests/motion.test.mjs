@@ -5,7 +5,11 @@ import test from "node:test";
 import Color from "color";
 import en from "../../src/i18n/locales/en.json" with { type: "json" };
 import { withApp } from "../lib/app.mjs";
-import { extensionZipBase64 } from "../lib/fixtures.mjs";
+import {
+  extensionZipBase64,
+  TEST_BROWSER_VERSION,
+  TEST_IDENTITY_ID,
+} from "../lib/fixtures.mjs";
 
 const slot = (name) => `[data-slot="${name}"]`;
 const profileRow = (id) => `tr[data-profile-id="${id}"]`;
@@ -21,11 +25,11 @@ async function createProfile(app, name) {
   return app.invoke("create_browser_profile_new", {
     name,
     browserStr: "wayfern",
-    version: "150.0.7871.100",
+    version: TEST_BROWSER_VERSION,
     releaseType: "stable",
     proxyId: null,
     vpnId: null,
-    wayfernConfig: { fingerprint: "{}" },
+    wayfernConfig: { identity_id: TEST_IDENTITY_ID },
     groupId: null,
     ephemeral: false,
     dnsBlocklist: null,
@@ -133,122 +137,35 @@ async function assertContained(app, selector) {
   );
 }
 
-async function exampleStates(app) {
-  return app.execute(`return Object.fromEntries(
-    [...document.querySelectorAll('[data-slot="isolation-example-profile"]')].map((profile) =>
-      [profile.dataset.profileId, { signedIn: profile.dataset.signedIn, route: profile.dataset.route }])
-  );`);
-}
-
-async function assertExamples(app, expected) {
-  await app.waitFor(
-    async () => {
-      const actual = await exampleStates(app);
-      return (
-        Object.keys(actual).length === Object.keys(expected).length &&
-        Object.entries(expected).every(
-          ([id, profile]) =>
-            actual[id]?.signedIn === profile.signedIn &&
-            actual[id]?.route === profile.route,
-        )
-      );
-    },
-    {
-      description: `independent example state ${JSON.stringify(expected)}`,
-    },
-  );
-}
-
-const emptyExamples = {
-  research: { signedIn: "false", route: "direct" },
-  shopping: { signedIn: "false", route: "direct" },
-};
-
-async function exerciseIsolation(app) {
-  await waitForSelector(app, slot("profile-isolation-demo"));
-  const realProfiles = await app.invoke("list_browser_profiles");
-  await assertExamples(app, emptyExamples);
-  await app.clickSelector(slot("isolation-toggle-cookie"));
-  await assertExamples(app, {
-    ...emptyExamples,
-    research: { signedIn: "true", route: "direct" },
-  });
-  await app.clickSelector(slot("isolation-toggle-route"));
-  await assertExamples(app, {
-    ...emptyExamples,
-    research: { signedIn: "true", route: "proxy" },
-  });
-  await app.clickSelector(
-    `${slot("isolation-example-profile")}[data-profile-id="shopping"] ${slot("isolation-select-profile")}`,
-  );
-  await app.clickSelector(slot("isolation-toggle-cookie"));
-  await assertExamples(app, {
-    research: { signedIn: "true", route: "proxy" },
-    shopping: { signedIn: "true", route: "direct" },
-  });
-  await app.clickSelector(slot("isolation-toggle-route"));
-  await app.clickSelector(slot("isolation-toggle-cookie"));
-  await assertExamples(app, {
-    research: { signedIn: "true", route: "proxy" },
-    shopping: { signedIn: "false", route: "proxy" },
-  });
-
-  // Move focus with the real keyboard, then activate the currently focused
-  // route button. The example changes without waiting for a pointer animation.
-  await app.execute(
-    `document.querySelector('[data-slot="isolation-toggle-cookie"]').focus();`,
-  );
-  await tabForward(app);
-  assert.equal(
-    await app.execute(`return document.activeElement?.dataset.slot;`),
-    "isolation-toggle-route",
-  );
-  await activateFocusedByKeyboard(app);
-  await assertExamples(app, {
-    research: { signedIn: "true", route: "proxy" },
-    shopping: { signedIn: "false", route: "direct" },
-  });
-  await app.clickSelector(slot("isolation-reset"));
-  await assertExamples(app, emptyExamples);
-  assert.deepEqual(
-    await app.invoke("list_browser_profiles"),
-    realProfiles,
-    "the demonstration never mutates real profiles",
-  );
-}
-
-test("first-run profile cutaway is interactive, isolated, and readable at both window sizes", async () => {
+test("the welcome shows its recording whole on a tall window and drops it on a short one", async () => {
   await withApp(
     "motion-first-run",
     async (app) => {
       await app.waitForText(en.welcome.title);
       await resize(app, 1080, 900);
-      // The intro lists what the app does under its drawing.
-      assert.equal(
-        await app.visibleTextIncludes(en.welcome.features.items.cookies),
-        true,
-      );
-      assert.equal(
-        await app.execute(
-          `return document.querySelector('[data-slot="welcome-scene-panel"] [data-slot="welcome-scene"]')?.dataset.scene;`,
-        ),
-        "intro",
-      );
+      const clip = () =>
+        app.execute(`
+          const panel = document.querySelector('[data-slot="welcome-clip-panel"]');
+          if (!panel?.offsetParent) return null;
+          const rect = panel.getBoundingClientRect();
+          return { id: panel.querySelector('[data-slot="feature-clip"]')?.dataset.clip, ratio: rect.width / rect.height };
+        `);
+      const tall = await clip();
+      assert.equal(tall?.id, "welcome");
+      assert.ok(Math.abs(tall.ratio - 3) < 0.05, `uncropped: ${tall.ratio}`);
       await app.capture("onboarding-intro-wide");
-      await app.clickText(en.welcome.next, { roles: ["button"] });
-      await app.waitForText(en.isolationDemo.title);
-      await exerciseIsolation(app);
-      await app.capture("onboarding-isolation-wide");
-      await resize(app, 640, 480);
-      await assertContained(app, '[role="dialog"]');
-      await app.capture("onboarding-isolation-narrow");
+      for (const [width, height] of [
+        [880, 500],
+        [640, 400],
+      ]) {
+        await resize(app, width, height);
+        assert.equal(await clip(), null, `no clip at ${width}x${height}`);
+        await assertContained(app, '[role="dialog"]');
+      }
+      await app.capture("onboarding-intro-short");
       await app.clickText(en.welcome.next, { roles: ["button"] });
       await app.waitForText(en.welcome.license.title);
-      assert.equal(
-        await app.invoke("get_onboarding_completed"),
-        false,
-        "the example does not complete actual onboarding",
-      );
+      await assertContained(app, '[role="dialog"]');
     },
     { onboardingCompleted: false },
   );
@@ -281,9 +198,7 @@ test("paused CSS animations cannot retain dismissed selects or dropdowns", async
       await createProfile(app, "Motion popup Alpha");
       await createProfile(app, "Motion popup Beta");
       await app.clickSelector(`[aria-label="${en.rail.network}"]`);
-      await app.clickSelector(
-        `[aria-label="${en.proxies.management.newProxy}"]`,
-      );
+      await app.clickSelector('[data-slot="new-button"][data-kind="proxy"]');
       await app.waitFor(
         () =>
           app.execute(`
@@ -476,10 +391,23 @@ async function beginDrag(app, id) {
     app,
     `${slot("profile-drag-preview")}[data-phase="dragging"]`,
   );
-  const preview = await app.execute(`
+  // The preview takes the last pointer move on its next frame; a busy
+  // machine can be a frame or two behind.
+  const readPreview = () =>
+    app.execute(`
     const rect = document.querySelector('[data-slot="profile-drag-preview"]').getBoundingClientRect();
     return { left: rect.left, top: rect.top };
   `);
+  let preview = await readPreview();
+  const deadline = Date.now() + 2_000;
+  while (
+    Date.now() < deadline &&
+    (Math.abs(preview.left - start.left - 16) > 3 ||
+      Math.abs(preview.top - start.top - 10) > 3)
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    preview = await readPreview();
+  }
   assert.ok(
     Math.abs(preview.left - start.left - 16) <= 3,
     "drag preserves the horizontal grab offset",
@@ -585,7 +513,7 @@ test("synchronizer rehearsal targets selected profiles and waits for actual comm
       try {
         await app.clickSelector(inspectTrigger(leader.id));
         await app.clickSelector(
-          `${slot("profile-info-section")}[data-section="automation"]`,
+          `${slot("profile-info-section")}[data-section="launch"]`,
         );
         await app.waitFor(
           () =>
@@ -1054,27 +982,38 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
           },
         );
         // The picker renders its HSL input separately from its effect-driven
-        // onColorChange. The controlled swatch is the color committed on close.
-        const chosenColor = Color(
-          await app.waitFor(
-            () =>
-              app.execute(
-                `
+        // onColorChange, and each step of the drag reaches the swatch a few
+        // renders later, so the first new swatch color is not yet the final
+        // selection.
+        await app.waitFor(
+          () =>
+            app.execute(
+              `
               const color = getComputedStyle(document.querySelector(arguments[0])).backgroundColor;
               const before = document.createElement('span').style;
               before.backgroundColor = arguments[1];
-              return color !== before.backgroundColor ? color : null;
+              return color !== before.backgroundColor;
             `,
-                [colorTrigger, colorBefore],
-              ),
-            {
-              description:
-                "selected color reaches the controlled profile swatch",
-            },
-          ),
-        ).hex();
+              [colorTrigger, colorBefore],
+            ),
+          {
+            description: "selected color reaches the controlled profile swatch",
+          },
+        );
         await app.clickSelector(colorTrigger);
         await waitForSelector(app, slot("popover-content"), false);
+        // With the picker gone, the swatch shows the color committed on close.
+        const chosenColor = Color(
+          await app.execute(
+            "return getComputedStyle(document.querySelector(arguments[0])).backgroundColor;",
+            [colorTrigger],
+          ),
+        ).hex();
+        assert.notEqual(
+          chosenColor.toLowerCase(),
+          Color(colorBefore).hex().toLowerCase(),
+          "the swatch keeps the selected color after the popup closes",
+        );
         await app.waitFor(
           async () =>
             (await app.invoke("list_browser_profiles"))
@@ -1095,7 +1034,7 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
       await resize(app, 1480, 900);
       await waitForSelector(app, slot("profile-inspector"));
       await app.clickSelector(
-        `${slot("profile-info-section")}[data-section="automation"]`,
+        `${slot("profile-info-section")}[data-section="launch"]`,
       );
       const draft = "https://example.com/inspector-draft";
       await app.fillSelector(slot("profile-launch-hook-input"), draft);
@@ -1106,7 +1045,7 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
       await waitForSelector(app, slot("profile-inspector"), false);
       await waitForSelector(
         app,
-        `${slot("profile-info-content")}[data-profile-id="${second}"][data-section="automation"]`,
+        `${slot("profile-info-content")}[data-profile-id="${second}"][data-section="launch"]`,
       );
       assert.deepEqual(
         await app.execute(`
@@ -1297,7 +1236,7 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
   );
 });
 
-test("settings save a RAM-only edit, preserve location, and expose review and discard", async () => {
+test("settings save a RAM-only edit at once and keep the search", async () => {
   await withApp("motion-settings-feedback", async (app) => {
     await resize(app, 1000, 720);
     await app.clickSelector(`[aria-label="${en.rail.settings}"]`);
@@ -1310,59 +1249,26 @@ test("settings save a RAM-only edit, preserve location, and expose review and di
       ["advanced"],
     );
     const initial = await app.invoke("get_app_settings");
-    const selector = "#keep-decrypted-profiles-in-ram";
-    await app.clickSelector(selector);
-    await app.clickSelector(slot("settings-review"));
-    await app.waitFor(
-      () =>
-        app.execute(
-          `return document.querySelector(arguments[0])?.textContent.includes(arguments[1]);`,
-          [
-            slot("settings-review-list"),
-            en.settings.keepDecryptedProfilesInRam,
-          ],
-        ),
-      { description: "the review list names the RAM change" },
-    );
-    await app.capture("review-ram-change");
-    await app.pressShortcut({ key: "\uE00C" });
-    await waitForSelector(app, slot("settings-review-list"), false);
-    await app.clickSelector(slot("settings-discard"));
-    assert.equal(
-      await app.execute(
-        `return document.querySelector(arguments[0]).getAttribute("data-state") === "checked";`,
-        [selector],
-      ),
-      Boolean(initial.keep_decrypted_profiles_in_ram),
-    );
-    await app.clickSelector(selector);
-    await app.clickText(en.common.buttons.saveSettings, { roles: ["button"] });
+    await app.clickSelector("#keep-decrypted-profiles-in-ram");
     await app.waitFor(
       async () =>
         (await app.invoke("get_app_settings"))
           .keep_decrypted_profiles_in_ram !==
         Boolean(initial.keep_decrypted_profiles_in_ram),
-      { description: "RAM preference persisted" },
+      { description: "RAM preference saved without a save button" },
     );
-    await waitForSelector(app, slot("settings-search"));
     assert.equal(
       await app.execute(`return document.querySelector(arguments[0]).value;`, [
         slot("settings-search"),
       ]),
       "decrypted",
     );
-    await app.waitFor(() => app.visibleTextIncludes(en.common.buttons.saved), {
-      description: "inline save confirmation",
-    });
+    assert.equal(
+      await app.visibleTextIncludes(en.appFeedback.saveFailed),
+      false,
+    );
     await resize(app, 780, 580);
     await app.capture("settings-small-saved");
-    assert.equal(
-      await app.execute(
-        `const el = [...document.querySelectorAll("button")].find(button => button.textContent.trim() === arguments[0]); const r = el.getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth && r.top >= 0;`,
-        [en.common.buttons.saveSettings],
-      ),
-      true,
-    );
 
     await app.pressShortcut({ ...modifier, key: "/" });
     await waitForSelector(app, slot("shortcuts-search"));
@@ -1424,8 +1330,13 @@ test("settings save a RAM-only edit, preserve location, and expose review and di
 
 test("settings sections stay on one row that scrolls, drags, and follows the page", async () => {
   await withApp("motion-settings-nav", async (app) => {
-    await resize(app, 780, 580);
+    await resize(app, 640, 580);
     await app.clickSelector(`[aria-label="${en.rail.settings}"]`);
+    // The sections fit the minimum window at 100 %; the largest interface
+    // size makes the row overflow.
+    await app.clickSelector(
+      `${slot("settings-interface-size-option")}[data-value="150"]`,
+    );
     const strip = slot("settings-nav");
     const scroller = slot("settings-scroller");
     await waitForSelector(app, strip);
@@ -1454,6 +1365,11 @@ test("settings sections stay on one row that scrolls, drags, and follows the pag
         scroller,
       ]);
 
+    // The strip sets its fades from a ResizeObserver, a frame after the size
+    // change lays the row out again.
+    await app.waitFor(async () => (await layout()).fadeRight === "true", {
+      description: "the row's right fade after the size change",
+    });
     const start = await layout();
     assert.equal(start.rows, 1, "section badges never wrap");
     assert.ok(start.overflow > 0, "a narrow window overflows the row");
@@ -1521,7 +1437,7 @@ test("settings sections stay on one row that scrolls, drags, and follows the pag
       description: "the privacy badge is active after a click",
     });
     assert.equal(
-      await app.visibleTextIncludes(en.settings.privacy.requireRoute),
+      await app.visibleTextIncludes(en.settings.privacy.recordSites),
       true,
     );
     await app.capture("settings-privacy");
@@ -1580,8 +1496,8 @@ test("profile notes save through the inspector and real launch failures retain a
         )?.note === "Remember the launch context",
       { description: "note saved" },
     );
-    // A profile bound to another OS is rejected before starting any process.
-    // Wayfern profiles run on every OS, so the bound one is another browser's.
+    // A profile of another browser bound to another OS is rejected before
+    // starting any process.
     const otherOs = process.platform === "darwin" ? "linux" : "macos";
     await app.invokeError("launch_browser_profile", {
       profile: { ...profile, browser: "camoufox", host_os: otherOs },
@@ -2063,7 +1979,7 @@ test(
         if (command === "import_browser_profiles") {
           const body = JSON.parse(init.body);
           window.__donutImportBatches.push(body.items.map(item => item.source_path));
-          body.wayfernConfig = { fingerprint: "{}" };
+          body.wayfernConfig = { identity_id: ${JSON.stringify(TEST_IDENTITY_ID)} };
           return window.__donutImportFetch.call(this, input, { ...init, body: JSON.stringify(body) });
         }
         return window.__donutImportFetch.apply(this, arguments);
@@ -2318,10 +2234,9 @@ test("About shows diagnostics and hides a donut lab that takes bites inside the 
 });
 
 test("the Wayfern terms gate lifts when the backend announces acceptance", async () => {
-  // No Wayfern binary in this suite, so the marker is written the way the
-  // binary writes it and the backend's announcement is replayed. The dialog
-  // must close on that event alone: a REST or automation acceptance never
-  // presses the dialog's own button.
+  // The stand-in Wayfern takes the acceptance the backend sends, as REST and
+  // automation sessions do. The dialog must close on the backend's
+  // announcement alone: those acceptances never press the dialog's own button.
   await withApp(
     "motion-terms-gate",
     async (app) => {
@@ -2334,13 +2249,8 @@ test("the Wayfern terms gate lifts when the backend announces acceptance", async
         description: "the Wayfern terms dialog before acceptance",
       });
       await app.capture("terms-gate-closed");
-      await mkdir(path.dirname(app.wayfernTermsFile), { recursive: true });
-      await writeFile(
-        app.wayfernTermsFile,
-        `${Math.floor(Date.now() / 1000)}\n`,
-      );
+      await app.invoke("accept_wayfern_terms");
       assert.equal(await app.invoke("check_wayfern_terms_accepted"), true);
-      await emit(app, "wayfern-terms-accepted", null);
       await app.waitFor(async () => !(await termsDialogVisible()), {
         description: "the Wayfern terms dialog to close on the event",
       });

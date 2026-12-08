@@ -1,5 +1,3 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
@@ -39,6 +37,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCloudAuth } from "@/hooks/use-cloud-auth";
 import { translateBackendError } from "@/lib/backend-errors";
 import { getEntitlements } from "@/lib/entitlements";
+import { formatLanguageList, parseLanguageList } from "@/lib/language-list";
 import type {
   PersonaField,
   WayfernConfig,
@@ -62,7 +61,7 @@ function SessionRestoreOption({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="space-y-3 rounded-lg bg-foreground/4 p-4">
+    <div className="space-y-3 rounded-lg bg-foreground/5 p-4">
       <div className="flex items-center gap-x-2">
         <Checkbox
           id="restore-session"
@@ -84,9 +83,9 @@ function SessionRestoreOption({
 }
 
 /**
- * The person this profile presents when a site asks for one. Every value is
- * derived from the profile's own seed, so it is the same on every launch and
- * different for every profile; editing one field leaves the rest derived.
+ * The person this profile presents when a site asks for one. It is the same
+ * on every launch and different for every profile; editing one field keeps
+ * the others.
  */
 function PersonaEditor({
   profileId,
@@ -190,7 +189,7 @@ interface WayfernConfigFormProps {
   profileVersion?: string;
   profileBrowser?: string;
   /// The saved profile whose persona is edited here. Absent while a profile is
-  /// being created: there is no seed yet, so there is no person to show.
+  /// being created: there is no person to show yet.
   profileId?: string;
   /// The OS a fingerprint without an explicit `os` describes: the machine that
   /// created the saved profile. It stays the profile's claim on every
@@ -257,8 +256,7 @@ const isFingerprintEditingDisabled = (config: WayfernConfig): boolean => {
   return config.randomize_fingerprint_on_launch === true;
 };
 
-/** What `generate_sample_fingerprint` returns. Identity fields are null on a
- * browser version that predates the Wayfern identity API. */
+/** What `generate_sample_fingerprint` returns. */
 interface GeneratedFingerprint {
   fingerprint: string;
   identity_id: string | null;
@@ -305,8 +303,8 @@ export function WayfernConfigForm({
   const [currentOS] = useState<WayfernOS>(getCurrentOS);
   const [isGeneratingFingerprint, setIsGeneratingFingerprint] = useState(false);
   const [isRegenerateConfirmOpen, setIsRegenerateConfirmOpen] = useState(false);
-  // The device an identity-backed profile presents, read from the browser,
-  // and the identity it was read for. Shown, never stored.
+  // The device the profile presents, read from the browser, and the identity
+  // it was read for. Shown, never stored.
   const [device, setDevice] = useState<{
     identityId: string;
     fields: WayfernFingerprintConfig;
@@ -319,6 +317,10 @@ export function WayfernConfigForm({
   } | null>(null);
   const [deviceAttempt, setDeviceAttempt] = useState(0);
   const ownEditRef = useRef<{ json: string | undefined } | null>(null);
+  // The languages text while the field has focus. Most keystrokes of an edit
+  // leave a list that does not parse yet, so the field shows what was typed and
+  // stores only complete lists.
+  const [languagesDraft, setLanguagesDraft] = useState<string | null>(null);
 
   const handleGenerateFingerprint = async () => {
     if (!profileVersion) return;
@@ -336,10 +338,8 @@ export function WayfernConfigForm({
           configJson,
         },
       );
-      // An identity-backed profile stores the id, its location and the user's
-      // edits, never the device: the device is derived from the id at launch,
-      // so nothing worth copying is ever written to disk. A legacy browser
-      // without the identity API still stores the payload.
+      // The profile stores the identity id, its location and the user's
+      // edits, never the device.
       onConfigChange("identity_id", result.identity_id ?? undefined);
       onConfigChange("location", result.location ?? undefined);
       onConfigChange(
@@ -399,9 +399,8 @@ export function WayfernConfigForm({
     onConfigChange,
   ]);
 
-  // What the form edits: the override map for an identity-backed profile
-  // (only the user's own edits exist on disk), the whole payload for a legacy
-  // one.
+  // What the form edits: the user's own edits when the profile has an
+  // identity id, otherwise the whole stored payload.
   const editedJson = config.identity_id
     ? config.identity_overrides
     : config.fingerprint;
@@ -501,8 +500,8 @@ export function WayfernConfigForm({
 
     try {
       if (config.identity_id) {
-        // Only the user's edits are stored. A value equal to the device the
-        // identity presents is not an edit.
+        // Only the user's edits are stored. A value equal to the shown device
+        // is not an edit.
         const edits: Record<string, unknown> = config.identity_overrides
           ? JSON.parse(config.identity_overrides)
           : {};
@@ -541,10 +540,9 @@ export function WayfernConfigForm({
 
   const isEditingDisabled = isFingerprintEditingDisabled(config) || readOnly;
 
-  /** For an identity-backed profile these fields have no stored value to show,
-   * and editing them by hand produces an inconsistent device. Hidden rather
-   * than rendered blank-and-disabled, because a blank box reads as data loss
-   * whereas their absence is the truth. */
+  /** A profile with an identity id has no stored value for these fields, and
+   * editing them by hand makes an inconsistent device. They are hidden, not
+   * shown blank, because a blank box reads as data loss. */
   const isIdentityDerived = config.identity_id != null;
 
   const generateButton = profileVersion && (!isCreating || crossOsUnlocked) && (
@@ -598,18 +596,11 @@ export function WayfernConfigForm({
               })}
             </SelectContent>
           </Select>
-          {selectedOS !== currentOS && crossOsUnlocked && (
-            <Alert className="mt-2">
-              <AlertDescription>
-                {t("fingerprint.crossOsWarning")}
-              </AlertDescription>
-            </Alert>
-          )}
         </div>
       )}
 
       {/* Randomize Fingerprint Option */}
-      <div className="space-y-3 rounded-lg bg-foreground/4 p-4">
+      <div className="space-y-3 rounded-lg bg-foreground/5 p-4">
         <div className="flex items-center gap-x-2">
           <Checkbox
             id="randomize-fingerprint"
@@ -769,7 +760,7 @@ export function WayfernConfigForm({
             data-slot="fingerprint-device-state"
             data-state={deviceError ? "failed" : "loading"}
             role={deviceError ? "alert" : "status"}
-            className="flex items-center gap-3 rounded-lg bg-foreground/4 px-4 py-3 text-sm"
+            className="flex items-center gap-3 rounded-lg bg-foreground/5 px-4 py-3 text-sm"
           >
             {deviceError ? (
               <>
@@ -1236,24 +1227,17 @@ export function WayfernConfigForm({
                 <Input
                   id="languages"
                   value={
-                    Array.isArray(fingerprintConfig.languages)
-                      ? JSON.stringify(fingerprintConfig.languages)
-                      : ""
+                    languagesDraft ??
+                    formatLanguageList(fingerprintConfig.languages)
                   }
                   onChange={(e) => {
-                    if (!e.target.value) {
-                      updateFingerprintConfig("languages", undefined);
-                      return;
-                    }
-                    try {
-                      const parsed = JSON.parse(e.target.value);
-                      if (Array.isArray(parsed)) {
-                        updateFingerprintConfig("languages", parsed);
-                      }
-                    } catch {
-                      // Invalid JSON, keep current value
+                    setLanguagesDraft(e.target.value);
+                    const languages = parseLanguageList(e.target.value);
+                    if (languages) {
+                      updateFingerprintConfig("languages", languages);
                     }
                   }}
+                  onBlur={() => setLanguagesDraft(null)}
                   placeholder='["en-US", "en"]'
                 />
               </div>
@@ -1764,17 +1748,10 @@ export function WayfernConfigForm({
                     })}
                   </SelectContent>
                 </Select>
-                {selectedOS !== currentOS && crossOsUnlocked && (
-                  <Alert className="mt-2">
-                    <AlertDescription>
-                      {t("fingerprint.crossOsLimitations")}
-                    </AlertDescription>
-                  </Alert>
-                )}
               </div>
 
               {/* Randomize Fingerprint Option */}
-              <div className="space-y-3 rounded-lg bg-foreground/4 p-4">
+              <div className="space-y-3 rounded-lg bg-foreground/5 p-4">
                 <div className="flex items-center gap-x-2">
                   <Checkbox
                     id="randomize-fingerprint-auto"

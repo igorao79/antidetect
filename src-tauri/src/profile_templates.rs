@@ -277,7 +277,7 @@ impl TemplateSettings {
     let camoufox = browser.as_deref() == Some("camoufox");
     let mut wayfern_config = self.wayfern_config.map(portable).filter(|_| !camoufox);
     if let Some(config) = wayfern_config.as_mut() {
-      config.launch_args = config.checked_launch_args().await?;
+      config.launch_args = crate::wayfern_manager::checked_launch_args(&config.launch_args).await?;
     }
     let camoufox_config = self
       .camoufox_config
@@ -631,26 +631,6 @@ pub async fn create_profiles(
     if BULK_CANCEL.load(Ordering::SeqCst) {
       cancelled = true;
       break;
-    }
-    // A batch stops at the hourly allowance on every plan. One profile past
-    // a free allowance is a warning; a batch past it gets generation
-    // blocked upstream. The allowance counts the fingerprints Donut makes for
-    // Wayfern; Camoufox makes its own (fork).
-    if !camoufox {
-      let allowance = crate::profile_generation_limiter::get_profile_creation_allowance().await;
-      if let Some(retry_after) = allowance.retry_after_secs {
-        error = Some(
-          serde_json::json!({
-            "code": "PROFILE_GENERATION_LIMIT_REACHED",
-            "params": {
-              "limit": allowance.per_hour.to_string(),
-              "retryAfterSeconds": retry_after.to_string(),
-            }
-          })
-          .to_string(),
-        );
-        break;
-      }
     }
     let made = manager
       .create_profile_with_group(

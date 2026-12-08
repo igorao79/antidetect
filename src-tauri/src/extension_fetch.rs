@@ -69,6 +69,8 @@ pub struct FetchedExtension {
   /// True when the input named a store page (Chrome Web Store or Firefox
   /// Add-ons) rather than a link the user typed in full.
   pub from_web_store: bool,
+  /// The store id, so the extension can update from the store later.
+  pub web_store_id: Option<String>,
 }
 
 /// A Chrome extension id is 32 characters drawn from `a`-`p`: the store
@@ -581,6 +583,10 @@ pub async fn fetch_extension(input: &str) -> Result<FetchedExtension, String> {
     description,
     source_url,
     from_web_store,
+    web_store_id: match source {
+      ExtensionSource::WebStore(id) => Some(id),
+      ExtensionSource::FirefoxAddon(_) | ExtensionSource::Direct(_) => None,
+    },
   })
 }
 

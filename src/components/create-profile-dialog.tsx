@@ -1,18 +1,18 @@
-"use client";
-
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { motion } from "motion/react";
 import type * as React from "react";
 import {
+  type SetStateAction,
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { FaChrome, FaFirefox } from "react-icons/fa";
 import {
@@ -29,17 +29,16 @@ import {
   LuLock,
   LuLockOpen,
   LuMinus,
+  LuMonitor,
   LuPlus,
   LuShieldCheck,
   LuTrash2,
-  LuTriangleAlert,
-  LuX,
 } from "react-icons/lu";
+import { nextProfileName } from "@/components/create-profile-wait";
 import { DnsServerField } from "@/components/dns-server-field";
 import { EphemeralStorageNotice } from "@/components/ephemeral-storage-notice";
 import { GenerateProxyCommandItem } from "@/components/generate-proxy-command-item";
-import { LoadingButton } from "@/components/loading-button";
-import { ProfileGlyph } from "@/components/profile-glyph";
+import type { ProfileCreateJob } from "@/components/profile-create-jobs";
 import {
   checkHighlightedProxy,
   ProxyChoiceLabel,
@@ -62,14 +61,7 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { DialogFooter } from "@/components/ui/dialog";
 import { SoftFields } from "@/components/ui/field-variant";
 import { FOCUS_RING } from "@/components/ui/focus-ring";
 import { Input } from "@/components/ui/input";
@@ -103,22 +95,22 @@ import { useEntityTrash } from "@/hooks/use-trash-events";
 import { useVpnEvents } from "@/hooks/use-vpn-events";
 import { translateBackendError } from "@/lib/backend-errors";
 import { getOSDisplayName, getOSIcon } from "@/lib/browser-utils";
+import { clearCreateDraft, useCreateDraft } from "@/lib/create-drafts";
 import { DNS_BLOCKLIST_LEVELS } from "@/lib/dns-blocklist-levels";
 import { extensionGroupFitsEngine } from "@/lib/extension-compat";
+import { linesFromText } from "@/lib/lines";
 import { MOTION_DURATION, MOTION_EASE_OUT, MOTION_SPRING } from "@/lib/motion";
 import { orderProxyChoices } from "@/lib/proxy-choices";
-import { startPagesFromText } from "@/lib/start-pages";
-import { notifySystem } from "@/lib/system-notify";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 import { cn } from "@/lib/utils";
 import type {
   BrowserReleaseTypes,
-  BulkCreateResult,
   CamoufoxConfig,
   CamoufoxOS,
   Extension,
   ExtensionGroup,
   ProfileTemplate,
+  ScreenSize,
   StoredProxy,
   TemplateSettings,
   WayfernConfig,
@@ -131,6 +123,10 @@ const MAX_BULK_CREATE = 100;
 
 const OS_OPTIONS: WayfernOS[] = ["windows", "macos", "linux", "android", "ios"];
 const CAMOUFOX_OS_OPTIONS: CamoufoxOS[] = ["windows", "macos", "linux"];
+/** The claims whose screen can be chosen; a phone's screen follows its model. */
+const SCREEN_CHOICE_OS: WayfernOS[] = ["windows", "macos", "linux"];
+/** More screens than this get a search field. */
+const SCREEN_SEARCH_FROM = 8;
 
 const getCurrentOS = (): WayfernOS => {
   if (typeof navigator === "undefined") return "linux";
@@ -164,39 +160,83 @@ const defaultWayfernConfig = (): WayfernConfig => ({
     typeof window === "undefined" ? undefined : window.screen.height,
 });
 
-interface CreateProfileDialogProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onCreateProfile: (profileData: {
-    name: string;
-    browserStr: ProfileEngine;
-    version: string;
-    releaseType: string;
-    proxyId?: string;
-    vpnId?: string;
-    camoufoxConfig?: CamoufoxConfig;
-    wayfernConfig?: WayfernConfig;
-    /** `null`: the person picked "No group". */
-    groupId?: string | null;
-    extensionGroupId?: string;
-    ephemeral?: boolean;
-    dnsBlocklist?: string;
-    dnsServer?: string;
-    startUrls?: string[];
-    launchHook?: string;
-    password?: string;
-  }) => Promise<void>;
-  selectedGroupId?: string;
-  crossOsUnlocked?: boolean;
+/** What was typed into the profile form: the session's draft. */
+interface ProfileDraft {
+  profileName: string;
+  /** The "Profile N" the name started as; while unchanged it follows the list. */
+  prefilledName: string;
+  advancedOpen: boolean;
+  selectedProxyId?: string;
+  /** `undefined`: the group the list shows; `null`: no group. */
+  destinationGroupId?: string | null;
+  dnsBlocklist: string;
+  dnsServer: string;
+  startPages: string;
+  launchHook: string;
+  /** Camoufox is the default: it is free, Wayfern needs a subscription. */
+  engine: ProfileEngine;
+  camoufoxConfig: CamoufoxConfig;
+  wayfernConfig: WayfernConfig;
+  ephemeral: boolean;
+  appliedTemplate: ProfileTemplate | null;
+  count: number;
+  enablePassword: boolean;
+  password: string;
+  passwordConfirm: string;
+  selectedExtensionGroupId?: string;
 }
 
-export function CreateProfileDialog({
-  isOpen,
-  onClose,
-  onCreateProfile,
+const emptyProfileDraft = (name: string): ProfileDraft => ({
+  profileName: name,
+  prefilledName: name,
+  advancedOpen: false,
+  dnsBlocklist: "",
+  dnsServer: "",
+  startPages: "",
+  launchHook: "",
+  engine: "camoufox",
+  camoufoxConfig: defaultCamoufoxConfig(),
+  wayfernConfig: defaultWayfernConfig(),
+  ephemeral: false,
+  appliedTemplate: null,
+  count: 1,
+  enablePassword: false,
+  password: "",
+  passwordConfirm: "",
+});
+
+interface CreateProfileFormProps {
+  /** Closes the New surface; the draft stays. */
+  onDone: () => void;
+  /** Cancel: drops the draft and closes. */
+  onCancel: () => void;
+  /** Hands a create to the runner, which waits and reports in a toast. */
+  onSubmit: (job: ProfileCreateJob) => void;
+  /** Where the template picker goes: the New surface's header. */
+  actionsSlot: HTMLElement | null;
+  /** The profile tab is the one shown. */
+  active: boolean;
+  selectedGroupId?: string;
+  crossOsUnlocked?: boolean;
+  /** Names already taken, for the "Profile N" the name field starts with. */
+  profileNames?: readonly string[];
+}
+
+/**
+ * The new-profile form without a dialog; the New surface shows it. Create
+ * hands the profile to the runner and closes at once: a wait for the
+ * browser or the backend goes on in a toast.
+ */
+export function CreateProfileForm({
+  onDone,
+  onCancel,
+  onSubmit,
+  actionsSlot,
+  active,
   selectedGroupId,
   crossOsUnlocked = false,
-}: CreateProfileDialogProps) {
+  profileNames = [],
+}: CreateProfileFormProps) {
   const { t } = useTranslation();
   const proxyListboxId = useId();
   const proxyLabelId = useId();
@@ -208,40 +248,94 @@ export function CreateProfileDialog({
   const motionAllowed = useMotionAllowed();
   const groupListboxId = useId();
   const groupValueId = useId();
-  const [profileName, setProfileName] = useState("");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [selectedProxyId, setSelectedProxyId] = useState<string>();
-  // What the proxy form created while this dialog was open. The shared proxy
-  // list reloads on its change event a moment later; until then this is how
-  // the pill and the route list can already show the new proxy.
-  const [createdProxy, setCreatedProxy] = useState<StoredProxy>();
+  // The name starts as the next free "Profile N", selected, so typing
+  // replaces it and Create works at once. Until changed it follows the list.
+  const freshName = useMemo(
+    () =>
+      nextProfileName(profileNames, (n) =>
+        t("createProfile.defaultName", { n }),
+      ),
+    [profileNames, t],
+  );
+  const [draft, setDraft] = useCreateDraft<ProfileDraft>("profile", () =>
+    emptyProfileDraft(freshName),
+  );
+  const set = useMemo(() => {
+    const field =
+      <K extends keyof ProfileDraft>(key: K) =>
+      (next: SetStateAction<ProfileDraft[K]>) =>
+        setDraft((previous) => {
+          const value =
+            typeof next === "function"
+              ? (next as (value: ProfileDraft[K]) => ProfileDraft[K])(
+                  previous[key],
+                )
+              : next;
+          return Object.is(value, previous[key])
+            ? previous
+            : { ...previous, [key]: value };
+        });
+    return {
+      profileName: field("profileName"),
+      advancedOpen: field("advancedOpen"),
+      selectedProxyId: field("selectedProxyId"),
+      destinationGroupId: field("destinationGroupId"),
+      dnsBlocklist: field("dnsBlocklist"),
+      dnsServer: field("dnsServer"),
+      startPages: field("startPages"),
+      launchHook: field("launchHook"),
+      engine: field("engine"),
+      camoufoxConfig: field("camoufoxConfig"),
+      wayfernConfig: field("wayfernConfig"),
+      ephemeral: field("ephemeral"),
+      appliedTemplate: field("appliedTemplate"),
+      count: field("count"),
+      enablePassword: field("enablePassword"),
+      password: field("password"),
+      passwordConfirm: field("passwordConfirm"),
+      selectedExtensionGroupId: field("selectedExtensionGroupId"),
+    };
+  }, [setDraft]);
+  const profileName =
+    draft.profileName === draft.prefilledName ? freshName : draft.profileName;
+  const setProfileName = set.profileName;
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const advancedOpen = draft.advancedOpen;
+  const setAdvancedOpen = set.advancedOpen;
+  const selectedProxyId = draft.selectedProxyId;
+  const setSelectedProxyId = set.selectedProxyId;
   const [proxyPopoverOpen, setProxyPopoverOpen] = useState(false);
   const [morePopoverOpen, setMorePopoverOpen] = useState(false);
   // Where the new profiles go: the group the list shows, until changed.
-  const [destinationGroupId, setDestinationGroupId] = useState<string | null>(
-    null,
-  );
+  const destinationGroupId =
+    draft.destinationGroupId === undefined
+      ? groupFromFilter(selectedGroupId)
+      : draft.destinationGroupId;
+  const setDestinationGroupId = set.destinationGroupId;
   const [osPopoverOpen, setOsPopoverOpen] = useState(false);
   const [showProxyForm, setShowProxyForm] = useState(false);
   const [showProxyGenerator, setShowProxyGenerator] = useState(false);
-  const [dnsBlocklist, setDnsBlocklist] = useState("");
-  const [dnsServer, setDnsServer] = useState("");
+  // What the proxy form created while this form was open. The shared proxy
+  // list reloads on its change event a moment later; until then this is how
+  // the pill and the route list can already show the new proxy.
+  const [createdProxy, setCreatedProxy] = useState<StoredProxy>();
+  const { dnsBlocklist, dnsServer, startPages, launchHook } = draft;
+  const setDnsBlocklist = set.dnsBlocklist;
+  const setDnsServer = set.dnsServer;
   const [dnsServerValid, setDnsServerValid] = useState(true);
-  const [startPages, setStartPages] = useState("");
-  const [launchHook, setLaunchHook] = useState("");
-  // Camoufox is the default: it is free, while Wayfern needs a subscription.
-  const [engine, setEngine] = useState<ProfileEngine>("camoufox");
+  const setStartPages = set.startPages;
+  const setLaunchHook = set.launchHook;
+  const engine = draft.engine;
+  const setEngine = set.engine;
   const engineLabel = ENGINE_LABELS[engine];
-  const [camoufoxConfig, setCamoufoxConfig] = useState<CamoufoxConfig>(
-    defaultCamoufoxConfig,
-  );
-  const [wayfernConfig, setWayfernConfig] =
-    useState<WayfernConfig>(defaultWayfernConfig);
+  const camoufoxConfig = draft.camoufoxConfig;
+  const setCamoufoxConfig = set.camoufoxConfig;
+  const wayfernConfig = draft.wayfernConfig;
+  const setWayfernConfig = set.wayfernConfig;
   // Wayfern takes its fingerprints from a Donut account, which this fork does
   // not have, so it is offered only where a build is already installed.
   const [wayfernOffered, setWayfernOffered] = useState(false);
   useEffect(() => {
-    if (!isOpen) return;
     void invoke<string[]>("get_supported_browsers")
       .then((browsers) => {
         setWayfernOffered(browsers.includes("wayfern"));
@@ -249,19 +343,16 @@ export function CreateProfileDialog({
       .catch((err: unknown) => {
         console.error("Failed to read the supported engines:", err);
       });
-  }, [isOpen]);
-  const [isCreating, setIsCreating] = useState(false);
-  const [ephemeral, setEphemeral] = useState(false);
+  }, []);
+  const ephemeral = draft.ephemeral;
+  const setEphemeral = set.ephemeral;
   const templates = useProfileTemplates();
   const { request: requestTemplateTrash, remove: removeTemplates } =
     useEntityTrash("template");
-  const [appliedTemplate, setAppliedTemplate] =
-    useState<ProfileTemplate | null>(null);
-  const [count, setCount] = useState(1);
-  const [progress, setProgress] = useState<{
-    done: number;
-    total: number;
-  } | null>(null);
+  const appliedTemplate = draft.appliedTemplate;
+  const setAppliedTemplate = set.appliedTemplate;
+  const count = draft.count;
+  const setCount = set.count;
   const [generationAllowance, setAllowance] =
     useState<ProfileCreationAllowance | null>(null);
   // The hourly allowance counts the fingerprints Donut's servers make for
@@ -271,7 +362,7 @@ export function CreateProfileDialog({
   const loadAllowance = useCallback(async () => {
     try {
       setAllowance(
-        await invoke<ProfileCreationAllowance>(
+        await invoke<ProfileCreationAllowance | null>(
           "get_profile_creation_allowance",
         ),
       );
@@ -281,66 +372,54 @@ export function CreateProfileDialog({
   }, []);
 
   useEffect(() => {
-    if (isOpen) void loadAllowance();
-  }, [isOpen, loadAllowance]);
+    void loadAllowance();
+  }, [loadAllowance]);
 
-  // A browser that starts or stops changes whether a fingerprint can be made.
-  useEffect(() => {
-    if (!isOpen) return;
-    let closed = false;
-    let unlisten: (() => void) | undefined;
-    void listen("profile-running-changed", () => void loadAllowance()).then(
-      (stop) => {
-        if (closed) stop();
-        else unlisten = stop;
-      },
-    );
-    return () => {
-      closed = true;
-      unlisten?.();
-    };
-  }, [isOpen, loadAllowance]);
+  const selectPrefilledName = (input: HTMLInputElement | null) => {
+    if (input && input.value === freshName) input.select();
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: mounting is the trigger
+  useLayoutEffect(() => {
+    selectPrefilledName(nameInputRef.current);
+  }, []);
 
-  // The window frees a slot by itself, so look again once it should have.
+  // Read the allowance again once the wait is over.
   useEffect(() => {
     const wait = allowance?.retry_after_secs;
-    if (!isOpen || wait == null) return;
+    if (wait == null) return;
     const timer = window.setTimeout(
       () => void loadAllowance(),
       wait * 1000 + 500,
     );
     return () => window.clearTimeout(timer);
-  }, [isOpen, allowance, loadAllowance]);
+  }, [allowance, loadAllowance]);
 
-  const overAllowance =
-    allowance !== null && allowance.used >= allowance.per_hour;
-  const hourlyCapReached = overAllowance && allowance.enforcement === "hard";
-  const creatingQuickly = overAllowance && allowance.enforcement === "soft";
-  const closeABrowser = allowance?.close_a_browser === true;
+  // -1 is a plan with no hourly limit.
+  const limited = allowance !== null && allowance.remaining >= 0;
+  const hourlyCapReached = limited && allowance.remaining === 0;
 
-  // The wait in the hourly-limit notice counts down by the minute.
+  // The wait in the limit notice counts down by the minute.
   useEffect(() => {
-    if (!isOpen || !hourlyCapReached) return;
+    if (!hourlyCapReached) return;
     const timer = window.setInterval(() => void loadAllowance(), 60_000);
     return () => window.clearInterval(timer);
-  }, [isOpen, hourlyCapReached, loadAllowance]);
+  }, [hourlyCapReached, loadAllowance]);
 
-  // A batch stops at the hourly allowance on every plan, so it is never
-  // offered past what is left.
-  const maxCount =
-    allowance === null
-      ? MAX_BULK_CREATE
-      : Math.max(1, Math.min(MAX_BULK_CREATE, allowance.remaining));
+  // A batch is never offered past what is left.
+  const maxCount = limited
+    ? Math.max(1, Math.min(MAX_BULK_CREATE, allowance.remaining))
+    : MAX_BULK_CREATE;
   const many = count > 1;
   useEffect(() => {
     setCount((current) => Math.min(current, maxCount));
-  }, [maxCount]);
-  const [enablePassword, setEnablePassword] = useState(false);
-  const [password, setPassword] = useState("");
-  const [passwordConfirm, setPasswordConfirm] = useState("");
+  }, [maxCount, setCount]);
+  const { enablePassword, password, passwordConfirm } = draft;
+  const setEnablePassword = set.enablePassword;
+  const setPassword = set.password;
+  const setPasswordConfirm = set.passwordConfirm;
   const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [selectedExtensionGroupId, setSelectedExtensionGroupId] =
-    useState<string>();
+  const selectedExtensionGroupId = draft.selectedExtensionGroupId;
+  const setSelectedExtensionGroupId = set.selectedExtensionGroupId;
   const [extensionGroups, setExtensionGroups] = useState<ExtensionGroup[]>([]);
   const [extensions, setExtensions] = useState<Extension[]>([]);
 
@@ -359,17 +438,13 @@ export function CreateProfileDialog({
     selectedExtensionGroupId && extensionGroupFits.get(selectedExtensionGroupId)
       ? selectedExtensionGroupId
       : undefined;
-
   const [releaseTypes, setReleaseTypes] = useState<BrowserReleaseTypes>({});
   const [isLoadingReleaseTypes, setIsLoadingReleaseTypes] = useState(false);
   const [releaseTypesError, setReleaseTypesError] = useState(false);
   const versionRequestRef = useRef(0);
-  // The dialog stays mounted; its lists load only while it is open.
-  const { storedProxies } = useProxyEvents({ enabled: isOpen });
-  const { vpnConfigs } = useVpnEvents({ enabled: isOpen });
-  const { groups, isLoading: isLoadingGroups } = useGroupEvents({
-    enabled: isOpen,
-  });
+  const { storedProxies } = useProxyEvents();
+  const { vpnConfigs } = useVpnEvents();
+  const { groups, isLoading: isLoadingGroups } = useGroupEvents();
   const {
     isBrowserDownloading,
     downloadBrowser,
@@ -411,11 +486,6 @@ export function CreateProfileDialog({
   }, [engine, loadDownloadedVersions]);
 
   useEffect(() => {
-    if (isOpen) setDestinationGroupId(groupFromFilter(selectedGroupId));
-  }, [isOpen, selectedGroupId]);
-
-  useEffect(() => {
-    if (!isOpen) return;
     void loadReleaseTypes();
     void invoke<ExtensionGroup[]>("list_extension_groups")
       .then(setExtensionGroups)
@@ -433,7 +503,7 @@ export function CreateProfileDialog({
     return () => {
       versionRequestRef.current += 1;
     };
-  }, [isOpen, loadReleaseTypes]);
+  }, [loadReleaseTypes]);
 
   const downloadedVersions = downloadedVersionsMap[engine] ?? [];
   const latestVersion = releaseTypes.stable;
@@ -442,19 +512,17 @@ export function CreateProfileDialog({
       ? latestVersion
       : downloadedVersions[0];
   const downloading = isBrowserDownloading(engine);
-  // Several profiles, or one from a template, go to one batch, which stops at
-  // the allowance even where a single profile past it is only a warning.
+  // Several profiles, or one from a template, go to one batch, which never
+  // goes past what is left.
   const batchRefused =
-    allowance !== null &&
+    limited &&
     (many || appliedTemplate !== null) &&
     count > allowance.remaining;
+  const browserReady = Boolean(creatableVersion) && !downloading;
   const isCreateDisabled =
     !profileName.trim() ||
-    !creatableVersion ||
-    downloading ||
-    isCreating ||
+    (!creatableVersion && !latestVersion && !downloading) ||
     hourlyCapReached ||
-    closeABrowser ||
     batchRefused ||
     !dnsServerValid;
   const selectedVpn = selectedProxyId?.startsWith("vpn-")
@@ -463,7 +531,7 @@ export function CreateProfileDialog({
   const selectedProxy = storedProxies.find(
     (proxy) => proxy.id === selectedProxyId,
   );
-  // The list refreshes on the backend's change event; a proxy this dialog just
+  // The list refreshes on the backend's change event; a proxy this form just
   // created stands in until it does, so the pill never reads "No proxy".
   const justCreatedProxy =
     createdProxy?.id === selectedProxyId ? createdProxy : undefined;
@@ -505,35 +573,6 @@ export function CreateProfileDialog({
     setPasswordError(null);
   };
 
-  const handleClose = () => {
-    versionRequestRef.current += 1;
-    setProfileName("");
-    setAdvancedOpen(false);
-    setSelectedProxyId(undefined);
-    setCreatedProxy(undefined);
-    setProxyPopoverOpen(false);
-    setMorePopoverOpen(false);
-    setOsPopoverOpen(false);
-    setShowProxyForm(false);
-    setDnsBlocklist("");
-    setDnsServer("");
-    setStartPages("");
-    setLaunchHook("");
-    setSelectedExtensionGroupId(undefined);
-    setReleaseTypes({});
-    setIsLoadingReleaseTypes(false);
-    setReleaseTypesError(false);
-    setEngine("camoufox");
-    setCamoufoxConfig(defaultCamoufoxConfig());
-    setWayfernConfig(defaultWayfernConfig());
-    setEphemeral(false);
-    setAppliedTemplate(null);
-    setCount(1);
-    setProgress(null);
-    clearPassword();
-    onClose();
-  };
-
   /** The form as template settings, over the applied template's own extras. */
   const formSettings = (): TemplateSettings => {
     const base = appliedTemplate?.settings;
@@ -552,10 +591,11 @@ export function CreateProfileDialog({
       extension_group_id: effectiveExtensionGroupId ?? null,
       dns_blocklist: dnsBlocklist || null,
       dns_server: dnsServer.trim() || null,
-      start_urls: startPagesFromText(startPages),
+      start_urls: linesFromText(startPages),
       launch_hook: launchHook.trim() || null,
       ephemeral,
       browser: engine,
+      // Never the fingerprint: it holds the seeds (fork).
       camoufox_config:
         engine === "camoufox"
           ? { ...camoufoxConfig, fingerprint: undefined }
@@ -600,7 +640,8 @@ export function CreateProfileDialog({
     setEphemeral(settings.ephemeral === true);
     if (settings.group_id) setDestinationGroupId(settings.group_id);
     if (settings.ephemeral) clearPassword();
-    if (!profileName.trim()) {
+    const name = profileName.trim();
+    if (!name || name === freshName) {
       setProfileName(settings.name_prefix ?? template.name);
     }
   };
@@ -653,65 +694,10 @@ export function CreateProfileDialog({
     if (next > 1) clearPassword();
   };
 
-  /** Several profiles, or one from a template: one backend run for both. */
-  const createFromSettings = async () => {
-    setIsCreating(true);
-    setProgress({ done: 0, total: count });
-    const stopListening = await listen<{ done: number; total: number }>(
-      "profiles-bulk-create-progress",
-      (event) => setProgress(event.payload),
-    );
-    try {
-      const result = await invoke<BulkCreateResult>("bulk_create_profiles", {
-        settings: formSettings(),
-        name: profileName.trim(),
-        count,
-      });
-      const [first] = result.created;
-      if (count === 1 && first && enablePassword && !ephemeral) {
-        try {
-          await invoke("set_profile_password", {
-            profileId: first.id,
-            password,
-          });
-        } catch (error) {
-          showErrorToast(
-            t("errors.setProfilePasswordFailed", {
-              error: translateBackendError(t, error),
-            }),
-          );
-        }
-      }
-      const outcome = result.error
-        ? t("templates.stoppedEarly", {
-            created: result.created.length,
-            total: count,
-            error: translateBackendError(t, result.error),
-          })
-        : t("templates.created", { count: result.created.length });
-      if (result.error) showErrorToast(outcome);
-      else showSuccessToast(outcome);
-      if (count > 1) {
-        void notifySystem({ title: t("templates.notifyTitle"), body: outcome });
-      }
-      handleClose();
-    } catch (error) {
-      showErrorToast(
-        t("errors.createProfileFailed", {
-          error: translateBackendError(t, error),
-        }),
-      );
-      void loadAllowance();
-    } finally {
-      stopListening();
-      setIsCreating(false);
-      setProgress(null);
-    }
-  };
-
-  const handleCreate = async () => {
-    if (isCreateDisabled || !creatableVersion) return;
-    if (enablePassword && !ephemeral) {
+  const handleCreate = () => {
+    if (isCreateDisabled) return;
+    const withPassword = enablePassword && !ephemeral;
+    if (withPassword) {
       if (password.length < PASSWORD_MIN_LEN) {
         setPasswordError(
           t("profilePassword.errors.tooShort", { min: PASSWORD_MIN_LEN }),
@@ -724,38 +710,46 @@ export function CreateProfileDialog({
       }
     }
     setPasswordError(null);
-    if (many || appliedTemplate) {
-      await createFromSettings();
-      return;
-    }
-    setIsCreating(true);
+    const name = profileName.trim();
     const isVpnSelection = selectedProxyId?.startsWith("vpn-") ?? false;
-    try {
-      await onCreateProfile({
-        name: profileName.trim(),
-        browserStr: engine,
-        version: creatableVersion,
-        releaseType: "stable",
-        proxyId: isVpnSelection ? undefined : selectedProxyId,
-        vpnId: isVpnSelection ? selectedProxyId?.slice(4) : undefined,
-        camoufoxConfig: engine === "camoufox" ? camoufoxConfig : undefined,
-        wayfernConfig: engine === "wayfern" ? wayfernConfig : undefined,
-        groupId: groupIdForCreate,
-        extensionGroupId: effectiveExtensionGroupId,
-        ephemeral,
-        dnsBlocklist: dnsBlocklist || undefined,
-        dnsServer: dnsServer.trim() || undefined,
-        startUrls: startPagesFromText(startPages),
-        launchHook: launchHook.trim() || undefined,
-        password: enablePassword && !ephemeral ? password : undefined,
-      });
-      handleClose();
-    } catch (error) {
-      console.error("Failed to create profile:", error);
-      void loadAllowance();
-    } finally {
-      setIsCreating(false);
-    }
+    onSubmit({
+      label: name,
+      // Several profiles, or one from a template: one backend run for both.
+      request:
+        many || appliedTemplate
+          ? {
+              kind: "batch",
+              settings: formSettings(),
+              name,
+              count,
+              password: count === 1 && withPassword ? password : undefined,
+            }
+          : {
+              kind: "one",
+              profile: {
+                name,
+                proxyId: isVpnSelection ? undefined : selectedProxyId,
+                vpnId: isVpnSelection ? selectedProxyId?.slice(4) : undefined,
+                browser: engine,
+                camoufoxConfig:
+                  engine === "camoufox" ? camoufoxConfig : undefined,
+                wayfernConfig: engine === "wayfern" ? wayfernConfig : undefined,
+                groupId: groupIdForCreate ?? undefined,
+                extensionGroupId: effectiveExtensionGroupId,
+                ephemeral,
+                dnsBlocklist: dnsBlocklist || undefined,
+                dnsServer: dnsServer.trim() || undefined,
+                startUrls: linesFromText(startPages),
+                launchHook: launchHook.trim() || undefined,
+                password: withPassword ? password : undefined,
+              },
+            },
+      version: browserReady ? creatableVersion : undefined,
+      latestVersion,
+      draft: { ...draft, profileName, destinationGroupId },
+    });
+    clearCreateDraft("profile");
+    onDone();
   };
 
   const handleDownload = async () => {
@@ -771,14 +765,33 @@ export function CreateProfileDialog({
     (key: keyof CamoufoxConfig, value: unknown) => {
       setCamoufoxConfig((previous) => ({ ...previous, [key]: value }));
     },
-    [],
+    [setCamoufoxConfig],
   );
 
   const updateWayfernConfig = useCallback(
     (key: keyof WayfernConfig, value: unknown) => {
       setWayfernConfig((previous) => ({ ...previous, [key]: value }));
     },
-    [],
+    [setWayfernConfig],
+  );
+
+  const chooseScreen = useCallback(
+    (screen: ScreenSize | undefined) => {
+      setWayfernConfig((previous) => {
+        if (sameScreen(previous.screen, screen)) return previous;
+        // A fingerprint made in advance has its own screen, so a new choice
+        // drops it.
+        return {
+          ...previous,
+          screen,
+          identity_id: undefined,
+          location: undefined,
+          fingerprint: undefined,
+          identity_overrides: undefined,
+        };
+      });
+    },
+    [setWayfernConfig],
   );
 
   const animateEntry = motionAllowed;
@@ -823,753 +836,709 @@ export function CreateProfileDialog({
     : {};
 
   const createButton = (
-    <LoadingButton
+    <Button
       data-slot="profile-create-submit"
       onClick={handleCreate}
-      isLoading={isCreating}
       disabled={isCreateDisabled}
       className="h-9 rounded-md px-4 transition-[opacity,box-shadow,transform] duration-200"
     >
       {t("common.buttons.create")}
-    </LoadingButton>
+    </Button>
   );
 
   return (
-    <Dialog
-      open={isOpen}
-      onOpenChange={(open) => {
-        if (!open && !isCreating) handleClose();
-      }}
-    >
-      <DialogContent
-        className="flex max-h-[calc(100dvh-max(1.5rem,12vh)-1.5rem)] max-w-lg flex-col gap-4 overflow-hidden rounded-2xl border-0 p-5 shadow-2xl ring-1 ring-foreground/10"
-        // Anchored near the top rather than centered, so options that open
-        // below push the footer down instead of moving the whole dialog.
-        style={
-          {
-            top: "max(1.5rem, 12vh)",
-            "--tw-translate-y": "0px",
-          } as React.CSSProperties
-        }
-        aria-describedby={undefined}
-        dismissible={!isCreating}
-        hideClose
+    <>
+      {active &&
+        actionsSlot &&
+        createPortal(
+          <TemplatePicker
+            templates={templates}
+            applied={appliedTemplate}
+            onApply={applyTemplate}
+            onSave={saveTemplate}
+            onDelete={deleteTemplate}
+            onDeleteNow={deleteTemplateNow}
+            animate={animateEntry}
+          />,
+          actionsSlot,
+        )}
+      <div
+        data-slot="profile-create-fields"
+        className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1 pt-1 pb-2"
       >
-        <DialogHeader className="shrink-0 flex-row items-center justify-between gap-2 space-y-0 pr-0">
-          <DialogTitle className="text-base">
-            {t("createProfile.title")}
-          </DialogTitle>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <TemplatePicker
-              templates={templates}
-              applied={appliedTemplate}
-              onApply={applyTemplate}
-              onSave={saveTemplate}
-              onDelete={deleteTemplate}
-              onDeleteNow={deleteTemplateNow}
-              disabled={isCreating}
-              animate={animateEntry}
-            />
-            <DialogClose
-              data-slot="profile-create-close"
-              aria-label={t("common.buttons.close")}
-              className={cn(optionPill(false), "size-7 justify-center px-0")}
-              disabled={isCreating}
-            >
-              <LuX />
-            </DialogClose>
-          </div>
-        </DialogHeader>
-
-        <div
-          data-slot="profile-create-fields"
-          className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1 pt-1 pb-2"
+        <motion.div
+          data-slot="profile-name-field"
+          className="flex items-center gap-2 rounded-xl bg-foreground/5 p-2 transition-[background-color,box-shadow] duration-150 focus-within:bg-foreground/8 focus-within:ring-2 focus-within:ring-foreground/10 hover:bg-foreground/8"
+          {...rise(0)}
         >
-          <motion.div
-            data-slot="profile-name-field"
-            className="flex items-center gap-2 rounded-xl bg-foreground/4 p-2 transition-[background-color,box-shadow] duration-150 focus-within:bg-foreground/6 focus-within:ring-2 focus-within:ring-foreground/10 hover:bg-foreground/5"
-            {...rise(0)}
+          <label
+            htmlFor="profile-name"
+            className="flex min-w-0 flex-1 cursor-text items-center ps-2"
           >
-            <label
-              htmlFor="profile-name"
-              className="flex min-w-0 flex-1 cursor-text items-center gap-2.5"
-            >
-              <ProfileGlyph
-                seed={profileName}
-                routed={!!selectedProxyId}
-                locked={enablePassword}
-                ephemeral={ephemeral}
-                busy={isCreating}
-              />
-              <span className="sr-only">{t("createProfile.profileName")}</span>
-              <Input
-                id="profile-name"
-                variant="bare"
-                autoFocus
-                autoComplete="off"
-                spellCheck={false}
-                value={profileName}
-                onChange={(event) => setProfileName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    void handleCreate();
-                  }
-                }}
-                placeholder={t("createProfile.profileNamePlaceholder")}
-                disabled={isCreating}
-                className="h-9 text-base font-medium md:text-base"
-              />
-            </label>
-            <span id={osLabelId} className="sr-only">
-              {t("fingerprint.osLabel")}
-            </span>
-            <Popover open={osPopoverOpen} onOpenChange={setOsPopoverOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  id="profile-os"
-                  type="button"
-                  role="combobox"
-                  aria-expanded={osPopoverOpen}
-                  aria-controls={osListboxId}
-                  aria-labelledby={`${osLabelId} ${osValueId}`}
-                  className={cn(optionPill(crossOs), "shrink-0")}
-                  disabled={isCreating}
-                >
-                  <PillIcon on={crossOs} animate={animateEntry}>
-                    <SelectedOsIcon />
-                  </PillIcon>
-                  <PillLabel
-                    id={osValueId}
-                    label={getOSDisplayName(selectedOs)}
-                    animate={animateEntry}
-                  />
-                  <LuChevronDown
-                    className={cn(
-                      "-mr-0.5 opacity-60 transition-transform duration-200 motion-reduce:transition-none",
-                      osPopoverOpen && "rotate-180",
-                    )}
-                    aria-hidden="true"
-                  />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent className="w-52 p-0" align="end" sideOffset={6}>
-                <Command>
-                  <CommandList id={osListboxId}>
-                    <CommandGroup>
-                      {osOptions.map((os) => {
-                        const locked = os !== hostOs && !crossOsUnlocked;
-                        const Icon = getOSIcon(os);
-                        return (
-                          <CommandItem
-                            key={os}
-                            value={os}
-                            disabled={locked}
-                            onSelect={() => {
-                              if (engine === "camoufox") {
-                                updateCamoufoxConfig("os", os);
-                              } else {
-                                updateWayfernConfig("os", os);
-                              }
-                              setOsPopoverOpen(false);
-                            }}
-                          >
-                            <LuCheck
-                              className={cn(
-                                "size-4 shrink-0",
-                                selectedOs === os ? "opacity-100" : "opacity-0",
-                              )}
-                              aria-hidden="true"
-                            />
-                            <Icon
-                              className="size-3.5 shrink-0"
-                              aria-hidden="true"
-                            />
-                            <span className="truncate">
-                              {getOSDisplayName(os)}
-                            </span>
-                            {locked && <ProBadge className="ml-auto" />}
-                          </CommandItem>
-                        );
-                      })}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-          </motion.div>
-
-          <motion.div
-            role="radiogroup"
-            aria-label={t("createProfile.engine.label")}
-            className="flex flex-wrap items-center gap-1.5"
-            {...rise(0.02)}
-          >
-            {ENGINES.filter(
-              (option) => option !== "wayfern" || wayfernOffered,
-            ).map((option) => (
-              <Tooltip key={option} delayDuration={600}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={engine === option}
-                    className={optionPill(engine === option)}
-                    disabled={isCreating}
-                    onClick={() => {
-                      if (engine === option) return;
-                      setEngine(option);
-                      setReleaseTypes({});
-                    }}
-                  >
-                    {option === "camoufox" ? (
-                      <FaFirefox aria-hidden="true" />
-                    ) : (
-                      <FaChrome aria-hidden="true" />
-                    )}
-                    <span className="truncate">{ENGINE_LABELS[option]}</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6} className="max-w-72">
-                  {t(`createProfile.engine.${option}Hint`)}
-                </TooltipContent>
-              </Tooltip>
-            ))}
-          </motion.div>
-
-          <motion.div className="flex items-center gap-1.5" {...rise(0.04)}>
-            <span id={proxyLabelId} className="sr-only">
-              {t("createProfile.proxy.title")}
-            </span>
-            <Popover open={proxyPopoverOpen} onOpenChange={setProxyPopoverOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  id="profile-proxy"
-                  type="button"
-                  role="combobox"
-                  aria-expanded={proxyPopoverOpen}
-                  aria-controls={proxyListboxId}
-                  aria-labelledby={`${proxyLabelId} ${proxyValueId}`}
+            <span className="sr-only">{t("createProfile.profileName")}</span>
+            <Input
+              ref={nameInputRef}
+              onFocus={(event) => selectPrefilledName(event.currentTarget)}
+              id="profile-name"
+              variant="bare"
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              value={profileName}
+              onChange={(event) => setProfileName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  handleCreate();
+                }
+              }}
+              placeholder={t("createProfile.profileNamePlaceholder")}
+              className="h-9 text-base font-medium md:text-base"
+            />
+          </label>
+          <span id={osLabelId} className="sr-only">
+            {t("fingerprint.osLabel")}
+          </span>
+          <Popover open={osPopoverOpen} onOpenChange={setOsPopoverOpen}>
+            <PopoverTrigger asChild>
+              <button
+                id="profile-os"
+                type="button"
+                role="combobox"
+                aria-expanded={osPopoverOpen}
+                aria-controls={osListboxId}
+                aria-labelledby={`${osLabelId} ${osValueId}`}
+                className={cn(optionPill(crossOs), "shrink-0")}
+              >
+                <PillIcon on={crossOs} animate={animateEntry}>
+                  <SelectedOsIcon />
+                </PillIcon>
+                <PillLabel
+                  id={osValueId}
+                  label={getOSDisplayName(selectedOs)}
+                  animate={animateEntry}
+                />
+                <LuChevronDown
                   className={cn(
-                    optionPill(!!selectedProxyId),
-                    "grow justify-center",
+                    "-mr-0.5 opacity-60 transition-transform duration-200 motion-reduce:transition-none",
+                    osPopoverOpen && "rotate-180",
                   )}
-                  disabled={isCreating}
+                  aria-hidden="true"
+                />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="w-52 p-0" align="end" sideOffset={6}>
+              <Command>
+                <CommandList id={osListboxId}>
+                  <CommandGroup>
+                    {osOptions.map((os) => {
+                      const locked = os !== hostOs && !crossOsUnlocked;
+                      const Icon = getOSIcon(os);
+                      return (
+                        <CommandItem
+                          key={os}
+                          value={os}
+                          disabled={locked}
+                          onSelect={() => {
+                            if (engine === "camoufox") {
+                              updateCamoufoxConfig("os", os);
+                            } else {
+                              setWayfernConfig((previous) => ({
+                                ...previous,
+                                os,
+                                screen:
+                                  previous.os === os
+                                    ? previous.screen
+                                    : undefined,
+                              }));
+                            }
+                            setOsPopoverOpen(false);
+                          }}
+                        >
+                          <LuCheck
+                            className={cn(
+                              "size-4 shrink-0",
+                              selectedOs === os ? "opacity-100" : "opacity-0",
+                            )}
+                            aria-hidden="true"
+                          />
+                          <Icon
+                            className="size-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {getOSDisplayName(os)}
+                          </span>
+                          {locked && <ProBadge className="ml-auto" />}
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+          {engine === "wayfern" &&
+            creatableVersion &&
+            SCREEN_CHOICE_OS.includes(selectedOs) && (
+              <ScreenPicker
+                version={creatableVersion}
+                os={selectedOs}
+                screen={wayfernConfig.screen}
+                onChange={chooseScreen}
+                animate={animateEntry}
+              />
+            )}
+        </motion.div>
+
+        <motion.div
+          role="radiogroup"
+          aria-label={t("createProfile.engine.label")}
+          className="flex flex-wrap items-center gap-1.5"
+          {...rise(0.02)}
+        >
+          {ENGINES.filter(
+            (option) => option !== "wayfern" || wayfernOffered,
+          ).map((option) => (
+            <Tooltip key={option} delayDuration={600}>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={engine === option}
+                  className={optionPill(engine === option)}
+                  onClick={() => {
+                    if (engine === option) return;
+                    setEngine(option);
+                    setReleaseTypes({});
+                  }}
                 >
-                  <PillIcon on={!!selectedProxyId} animate={animateEntry}>
-                    {selectedVpn ? <LuShieldCheck /> : <LuGlobe />}
-                  </PillIcon>
-                  <PillLabel
-                    id={proxyValueId}
-                    label={proxyLabel}
-                    animate={animateEntry}
-                  />
-                  <LuChevronDown
-                    className={cn(
-                      "-mr-0.5 opacity-60 transition-transform duration-200 motion-reduce:transition-none",
-                      proxyPopoverOpen && "rotate-180",
-                    )}
-                    aria-hidden="true"
-                  />
+                  {option === "camoufox" ? (
+                    <FaFirefox aria-hidden="true" />
+                  ) : (
+                    <FaChrome aria-hidden="true" />
+                  )}
+                  <span className="truncate">{ENGINE_LABELS[option]}</span>
                 </button>
-              </PopoverTrigger>
-              <PopoverContent className="w-72 p-0" align="start" sideOffset={6}>
-                <Command onKeyDown={checkHighlightedProxy}>
-                  <CommandInput placeholder={t("createProfile.proxy.search")} />
-                  <CommandList id={proxyListboxId}>
-                    <CommandGroup forceMount>
-                      <CommandItem
-                        value="__add_proxy__"
-                        forceMount
-                        onSelect={() => {
-                          setProxyPopoverOpen(false);
-                          setShowProxyForm(true);
-                        }}
-                      >
-                        <LuPlus
-                          className="size-4 shrink-0"
-                          aria-hidden="true"
-                        />
-                        {t("createProfile.proxy.addProxy")}
-                      </CommandItem>
-                      <GenerateProxyCommandItem
-                        onSelect={() => {
-                          setProxyPopoverOpen(false);
-                          setShowProxyGenerator(true);
-                        }}
-                      />
-                    </CommandGroup>
-                    <CommandSeparator
-                      alwaysRender
-                      className="my-1 bg-foreground/8"
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={6} className="max-w-72">
+                {t(`createProfile.engine.${option}Hint`)}
+              </TooltipContent>
+            </Tooltip>
+          ))}
+        </motion.div>
+
+        <motion.div className="flex items-center gap-1.5" {...rise(0.04)}>
+          <span id={proxyLabelId} className="sr-only">
+            {t("createProfile.proxy.title")}
+          </span>
+          <Popover open={proxyPopoverOpen} onOpenChange={setProxyPopoverOpen}>
+            <PopoverTrigger asChild>
+              <button
+                id="profile-proxy"
+                type="button"
+                role="combobox"
+                aria-expanded={proxyPopoverOpen}
+                aria-controls={proxyListboxId}
+                aria-labelledby={`${proxyLabelId} ${proxyValueId}`}
+                className={cn(
+                  optionPill(!!selectedProxyId),
+                  "grow justify-center",
+                )}
+              >
+                <PillIcon on={!!selectedProxyId} animate={animateEntry}>
+                  {selectedVpn ? <LuShieldCheck /> : <LuGlobe />}
+                </PillIcon>
+                <PillLabel
+                  id={proxyValueId}
+                  label={proxyLabel}
+                  animate={animateEntry}
+                />
+                <LuChevronDown
+                  className={cn(
+                    "-mr-0.5 opacity-60 transition-transform duration-200 motion-reduce:transition-none",
+                    proxyPopoverOpen && "rotate-180",
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="w-72 p-0" align="start" sideOffset={6}>
+              <Command onKeyDown={checkHighlightedProxy}>
+                <CommandInput placeholder={t("createProfile.proxy.search")} />
+                <CommandList id={proxyListboxId}>
+                  <CommandGroup forceMount>
+                    <CommandItem
+                      value="__add_proxy__"
+                      forceMount
+                      onSelect={() => {
+                        setProxyPopoverOpen(false);
+                        setShowProxyForm(true);
+                      }}
+                    >
+                      <LuPlus className="size-4 shrink-0" aria-hidden="true" />
+                      {t("createProfile.proxy.addProxy")}
+                    </CommandItem>
+                    <GenerateProxyCommandItem
+                      onSelect={() => {
+                        setProxyPopoverOpen(false);
+                        setShowProxyGenerator(true);
+                      }}
                     />
-                    <CommandEmpty>
-                      {t("createProfile.proxy.notFound")}
-                    </CommandEmpty>
-                    <CommandGroup>
+                  </CommandGroup>
+                  <CommandSeparator
+                    alwaysRender
+                    className="my-1 bg-foreground/8"
+                  />
+                  <CommandEmpty>
+                    {t("createProfile.proxy.notFound")}
+                  </CommandEmpty>
+                  <CommandGroup>
+                    <CommandItem
+                      value="__none__"
+                      keywords={[
+                        t("common.labels.none"),
+                        t("createProfile.proxy.noProxy"),
+                      ]}
+                      onSelect={() => {
+                        setSelectedProxyId(undefined);
+                        setProxyPopoverOpen(false);
+                      }}
+                    >
+                      <LuCheck
+                        className={cn(
+                          "size-4 shrink-0",
+                          !selectedProxyId ? "opacity-100" : "opacity-0",
+                        )}
+                        aria-hidden="true"
+                      />
+                      {t("common.labels.none")}
+                    </CommandItem>
+                    {proxyChoices.map((proxy) => (
                       <CommandItem
-                        value="__none__"
-                        keywords={[
-                          t("common.labels.none"),
-                          t("createProfile.proxy.noProxy"),
-                        ]}
+                        aria-label={proxy.name}
+                        key={proxy.id}
+                        value={proxy.id}
+                        keywords={[proxy.name]}
                         onSelect={() => {
-                          setSelectedProxyId(undefined);
+                          setSelectedProxyId(proxy.id);
                           setProxyPopoverOpen(false);
                         }}
                       >
                         <LuCheck
                           className={cn(
                             "size-4 shrink-0",
-                            !selectedProxyId ? "opacity-100" : "opacity-0",
+                            selectedProxyId === proxy.id
+                              ? "opacity-100"
+                              : "opacity-0",
                           )}
                           aria-hidden="true"
                         />
-                        {t("common.labels.none")}
+                        <ProxyChoiceLabel
+                          proxy={proxy}
+                          current={selectedProxyId === proxy.id}
+                        />
                       </CommandItem>
-                      {proxyChoices.map((proxy) => (
+                    ))}
+                  </CommandGroup>
+                  {vpnConfigs.length > 0 && (
+                    <CommandGroup heading={t("proxies.management.tabVpns")}>
+                      {vpnConfigs.map((vpn) => (
                         <CommandItem
-                          aria-label={proxy.name}
-                          key={proxy.id}
-                          value={proxy.id}
-                          keywords={[proxy.name]}
+                          key={vpn.id}
+                          value={`vpn-${vpn.id}`}
+                          keywords={[vpn.name, "VPN", "WireGuard"]}
                           onSelect={() => {
-                            setSelectedProxyId(proxy.id);
+                            setSelectedProxyId(`vpn-${vpn.id}`);
                             setProxyPopoverOpen(false);
                           }}
                         >
                           <LuCheck
                             className={cn(
                               "size-4 shrink-0",
-                              selectedProxyId === proxy.id
+                              selectedProxyId === `vpn-${vpn.id}`
                                 ? "opacity-100"
                                 : "opacity-0",
                             )}
                             aria-hidden="true"
                           />
-                          <ProxyChoiceLabel
-                            proxy={proxy}
-                            current={selectedProxyId === proxy.id}
-                          />
+                          <Badge
+                            variant="soft"
+                            className="px-1 py-0 text-[11px] leading-tight"
+                          >
+                            WG
+                          </Badge>
+                          <span className="truncate">{vpn.name}</span>
                         </CommandItem>
                       ))}
                     </CommandGroup>
-                    {vpnConfigs.length > 0 && (
-                      <CommandGroup heading={t("proxies.management.tabVpns")}>
-                        {vpnConfigs.map((vpn) => (
-                          <CommandItem
-                            key={vpn.id}
-                            value={`vpn-${vpn.id}`}
-                            keywords={[vpn.name, "VPN", "WireGuard"]}
-                            onSelect={() => {
-                              setSelectedProxyId(`vpn-${vpn.id}`);
-                              setProxyPopoverOpen(false);
-                            }}
-                          >
-                            <LuCheck
-                              className={cn(
-                                "size-4 shrink-0",
-                                selectedProxyId === `vpn-${vpn.id}`
-                                  ? "opacity-100"
-                                  : "opacity-0",
-                              )}
-                              aria-hidden="true"
-                            />
-                            <Badge
-                              variant="soft"
-                              className="px-1 py-0 text-[11px] leading-tight"
-                            >
-                              WG
-                            </Badge>
-                            <span className="truncate">{vpn.name}</span>
-                          </CommandItem>
-                        ))}
-                      </CommandGroup>
-                    )}
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
+                  )}
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
 
-            <OptionToggle
-              id="enable-password"
-              checked={enablePassword}
-              onCheckedChange={(checked) => {
-                if (checked) {
-                  setEnablePassword(true);
-                  setEphemeral(false);
-                } else clearPassword();
-              }}
-              disabled={isCreating || many}
-              animate={animateEntry}
-              icon={enablePassword ? <LuLock /> : <LuLockOpen />}
-              label={t("profilePassword.fields.password")}
-              hint={
-                many
-                  ? t("templates.passwordOneOnly")
-                  : t("createProfile.passwordProtect.description")
-              }
-            />
-            <OptionToggle
-              id="ephemeral"
-              checked={ephemeral}
-              onCheckedChange={(checked) => {
-                setEphemeral(checked);
-                if (checked) clearPassword();
-              }}
-              disabled={isCreating}
-              animate={animateEntry}
-              icon={<LuFlame className={cn(ephemeral && "fill-current")} />}
-              label={t("profiles.ephemeral")}
-              hint={t("profiles.ephemeralDescription")}
-            />
-            <Popover open={morePopoverOpen} onOpenChange={setMorePopoverOpen}>
-              <Tooltip delayDuration={600}>
-                <TooltipTrigger asChild>
-                  <PopoverTrigger asChild>
-                    <button
-                      id="profile-more-options"
-                      type="button"
-                      data-slot="profile-create-more"
-                      aria-label={t("createProfile.moreOptions")}
-                      aria-haspopup="dialog"
-                      aria-expanded={morePopoverOpen}
-                      aria-describedby={
-                        destinationGroup ? groupValueId : undefined
-                      }
-                      className={cn(
-                        optionPill(!!destinationGroup),
-                        "w-8 shrink-0 justify-center px-0",
-                      )}
-                      disabled={isCreating}
+          <OptionToggle
+            id="enable-password"
+            checked={enablePassword}
+            onCheckedChange={(checked) => {
+              if (checked) {
+                setEnablePassword(true);
+                setEphemeral(false);
+              } else clearPassword();
+            }}
+            disabled={many}
+            animate={animateEntry}
+            icon={enablePassword ? <LuLock /> : <LuLockOpen />}
+            label={t("profilePassword.fields.password")}
+            hint={
+              many
+                ? t("templates.passwordOneOnly")
+                : t("createProfile.passwordProtect.description")
+            }
+          />
+          <OptionToggle
+            id="ephemeral"
+            checked={ephemeral}
+            onCheckedChange={(checked) => {
+              setEphemeral(checked);
+              if (checked) clearPassword();
+            }}
+            animate={animateEntry}
+            icon={<LuFlame className={cn(ephemeral && "fill-current")} />}
+            label={t("profiles.ephemeral")}
+            hint={t("profiles.ephemeralDescription")}
+          />
+          <Popover open={morePopoverOpen} onOpenChange={setMorePopoverOpen}>
+            <Tooltip delayDuration={600}>
+              <TooltipTrigger asChild>
+                <PopoverTrigger asChild>
+                  <button
+                    id="profile-more-options"
+                    type="button"
+                    data-slot="profile-create-more"
+                    aria-label={t("createProfile.moreOptions")}
+                    aria-haspopup="dialog"
+                    aria-expanded={morePopoverOpen}
+                    aria-describedby={
+                      destinationGroup ? groupValueId : undefined
+                    }
+                    className={cn(
+                      optionPill(!!destinationGroup),
+                      "w-8 shrink-0 justify-center px-0",
+                    )}
+                  >
+                    <PillIcon on={!!destinationGroup} animate={animateEntry}>
+                      <LuEllipsis />
+                    </PillIcon>
+                    {destinationGroup && (
+                      <span id={groupValueId} className="sr-only">
+                        {destinationGroup.name}
+                      </span>
+                    )}
+                  </button>
+                </PopoverTrigger>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={6} className="max-w-72">
+                <p>{t("createProfile.moreOptions")}</p>
+                {destinationGroup && (
+                  <p className="flex items-center gap-1 opacity-70">
+                    <LuFolder className="size-3 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{destinationGroup.name}</span>
+                  </p>
+                )}
+              </TooltipContent>
+            </Tooltip>
+            <PopoverContent className="w-64 p-0" align="start" sideOffset={6}>
+              <Command>
+                {groups.length > 6 && (
+                  <CommandInput
+                    placeholder={t("commandPalette.pages.group.placeholder")}
+                  />
+                )}
+                <CommandList id={groupListboxId}>
+                  <CommandEmpty>
+                    {t("createProfile.group.notFound")}
+                  </CommandEmpty>
+                  <CommandGroup heading={t("profiles.table.group")}>
+                    <CommandItem
+                      value="__no_group__"
+                      keywords={[t("groups.noGroup")]}
+                      onSelect={() => {
+                        setDestinationGroupId(null);
+                        setMorePopoverOpen(false);
+                      }}
                     >
-                      <PillIcon on={!!destinationGroup} animate={animateEntry}>
-                        <LuEllipsis />
-                      </PillIcon>
-                      {destinationGroup && (
-                        <span id={groupValueId} className="sr-only">
-                          {destinationGroup.name}
-                        </span>
-                      )}
-                    </button>
-                  </PopoverTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6} className="max-w-72">
-                  <p>{t("createProfile.moreOptions")}</p>
-                  {destinationGroup && (
-                    <p className="flex items-center gap-1 opacity-70">
-                      <LuFolder
-                        className="size-3 shrink-0"
+                      <LuCheck
+                        className={cn(
+                          "size-4 shrink-0",
+                          !destinationGroup ? "opacity-100" : "opacity-0",
+                        )}
                         aria-hidden="true"
                       />
-                      <span className="truncate">{destinationGroup.name}</span>
-                    </p>
-                  )}
-                </TooltipContent>
-              </Tooltip>
-              <PopoverContent className="w-64 p-0" align="start" sideOffset={6}>
-                <Command>
-                  {groups.length > 6 && (
-                    <CommandInput
-                      placeholder={t("commandPalette.pages.group.placeholder")}
-                    />
-                  )}
-                  <CommandList id={groupListboxId}>
-                    <CommandEmpty>
-                      {t("createProfile.group.notFound")}
-                    </CommandEmpty>
-                    <CommandGroup heading={t("profiles.table.group")}>
+                      {t("groups.noGroup")}
+                    </CommandItem>
+                    {groups.map((group) => (
                       <CommandItem
-                        value="__no_group__"
-                        keywords={[t("groups.noGroup")]}
+                        key={group.id}
+                        value={group.id}
+                        keywords={[group.name]}
                         onSelect={() => {
-                          setDestinationGroupId(null);
+                          setDestinationGroupId(group.id);
                           setMorePopoverOpen(false);
                         }}
                       >
                         <LuCheck
                           className={cn(
                             "size-4 shrink-0",
-                            !destinationGroup ? "opacity-100" : "opacity-0",
+                            destinationGroup?.id === group.id
+                              ? "opacity-100"
+                              : "opacity-0",
                           )}
                           aria-hidden="true"
                         />
-                        {t("groups.noGroup")}
+                        <LuFolder
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{group.name}</span>
                       </CommandItem>
-                      {groups.map((group) => (
-                        <CommandItem
-                          key={group.id}
-                          value={group.id}
-                          keywords={[group.name]}
-                          onSelect={() => {
-                            setDestinationGroupId(group.id);
-                            setMorePopoverOpen(false);
-                          }}
-                        >
-                          <LuCheck
-                            className={cn(
-                              "size-4 shrink-0",
-                              destinationGroup?.id === group.id
-                                ? "opacity-100"
-                                : "opacity-0",
-                            )}
-                            aria-hidden="true"
-                          />
-                          <LuFolder
-                            className="size-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{group.name}</span>
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-          </motion.div>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+        </motion.div>
 
-          {(ephemeral || enablePassword) && <EphemeralStorageNotice />}
+        {(ephemeral || enablePassword) && <EphemeralStorageNotice />}
 
-          {enablePassword && (
-            <motion.div className="space-y-1.5" {...reveal}>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div>
-                  <Label htmlFor="profile-password" className="sr-only">
-                    {t("profilePassword.fields.newPassword")}
-                  </Label>
-                  <Input
-                    id="profile-password"
-                    variant="soft"
-                    type="password"
-                    value={password}
-                    onChange={(event) => {
-                      setPassword(event.target.value);
-                      setPasswordError(null);
-                    }}
-                    placeholder={t("profilePassword.fields.newPassword")}
-                    autoComplete="new-password"
-                    aria-invalid={!!passwordError}
-                    aria-describedby={
-                      passwordError ? "profile-password-error" : undefined
-                    }
-                    disabled={isCreating}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="profile-password-confirm" className="sr-only">
-                    {t("profilePassword.fields.confirm")}
-                  </Label>
-                  <Input
-                    id="profile-password-confirm"
-                    variant="soft"
-                    type="password"
-                    value={passwordConfirm}
-                    onChange={(event) => {
-                      setPasswordConfirm(event.target.value);
-                      setPasswordError(null);
-                    }}
-                    placeholder={t("profilePassword.fields.confirm")}
-                    autoComplete="new-password"
-                    aria-invalid={!!passwordError}
-                    aria-describedby={
-                      passwordError ? "profile-password-error" : undefined
-                    }
-                    disabled={isCreating}
-                  />
-                </div>
-              </div>
-              {passwordError && (
-                <motion.p
-                  key={passwordError}
-                  id="profile-password-error"
-                  role="alert"
-                  className="px-1 text-xs text-destructive-text"
-                  initial={animateEntry ? { x: 0 } : false}
-                  animate={animateEntry ? { x: [0, -4, 4, -2, 0] } : { x: 0 }}
-                  transition={{
-                    duration: MOTION_DURATION.slow,
-                    ease: MOTION_EASE_OUT,
+        {enablePassword && (
+          <motion.div className="space-y-1.5" {...reveal}>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="profile-password" className="sr-only">
+                  {t("profilePassword.fields.newPassword")}
+                </Label>
+                <Input
+                  id="profile-password"
+                  variant="soft"
+                  type="password"
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    setPasswordError(null);
                   }}
-                >
-                  {passwordError}
-                </motion.p>
-              )}
-            </motion.div>
-          )}
+                  placeholder={t("profilePassword.fields.newPassword")}
+                  autoComplete="new-password"
+                  aria-invalid={!!passwordError}
+                  aria-describedby={
+                    passwordError ? "profile-password-error" : undefined
+                  }
+                />
+              </div>
+              <div>
+                <Label htmlFor="profile-password-confirm" className="sr-only">
+                  {t("profilePassword.fields.confirm")}
+                </Label>
+                <Input
+                  id="profile-password-confirm"
+                  variant="soft"
+                  type="password"
+                  value={passwordConfirm}
+                  onChange={(event) => {
+                    setPasswordConfirm(event.target.value);
+                    setPasswordError(null);
+                  }}
+                  placeholder={t("profilePassword.fields.confirm")}
+                  autoComplete="new-password"
+                  aria-invalid={!!passwordError}
+                  aria-describedby={
+                    passwordError ? "profile-password-error" : undefined
+                  }
+                />
+              </div>
+            </div>
+            {passwordError && (
+              <motion.p
+                key={passwordError}
+                id="profile-password-error"
+                role="alert"
+                className="px-1 text-xs text-destructive-text"
+                initial={animateEntry ? { x: 0 } : false}
+                animate={animateEntry ? { x: [0, -4, 4, -2, 0] } : { x: 0 }}
+                transition={{
+                  duration: MOTION_DURATION.slow,
+                  ease: MOTION_EASE_OUT,
+                }}
+              >
+                {passwordError}
+              </motion.p>
+            )}
+          </motion.div>
+        )}
 
-          {crossOs && (
-            <motion.p
-              role="status"
-              className={cn(STATUS_CLASS, "items-start")}
-              {...reveal}
-            >
-              <LuTriangleAlert
-                className="mt-0.5 size-3.5 shrink-0"
-                aria-hidden="true"
-              />
-              {t("fingerprint.crossOsWarning")}
-            </motion.p>
-          )}
-
-          {downloading ? (
+        {downloading ? (
+          <motion.p role="status" className={STATUS_CLASS} {...reveal}>
+            <LuLoaderCircle
+              className="size-3.5 shrink-0 animate-spin"
+              aria-hidden="true"
+            />
+            {t("createProfile.version.createWhenReady", {
+              browser: engineLabel,
+            })}
+          </motion.p>
+        ) : (
+          !creatableVersion &&
+          (isLoadingReleaseTypes ? (
             <motion.p role="status" className={STATUS_CLASS} {...reveal}>
               <LuLoaderCircle
                 className="size-3.5 shrink-0 animate-spin"
                 aria-hidden="true"
               />
-              {t("createProfile.version.downloading", {
-                browser: engineLabel,
-                version: latestVersion,
-              })}
+              {t("createProfile.version.fetching")}
             </motion.p>
-          ) : (
-            !creatableVersion &&
-            (isLoadingReleaseTypes ? (
-              <motion.p role="status" className={STATUS_CLASS} {...reveal}>
-                <LuLoaderCircle
-                  className="size-3.5 shrink-0 animate-spin"
-                  aria-hidden="true"
-                />
-                {t("createProfile.version.fetching")}
-              </motion.p>
-            ) : releaseTypesError ? (
-              <motion.div
-                role="alert"
-                className={cn(STATUS_CLASS, "bg-destructive/10 py-1.5 pr-1.5")}
-                {...reveal}
+          ) : releaseTypesError ? (
+            <motion.div
+              role="alert"
+              className={cn(STATUS_CLASS, "bg-destructive/10 py-1.5 pr-1.5")}
+              {...reveal}
+            >
+              <p className="flex-1 text-destructive-text">
+                {t("createProfile.version.fetchError")}
+              </p>
+              <Button
+                onClick={() => void loadReleaseTypes()}
+                size="sm"
+                variant="soft"
+                className="h-7 rounded-md text-xs"
               >
-                <p className="flex-1 text-destructive-text">
-                  {t("createProfile.version.fetchError")}
-                </p>
-                <Button
-                  onClick={() => void loadReleaseTypes()}
-                  size="sm"
-                  variant="soft"
-                  className="h-7 rounded-md text-xs"
-                >
-                  {t("common.buttons.retry")}
-                </Button>
-              </motion.div>
-            ) : latestVersion ? (
-              <motion.div
-                className={cn(STATUS_CLASS, "py-1.5 pr-1.5")}
-                {...reveal}
-              >
-                <p className="flex-1">
-                  {t("createProfile.version.needsDownload", {
-                    browser: engineLabel,
-                    version: latestVersion,
-                  })}
-                </p>
-                <Button
-                  onClick={() => void handleDownload()}
-                  size="sm"
-                  className="h-7 rounded-md text-xs"
-                >
-                  {t("common.buttons.download")}
-                </Button>
-              </motion.div>
-            ) : (
-              <p
-                role="status"
-                className={cn(STATUS_CLASS, "text-warning-text")}
-              >
-                {t("createProfile.platformUnavailable", {
+                {t("common.buttons.retry")}
+              </Button>
+            </motion.div>
+          ) : latestVersion ? (
+            <motion.div
+              className={cn(STATUS_CLASS, "py-1.5 pr-1.5")}
+              {...reveal}
+            >
+              <p className="flex-1">
+                {t("createProfile.version.needsDownload", {
                   browser: engineLabel,
+                  version: latestVersion,
                 })}
               </p>
-            ))
-          )}
-
-          {hourlyCapReached && (
-            <motion.p
-              role="status"
-              data-slot="hourly-limit"
-              className={cn(STATUS_CLASS, "items-start")}
-              {...reveal}
-            >
-              <LuClock
-                className="mt-0.5 size-3.5 shrink-0"
-                aria-hidden="true"
-              />
-              {t("createProfile.hourlyLimit.reached", {
-                limit: allowance.per_hour,
-                minutes: Math.max(
-                  1,
-                  Math.ceil((allowance.retry_after_secs ?? 60) / 60),
-                ),
-              })}
-            </motion.p>
-          )}
-
-          {creatingQuickly && (
-            <motion.div
-              role="status"
-              className={cn(
-                STATUS_CLASS,
-                "items-start bg-warning/10 text-warning-text",
-              )}
-              {...reveal}
-            >
-              <LuTriangleAlert
-                className="mt-0.5 size-3.5 shrink-0"
-                aria-hidden="true"
-              />
-              <div className="space-y-0.5">
-                <p className="font-medium">
-                  {t("createProfile.hourlyLimit.warningTitle")}
-                </p>
-                <p>{t("createProfile.hourlyLimit.warning")}</p>
-              </div>
+              <Button
+                onClick={() => void handleDownload()}
+                size="sm"
+                className="h-7 rounded-md text-xs"
+              >
+                {t("common.buttons.download")}
+              </Button>
             </motion.div>
-          )}
+          ) : (
+            <p role="status" className={cn(STATUS_CLASS, "text-warning-text")}>
+              {t("createProfile.platformUnavailable", {
+                browser: engineLabel,
+              })}
+            </p>
+          ))
+        )}
 
-          <div id={advancedOptionsId} hidden={!advancedOpen}>
-            <AnimatedDisclosureContent
-              open={advancedOpen}
-              className="space-y-4 pt-2"
-            >
-              <SoftFields>
-                <div className="space-y-4">
-                  <div className="space-y-1.5">
+        {hourlyCapReached && (
+          <motion.p
+            role="status"
+            data-slot="hourly-limit"
+            className={cn(STATUS_CLASS, "items-start")}
+            {...reveal}
+          >
+            <LuClock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            {t("createProfile.hourlyLimit.reached", {
+              minutes: Math.max(
+                1,
+                Math.ceil((allowance.retry_after_secs ?? 60) / 60),
+              ),
+            })}
+          </motion.p>
+        )}
+
+        <div id={advancedOptionsId} hidden={!advancedOpen}>
+          <AnimatedDisclosureContent
+            open={advancedOpen}
+            className="space-y-4 pt-2"
+          >
+            <SoftFields>
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="launch-hook-url"
+                    className={FIELD_LABEL_CLASS}
+                  >
+                    {t("createProfile.launchHook.label")}
+                  </Label>
+                  <Input
+                    id="launch-hook-url"
+                    variant="soft"
+                    value={launchHook}
+                    onChange={(event) => setLaunchHook(event.target.value)}
+                    placeholder={t("createProfile.launchHook.placeholder")}
+                  />
+                </div>
+                <div
+                  className={cn(
+                    "grid gap-4",
+                    extensionGroups.length > 0 && "sm:grid-cols-2",
+                  )}
+                >
+                  <div className="min-w-0 space-y-1.5">
                     <Label
-                      htmlFor="launch-hook-url"
+                      htmlFor="profile-dns-blocklist"
                       className={FIELD_LABEL_CLASS}
                     >
-                      {t("createProfile.launchHook.label")}
+                      {t("dnsBlocklist.title")}
                     </Label>
-                    <Input
-                      id="launch-hook-url"
-                      variant="soft"
-                      value={launchHook}
-                      onChange={(event) => setLaunchHook(event.target.value)}
-                      placeholder={t("createProfile.launchHook.placeholder")}
-                      disabled={isCreating}
-                    />
+                    <Select
+                      value={dnsBlocklist || "none"}
+                      onValueChange={(value) =>
+                        setDnsBlocklist(value === "none" ? "" : value)
+                      }
+                    >
+                      <SelectTrigger
+                        id="profile-dns-blocklist"
+                        variant="soft"
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">
+                          {t("dnsBlocklist.none")}
+                        </SelectItem>
+                        {DNS_BLOCKLIST_LEVELS.map((level) => (
+                          <SelectItem key={level.value} value={level.value}>
+                            {t(level.labelKey)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
-                  <div
-                    className={cn(
-                      "grid gap-4",
-                      extensionGroups.length > 0 && "sm:grid-cols-2",
-                    )}
-                  >
+                  {extensionGroups.length > 0 && (
                     <div className="min-w-0 space-y-1.5">
                       <Label
-                        htmlFor="profile-dns-blocklist"
+                        htmlFor="profile-extension-group"
                         className={FIELD_LABEL_CLASS}
                       >
-                        {t("dnsBlocklist.title")}
+                        {t("extensions.extensionGroup")}
                       </Label>
                       <Select
-                        value={dnsBlocklist || "none"}
+                        value={effectiveExtensionGroupId ?? "none"}
                         onValueChange={(value) =>
-                          setDnsBlocklist(value === "none" ? "" : value)
+                          setSelectedExtensionGroupId(
+                            value === "none" ? undefined : value,
+                          )
                         }
-                        disabled={isCreating}
                       >
                         <SelectTrigger
-                          id="profile-dns-blocklist"
+                          id="profile-extension-group"
                           variant="soft"
                           className="w-full"
                         >
@@ -1577,273 +1546,163 @@ export function CreateProfileDialog({
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="none">
-                            {t("dnsBlocklist.none")}
+                            {t("profileInfo.values.none")}
                           </SelectItem>
-                          {DNS_BLOCKLIST_LEVELS.map((level) => (
-                            <SelectItem key={level.value} value={level.value}>
-                              {t(level.labelKey)}
-                            </SelectItem>
-                          ))}
+                          {extensionGroups.map((group) => {
+                            const fits = extensionGroupFits.get(group.id);
+                            return (
+                              <SelectItem
+                                key={group.id}
+                                value={group.id}
+                                disabled={!fits}
+                              >
+                                {group.name} ({group.extension_ids.length})
+                                {!fits && (
+                                  <span className="ml-2 text-muted-foreground">
+                                    {t(
+                                      "createProfile.extensionGroupWrongEngine",
+                                      { engine: engineLabel },
+                                    )}
+                                  </span>
+                                )}
+                              </SelectItem>
+                            );
+                          })}
                         </SelectContent>
                       </Select>
                     </div>
-                    {extensionGroups.length > 0 && (
-                      <div className="min-w-0 space-y-1.5">
-                        <Label
-                          htmlFor="profile-extension-group"
-                          className={FIELD_LABEL_CLASS}
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="profile-dns-server"
+                    className={FIELD_LABEL_CLASS}
+                  >
+                    {t("dnsServer.label")}
+                  </Label>
+                  <DnsServerField
+                    id="profile-dns-server"
+                    value={dnsServer}
+                    onChange={setDnsServer}
+                    onValidityChange={setDnsServerValid}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="profile-start-pages"
+                    className={FIELD_LABEL_CLASS}
+                  >
+                    {t("profileInfo.sections.startPages")}
+                  </Label>
+                  <Textarea
+                    id="profile-start-pages"
+                    variant="soft"
+                    value={startPages}
+                    onChange={(event) => setStartPages(event.target.value)}
+                    placeholder={t("startPages.placeholder")}
+                    rows={3}
+                    spellCheck={false}
+                    className="font-mono text-xs"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t("startPages.description")}
+                  </p>
+                </div>
+                <div className="space-y-4 pt-1">
+                  {creatableVersion && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("createProfile.version.available", {
+                        browser: engineLabel,
+                        version: creatableVersion,
+                      })}
+                    </p>
+                  )}
+                  {creatableVersion &&
+                    latestVersion &&
+                    !downloadedVersions.includes(latestVersion) &&
+                    !downloading && (
+                      <div className={cn(STATUS_CLASS, "py-1.5 pr-1.5")}>
+                        <p className="flex-1">
+                          {t("createProfile.version.upgradeAvailable", {
+                            browser: engineLabel,
+                            version: latestVersion,
+                          })}
+                        </p>
+                        <Button
+                          onClick={() => void handleDownload()}
+                          size="sm"
+                          variant="soft"
+                          className="h-7 rounded-md text-xs"
                         >
-                          {t("extensions.extensionGroup")}
-                        </Label>
-                        <Select
-                          value={effectiveExtensionGroupId ?? "none"}
-                          onValueChange={(value) =>
-                            setSelectedExtensionGroupId(
-                              value === "none" ? undefined : value,
-                            )
-                          }
-                          disabled={isCreating}
-                        >
-                          <SelectTrigger
-                            id="profile-extension-group"
-                            variant="soft"
-                            className="w-full"
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="none">
-                              {t("profileInfo.values.none")}
-                            </SelectItem>
-                            {extensionGroups.map((group) => {
-                              const fits = extensionGroupFits.get(group.id);
-                              return (
-                                <SelectItem
-                                  key={group.id}
-                                  value={group.id}
-                                  disabled={!fits}
-                                >
-                                  {group.name} ({group.extension_ids.length})
-                                  {!fits && (
-                                    <span className="ml-2 text-muted-foreground">
-                                      {t(
-                                        "createProfile.extensionGroupWrongEngine",
-                                        { engine: ENGINE_LABELS[engine] },
-                                      )}
-                                    </span>
-                                  )}
-                                </SelectItem>
-                              );
-                            })}
-                          </SelectContent>
-                        </Select>
+                          {t("common.buttons.download")}
+                        </Button>
                       </div>
                     )}
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="profile-dns-server"
-                      className={FIELD_LABEL_CLASS}
-                    >
-                      {t("dnsServer.label")}
-                    </Label>
-                    <DnsServerField
-                      id="profile-dns-server"
-                      value={dnsServer}
-                      onChange={setDnsServer}
-                      onValidityChange={setDnsServerValid}
-                      disabled={isCreating}
+                  {engine === "camoufox" ? (
+                    <SharedCamoufoxConfigForm
+                      className="[&_[data-slot=select-trigger]]:w-full"
+                      config={camoufoxConfig}
+                      onConfigChange={updateCamoufoxConfig}
+                      isCreating
+                      forceAdvanced
+                      readOnly={false}
+                      browserType="camoufox"
+                      crossOsUnlocked={crossOsUnlocked}
+                      limitedMode={!crossOsUnlocked}
+                      profileVersion={creatableVersion}
+                      profileBrowser="camoufox"
                     />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="profile-start-pages"
-                      className={FIELD_LABEL_CLASS}
-                    >
-                      {t("profileInfo.sections.startPages")}
-                    </Label>
-                    <Textarea
-                      id="profile-start-pages"
-                      variant="soft"
-                      value={startPages}
-                      onChange={(event) => setStartPages(event.target.value)}
-                      placeholder={t("startPages.placeholder")}
-                      rows={3}
-                      spellCheck={false}
-                      disabled={isCreating}
-                      className="font-mono text-xs"
+                  ) : (
+                    <WayfernConfigForm
+                      className="[&_[data-slot=select-trigger]]:w-full"
+                      config={wayfernConfig}
+                      onConfigChange={updateWayfernConfig}
+                      isCreating
+                      forceAdvanced
+                      readOnly={false}
+                      crossOsUnlocked={crossOsUnlocked}
+                      limitedMode={!crossOsUnlocked}
+                      osPicker={false}
+                      profileVersion={creatableVersion}
+                      profileBrowser="wayfern"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      {t("startPages.description")}
-                    </p>
-                  </div>
-                  <div className="space-y-4 pt-1">
-                    {creatableVersion && (
-                      <p className="text-xs text-muted-foreground">
-                        {t("createProfile.version.available", {
-                          browser: engineLabel,
-                          version: creatableVersion,
-                        })}
-                      </p>
-                    )}
-                    {creatableVersion &&
-                      latestVersion &&
-                      !downloadedVersions.includes(latestVersion) &&
-                      !downloading && (
-                        <div className={cn(STATUS_CLASS, "py-1.5 pr-1.5")}>
-                          <p className="flex-1">
-                            {t("createProfile.version.upgradeAvailable", {
-                              browser: engineLabel,
-                              version: latestVersion,
-                            })}
-                          </p>
-                          <Button
-                            onClick={() => void handleDownload()}
-                            size="sm"
-                            variant="soft"
-                            className="h-7 rounded-md text-xs"
-                            disabled={isCreating}
-                          >
-                            {t("common.buttons.download")}
-                          </Button>
-                        </div>
-                      )}
-                    {engine === "camoufox" ? (
-                      <SharedCamoufoxConfigForm
-                        className="[&_[data-slot=select-trigger]]:w-full"
-                        config={camoufoxConfig}
-                        onConfigChange={updateCamoufoxConfig}
-                        isCreating
-                        forceAdvanced
-                        readOnly={isCreating}
-                        browserType="camoufox"
-                        crossOsUnlocked={crossOsUnlocked}
-                        limitedMode={!crossOsUnlocked}
-                        profileVersion={creatableVersion}
-                        profileBrowser="camoufox"
-                      />
-                    ) : (
-                      <WayfernConfigForm
-                        className="[&_[data-slot=select-trigger]]:w-full"
-                        config={wayfernConfig}
-                        onConfigChange={updateWayfernConfig}
-                        isCreating
-                        forceAdvanced
-                        readOnly={isCreating}
-                        crossOsUnlocked={crossOsUnlocked}
-                        limitedMode={!crossOsUnlocked}
-                        osPicker={false}
-                        profileVersion={creatableVersion}
-                        profileBrowser="wayfern"
-                      />
-                    )}
-                  </div>
+                  )}
                 </div>
-              </SoftFields>
-            </AnimatedDisclosureContent>
-          </div>
+              </div>
+            </SoftFields>
+          </AnimatedDisclosureContent>
         </div>
+      </div>
 
-        <DialogFooter className="items-center">
-          {/* Every control here keeps its size whatever the count, so the
-              row never reflows; the batch progress takes the place of
-              Advanced options without moving the buttons. */}
-          <div className="relative flex min-w-0 grow items-center">
-            <Button
-              variant="subtle"
-              size="sm"
-              className={cn(
-                "-ml-2 gap-1 rounded-lg px-2",
-                progress && "invisible",
-              )}
-              aria-expanded={advancedOpen}
-              aria-controls={advancedOptionsId}
-              onClick={() => setAdvancedOpen((open) => !open)}
-              disabled={isCreating}
-            >
-              <AnimatedDisclosureChevron open={advancedOpen}>
-                <LuChevronRight className="size-4" />
-              </AnimatedDisclosureChevron>
-              {t("createProfile.advancedOptions")}
-            </Button>
-            <p
-              role="status"
-              data-slot="profile-create-progress"
-              className="pointer-events-none absolute inset-0 flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums"
-            >
-              {progress && (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className="h-1 w-12 shrink-0 overflow-hidden rounded-full bg-foreground/10"
-                  >
-                    <motion.span
-                      className="block h-full rounded-full bg-foreground"
-                      style={{ originX: 0 }}
-                      initial={false}
-                      animate={{
-                        scaleX: progress.total
-                          ? progress.done / progress.total
-                          : 0,
-                      }}
-                      transition={{
-                        duration: animateEntry ? MOTION_DURATION.slow : 0,
-                        ease: MOTION_EASE_OUT,
-                      }}
-                    />
-                  </span>
-                  <span className="truncate">
-                    {t("templates.progress", progress)}
-                  </span>
-                </>
-              )}
-            </p>
-          </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            <Button
-              variant="subtle"
-              data-slot={progress ? "profile-create-stop" : undefined}
-              onClick={
-                progress
-                  ? () => void invoke("cancel_bulk_create_profiles")
-                  : handleClose
-              }
-              disabled={isCreating && !progress}
-            >
-              <SwapLabel
-                labels={[t("common.buttons.cancel"), t("templates.stop")]}
-                shown={progress ? 1 : 0}
-              />
-            </Button>
-            <CountStepper
-              value={count}
-              max={maxCount}
-              onChange={changeCount}
-              disabled={isCreating}
-              hint={countHint}
-            />
-            {closeABrowser ? (
-              <Tooltip delayDuration={300}>
-                <TooltipTrigger asChild>
-                  <span
-                    data-slot="profile-create-close-a-browser"
-                    // A disabled button takes no pointer events, so the
-                    // reason lives on its wrapper.
-                    className="inline-flex rounded-md"
-                  >
-                    {createButton}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6} className="max-w-72">
-                  {t("backendErrors.tooManyBrowsersRunning")}
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              createButton
-            )}
-          </div>
-        </DialogFooter>
-      </DialogContent>
+      <DialogFooter className="items-center">
+        <div className="flex min-w-0 grow items-center">
+          <Button
+            variant="subtle"
+            size="sm"
+            className="-ml-2 gap-1 rounded-lg px-2"
+            aria-expanded={advancedOpen}
+            aria-controls={advancedOptionsId}
+            onClick={() => setAdvancedOpen((open) => !open)}
+          >
+            <AnimatedDisclosureChevron open={advancedOpen}>
+              <LuChevronRight className="size-4" />
+            </AnimatedDisclosureChevron>
+            {t("createProfile.advancedOptions")}
+          </Button>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button variant="subtle" onClick={onCancel}>
+            {t("common.buttons.cancel")}
+          </Button>
+          <CountStepper
+            value={count}
+            max={maxCount}
+            onChange={changeCount}
+            hint={countHint}
+          />
+          {createButton}
+        </div>
+      </DialogFooter>
       <ProxyFormDialog
         isOpen={showProxyForm}
         onClose={() => setShowProxyForm(false)}
@@ -1862,7 +1721,167 @@ export function CreateProfileDialog({
           setSelectedProxyId(proxy.id);
         }}
       />
-    </Dialog>
+    </>
+  );
+}
+
+function sameScreen(a: ScreenSize | undefined, b: ScreenSize | undefined) {
+  return a?.width === b?.width && a?.height === b?.height;
+}
+
+/**
+ * The screen of a new profile, from the sizes the browser lists for its OS.
+ * Not shown when the browser has no such list.
+ */
+function ScreenPicker({
+  version,
+  os,
+  screen,
+  onChange,
+  disabled,
+  animate,
+}: {
+  version: string;
+  os: WayfernOS;
+  screen: ScreenSize | undefined;
+  onChange: (screen: ScreenSize | undefined) => void;
+  disabled?: boolean;
+  animate: boolean;
+}) {
+  const { t } = useTranslation();
+  const labelId = useId();
+  const valueId = useId();
+  const listboxId = useId();
+  const [open, setOpen] = useState(false);
+  const key = `${version}|${os}`;
+  // `null`: the browser lists no sizes, or could not list them.
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    sizes: ScreenSize[] | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    invoke<ScreenSize[] | null>("get_wayfern_screen_options", { version, os })
+      .then((sizes) => {
+        if (current) setLoaded({ key: `${version}|${os}`, sizes });
+      })
+      .catch((error: unknown) => {
+        console.error("Failed to read the screen sizes:", error);
+        if (current) setLoaded({ key: `${version}|${os}`, sizes: null });
+      });
+    return () => {
+      current = false;
+    };
+  }, [version, os]);
+
+  // The browser that read the sizes waits for this dialog's creation; once
+  // the picker is gone it has nothing left to do.
+  useEffect(
+    () => () => {
+      void invoke("release_wayfern_screen_helper").catch((error: unknown) => {
+        console.error("Failed to release the screen size browser:", error);
+      });
+    },
+    [],
+  );
+
+  const sizes = loaded?.key === key ? loaded.sizes : undefined;
+  const loading = sizes === undefined;
+  const offered = !screen || !!sizes?.some((size) => sameScreen(size, screen));
+
+  // A size this browser does not list is no choice at all.
+  useEffect(() => {
+    if (!loading && !offered) onChange(undefined);
+  }, [loading, offered, onChange]);
+
+  if (sizes === null) return null;
+
+  const sizeLabel = (size: ScreenSize) =>
+    t("createProfile.screen.size", {
+      width: size.width,
+      height: size.height,
+    });
+
+  return (
+    <>
+      <span id={labelId} className="sr-only">
+        {t("createProfile.screen.label")}
+      </span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            id="profile-screen"
+            type="button"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={listboxId}
+            aria-labelledby={`${labelId} ${valueId}`}
+            aria-busy={loading}
+            className={cn(optionPill(!!screen), "shrink-0")}
+            disabled={disabled || loading}
+          >
+            <PillIcon on={!!screen} animate={animate}>
+              {loading ? (
+                <LuLoaderCircle className="animate-spin motion-reduce:animate-none" />
+              ) : (
+                <LuMonitor />
+              )}
+            </PillIcon>
+            <PillLabel
+              id={valueId}
+              label={
+                screen ? sizeLabel(screen) : t("createProfile.screen.anyScreen")
+              }
+              animate={animate}
+            />
+            <LuChevronDown
+              className={cn(
+                "-mr-0.5 opacity-60 transition-transform duration-200 motion-reduce:transition-none",
+                open && "rotate-180",
+              )}
+              aria-hidden="true"
+            />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent className="w-52 p-0" align="end" sideOffset={6}>
+          <Command>
+            {(sizes?.length ?? 0) > SCREEN_SEARCH_FROM && (
+              <CommandInput placeholder={t("createProfile.screen.search")} />
+            )}
+            <CommandList id={listboxId}>
+              <CommandEmpty>{t("createProfile.screen.notFound")}</CommandEmpty>
+              <CommandGroup heading={t("createProfile.screen.label")}>
+                {[undefined, ...(sizes ?? [])].map((size) => (
+                  <CommandItem
+                    key={size ? `${size.width}x${size.height}` : "any"}
+                    value={size ? `${size.width}x${size.height}` : "__any__"}
+                    keywords={[
+                      size ? sizeLabel(size) : t("createProfile.screen.any"),
+                    ]}
+                    onSelect={() => {
+                      onChange(size);
+                      setOpen(false);
+                    }}
+                  >
+                    <LuCheck
+                      className={cn(
+                        "size-4 shrink-0",
+                        sameScreen(size, screen) ? "opacity-100" : "opacity-0",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate tabular-nums">
+                      {size ? sizeLabel(size) : t("createProfile.screen.any")}
+                    </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </>
   );
 }
 
@@ -1871,22 +1890,19 @@ function groupFromFilter(filter: string | undefined): string | null {
   return filter && filter !== "__all__" ? filter : null;
 }
 
-/** Mirror of `profile_generation_limiter::Allowance`. */
+/** What `get_profile_creation_allowance` returns. */
 interface ProfileCreationAllowance {
-  enforcement: "hard" | "soft";
-  per_hour: number;
-  used: number;
-  retry_after_secs: number | null;
+  /** Profiles the hour still admits; -1 when the plan has no hourly limit. */
   remaining: number;
-  close_a_browser: boolean;
+  retry_after_secs: number | null;
 }
 
 const STATUS_CLASS =
-  "flex items-center gap-2 rounded-lg bg-foreground/4 px-3 py-2 text-xs text-muted-foreground";
+  "flex items-center gap-2 rounded-lg bg-foreground/5 px-3 py-2 text-xs text-muted-foreground";
 
 const FIELD_LABEL_CLASS = "text-xs font-medium text-muted-foreground";
 
-function optionPill(on: boolean) {
+export function optionPill(on: boolean) {
   return cn(
     "inline-flex h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-sm font-medium select-none transition-[background-color,color,box-shadow,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 motion-reduce:active:scale-100 [&_svg]:size-3.5 [&_svg]:shrink-0",
     FOCUS_RING,
@@ -1979,7 +1995,7 @@ function OptionToggle({
   id: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
-  disabled: boolean;
+  disabled?: boolean;
   animate: boolean;
   icon: React.ReactNode;
   label: string;
@@ -2016,7 +2032,6 @@ function TemplatePicker({
   onSave,
   onDelete,
   onDeleteNow,
-  disabled,
   animate,
 }: {
   templates: ProfileTemplate[];
@@ -2027,7 +2042,6 @@ function TemplatePicker({
   onDelete: (template: ProfileTemplate, confirm: () => void) => Promise<void>;
   /** Deletes it after the inline confirmation. */
   onDeleteNow: (template: ProfileTemplate) => Promise<void>;
-  disabled: boolean;
   animate: boolean;
 }) {
   const { t } = useTranslation();
@@ -2065,7 +2079,6 @@ function TemplatePicker({
           aria-haspopup="dialog"
           aria-describedby={valueId}
           className={cn(optionPill(applied !== null), "h-7 shrink-0 text-xs")}
-          disabled={disabled}
         >
           <PillIcon on={applied !== null} animate={animate}>
             <LuLayoutTemplate />
@@ -2216,26 +2229,6 @@ export interface CountHintLine {
   atLimitOnly?: boolean;
 }
 
-/** Shows one label in the width of the widest, so swapping them moves nothing. */
-function SwapLabel({ labels, shown }: { labels: string[]; shown: number }) {
-  return (
-    <span className="inline-grid">
-      {labels.map((label, index) => (
-        <span
-          key={label}
-          aria-hidden={index !== shown}
-          className={cn(
-            "col-start-1 row-start-1",
-            index !== shown && "invisible",
-          )}
-        >
-          {label}
-        </span>
-      ))}
-    </span>
-  );
-}
-
 /**
  * How many profiles to create, from 1 to `max`. Its width never changes, and
  * what the count means (the names, the allowance, the bound) shows in a
@@ -2245,15 +2238,14 @@ export function CountStepper({
   value,
   max,
   onChange,
-  disabled,
   hint,
   onEnter,
 }: {
   value: number;
   max: number;
   onChange: (value: number) => void;
-  disabled: boolean;
   hint: CountHintLine[];
+  /** Enter in the count field (fork: the clone dialog makes its copies). */
   onEnter?: () => void;
 }) {
   const { t } = useTranslation();
@@ -2269,8 +2261,7 @@ export function CountStepper({
 
   const atLimit = value >= max;
   const lines = hint.filter((line) => atLimit || !line.atLimitOnly);
-  const open =
-    !disabled && !dismissed && (hovered || focused) && lines.length > 0;
+  const open = !dismissed && (hovered || focused) && lines.length > 0;
 
   const set = (next: number) => {
     const clamped = Math.min(max, Math.max(1, next));
@@ -2317,7 +2308,7 @@ export function CountStepper({
             aria-label={t("templates.fewer")}
             data-slot="profile-count-fewer"
             className={step}
-            disabled={disabled || value <= 1}
+            disabled={value <= 1}
             onClick={(event) => stepBy(-1, event.currentTarget)}
           >
             <LuMinus aria-hidden="true" />
@@ -2330,7 +2321,6 @@ export function CountStepper({
             aria-label={t("templates.count")}
             aria-describedby={lines.length > 0 ? hintId : undefined}
             value={draft}
-            disabled={disabled}
             onChange={(event) => {
               const digits = event.target.value.replace(/\D/g, "");
               if (digits) set(Number.parseInt(digits, 10));
@@ -2355,7 +2345,7 @@ export function CountStepper({
             aria-label={t("templates.more")}
             data-slot="profile-count-more"
             className={step}
-            disabled={disabled || atLimit}
+            disabled={atLimit}
             onClick={(event) => stepBy(1, event.currentTarget)}
           >
             <LuPlus aria-hidden="true" />

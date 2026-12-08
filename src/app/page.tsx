@@ -1,25 +1,36 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrent } from "@tauri-apps/plugin-deep-link";
 import { useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { AboutDialog } from "@/components/about-dialog";
-import { AccountPage } from "@/components/account-page";
-import { AgentPage, type AgentTab } from "@/components/agent-page";
+import { AgentAlerts } from "@/components/agent-alerts";
+import type { ChatSeed } from "@/components/agent-chat/workspace";
+import {
+  AgentFirstTask,
+  agentFirstTaskDone,
+} from "@/components/agent-first-task";
+import type { AgentView } from "@/components/agent-page";
 import { CamoufoxConfigDialog } from "@/components/camoufox-config-dialog";
 import { CloneProfileDialog } from "@/components/clone-profile-dialog";
 import { CloseConfirmDialog } from "@/components/close-confirm-dialog";
 import { CloudflarePage } from "@/components/cloudflare-page";
 import { CommandPalette } from "@/components/command-palette";
 import { CommercialTrialModal } from "@/components/commercial-trial-modal";
-import { CookieBotPage, type CookieBotTab } from "@/components/cookie-bot-page";
+import type { CookieBotTab } from "@/components/cookie-bot-page";
 import { CookieCopyDialog } from "@/components/cookie-copy-dialog";
 import { CookieManagementDialog } from "@/components/cookie-management-dialog";
 import { CookieRobotDialog } from "@/components/cookie-robot-dialog";
-import { CreateProfileDialog } from "@/components/create-profile-dialog";
+import { CreateSurface, NewButton } from "@/components/create-surface";
 import { DeleteConfirmationDialog } from "@/components/delete-confirmation-dialog";
 import { DeviceCodeVerifyDialog } from "@/components/device-code-verify-dialog";
 import { ExtensionGroupAssignmentDialog } from "@/components/extension-group-assignment-dialog";
@@ -32,7 +43,7 @@ import { ImportProfileDialog } from "@/components/import-profile-dialog";
 import { IntegrationsDialog } from "@/components/integrations-dialog";
 import { LeavePromptDialog } from "@/components/leave-prompt-dialog";
 import { MoveProfilesDialog } from "@/components/move-profiles-dialog";
-import { OnboardingTour, type TourStep } from "@/components/onboarding-tour";
+import { OnboardingTour } from "@/components/onboarding-tour";
 import { PageTransition } from "@/components/page-transition";
 import { PaidWelcomeDialog } from "@/components/paid-welcome-dialog";
 import { PermissionDialog } from "@/components/permission-dialog";
@@ -43,12 +54,14 @@ import {
 } from "@/components/pre-launch-gate-dialog";
 import { ProfilesDataTable } from "@/components/profile-data-table";
 import { ProfileGroupDragProvider } from "@/components/profile-group-drag";
-import {
-  type PasswordDialogMode,
-  ProfilePasswordDialog,
-} from "@/components/profile-password-dialog";
+import { ProfilePasswordDialog } from "@/components/profile-password-dialog";
+import { ProfilePreviewsPage } from "@/components/profile-previews-page";
 import { ProfileSelectorDialog } from "@/components/profile-selector-dialog";
 import { ProfileSyncDialog } from "@/components/profile-sync-dialog";
+import {
+  useAgentActivity,
+  useAgentSummary,
+} from "@/components/profile-table/use-agent-activity";
 import { ProfilesGroupsTabs } from "@/components/profiles-groups-tabs";
 import { ProxyAssignmentDialog } from "@/components/proxy-assignment-dialog";
 import { ProxyDistributionDialog } from "@/components/proxy-distribution-dialog";
@@ -65,7 +78,6 @@ import { SyncConfigDialog } from "@/components/sync-config-dialog";
 import { SyncFollowerDialog } from "@/components/sync-follower-dialog";
 import { SynchronizerPanel } from "@/components/synchronizer-panel";
 import { TableFilterControls } from "@/components/table-controls";
-import { ThankYouDialog } from "@/components/thank-you-dialog";
 import { TipCoachMark } from "@/components/tips/tip-coach-mark";
 import { TipsDialog } from "@/components/tips-dialog";
 import { TotpToolDialog } from "@/components/totp-code";
@@ -74,15 +86,20 @@ import { AutoHeight } from "@/components/ui/auto-height";
 import { WayfernConfigDialog } from "@/components/wayfern-config-dialog";
 import { WayfernTermsDialog } from "@/components/wayfern-terms-dialog";
 import { WelcomeDialog } from "@/components/welcome-dialog";
+import { type WhatsNew, WhatsNewDialog } from "@/components/whats-new-dialog";
 import { WindowResizeWarningDialog } from "@/components/window-resize-warning-dialog";
 import { useWorkspaceJoinLink } from "@/components/workspace-page";
 import { WorkspaceShareDialog } from "@/components/workspace-share-dialog";
 import { useAgentConsole } from "@/hooks/use-agent-console";
+import { useAgentInbox } from "@/hooks/use-agent-inbox";
+import { useAgentAvailability } from "@/hooks/use-agent-tasks";
 import { useAppUpdateNotifications } from "@/hooks/use-app-update-notifications";
 import { useCloudAuth } from "@/hooks/use-cloud-auth";
 import { useCommercialTrial } from "@/hooks/use-commercial-trial";
 import { cookieBotScopeFor, useCookieBot } from "@/hooks/use-cookie-bot";
 import { useGroupEvents } from "@/hooks/use-group-events";
+import { useGroupOrder } from "@/hooks/use-group-order";
+import { useInterfaceZoom } from "@/hooks/use-interface-zoom";
 import { useKonamiCode } from "@/hooks/use-konami-code";
 import { useDocumentLanguage } from "@/hooks/use-language";
 import { useLaunchNotices } from "@/hooks/use-launch-notices";
@@ -96,6 +113,7 @@ import { useProxyEvents } from "@/hooks/use-proxy-events";
 import { useProxyGeneratorReleaseNotices } from "@/hooks/use-proxy-generator-release-notices";
 import { useProxyOutages } from "@/hooks/use-proxy-outages";
 import { useQuickProfile } from "@/hooks/use-quick-profile";
+import { useSiteStorageNotices } from "@/hooks/use-site-storage-notices";
 import { useSyncSessions } from "@/hooks/use-sync-session";
 import { useTips } from "@/hooks/use-tips";
 import { confirmLeave, hasUnsavedChanges } from "@/hooks/use-unsaved-changes";
@@ -104,22 +122,32 @@ import { useVersionUpdater } from "@/hooks/use-version-updater";
 import { useVpnEvents } from "@/hooks/use-vpn-events";
 import { useWayfernTerms } from "@/hooks/use-wayfern-terms";
 import { useWorkspace } from "@/hooks/use-workspace";
-import { parseBackendError, translateBackendError } from "@/lib/backend-errors";
+import { showProfileWindow } from "@/lib/agent-console";
+import { type AgentFocus, requestAgentFocus } from "@/lib/agent-inbox";
+import {
+  leaseExpiryTime,
+  parseBackendError,
+  translateBackendError,
+} from "@/lib/backend-errors";
+import { isCrossOsProfile } from "@/lib/browser-utils";
 import { splitBulkLocked } from "@/lib/bulk-lock";
 import { DONUT_CLOUD } from "@/lib/cloud-only-pages";
 import { fireSprinkleConfetti } from "@/lib/confetti";
+import type { CreateKind } from "@/lib/create-drafts";
 import {
   canUseCookieBot,
   canUseRemoteControl,
   getEntitlements,
   isTeamLauncher,
 } from "@/lib/entitlements";
-import { setOnboardingActive } from "@/lib/onboarding-signal";
+import { stepInterfaceZoom } from "@/lib/interface-zoom";
+import { lazyNamed, preloadLazyChunks } from "@/lib/lazy-named";
 import {
   dismissStartupPermissionPrompt,
   startupPermissionPromptDismissed,
 } from "@/lib/permission-prompt";
 import { type ProfileSearchContext } from "@/lib/profile-search";
+import { useProxyCountries } from "@/lib/proxy-check-store";
 import { startRemoteSession } from "@/lib/remote-sessions";
 import { showRouteFailureToast } from "@/lib/route-failure-toast";
 import {
@@ -144,6 +172,7 @@ import type {
   CamoufoxConfig,
   ConsistencyResult,
   ExtensionGroup,
+  GroupWithCount,
   PreLaunchChecks,
   SyncSettings,
   WayfernConfig,
@@ -153,6 +182,19 @@ type GateRequest = {
   profile: BrowserProfile;
   findings: GateFindings;
 };
+
+const AccountPage = lazyNamed(
+  () => import("@/components/account-page"),
+  "AccountPage",
+);
+const AgentPage = lazyNamed(
+  () => import("@/components/agent-page"),
+  "AgentPage",
+);
+const CookieBotPage = lazyNamed(
+  () => import("@/components/cookie-bot-page"),
+  "CookieBotPage",
+);
 
 type LaunchResult = {
   status: "launched" | "cancelled" | "blocked";
@@ -181,8 +223,6 @@ function consistencyFromErrorParams(
   };
 }
 
-type BrowserTypeString = "camoufox" | "wayfern";
-
 interface PendingUrl {
   id: string;
   url: string;
@@ -196,8 +236,39 @@ function isEmptySettingsSearch(target: HTMLElement | null): boolean {
   );
 }
 
+const NO_GROUPS: GroupWithCount[] = [];
+
+/** The title of each page above its content; the profiles page has none. */
+const PAGE_TITLE_KEYS = {
+  proxies: "pageTitle.proxies",
+  extensions: "pageTitle.extensions",
+  groups: "pageTitle.groups",
+  cookieBot: "pageTitle.cookieBot",
+  agent: "pageTitle.agent",
+  vpns: "pageTitle.vpns",
+  settings: "pageTitle.settings",
+  integrations: "pageTitle.integrations",
+  cloudflare: "pageTitle.cloudflare",
+  account: "pageTitle.account",
+  workspace: "pageTitle.workspace",
+  import: "pageTitle.import",
+  shortcuts: "pageTitle.shortcuts",
+  previews: "pageTitle.previews",
+  trash: "pageTitle.trash",
+} as const satisfies Record<Exclude<AppPage, "profiles">, string>;
+
+/** The pages with the New button, and the tab it opens on. */
+const PAGE_CREATE_KIND: Partial<Record<AppPage, CreateKind>> = {
+  profiles: "profile",
+  groups: "group",
+  proxies: "proxy",
+  vpns: "vpn",
+};
+
 export default function Home() {
   const { t } = useTranslation();
+  const { zoom: interfaceZoom, setZoom: setInterfaceZoom } = useInterfaceZoom();
+  const [whatsNew, setWhatsNew] = useState<WhatsNew | null>(null);
   const reducedMotion = useReducedMotion();
   // Mount global version update listener/toasts
   useVersionUpdater();
@@ -211,19 +282,25 @@ export default function Home() {
     error: profilesError,
     loadProfiles,
   } = useProfileEvents();
+  const profileNames = useMemo(
+    () => profiles.map((profile) => profile.name),
+    [profiles],
+  );
   useLaunchNotices(profiles);
   const proxyOutages = useProxyOutages(profiles, runningProfiles);
   useProxyGeneratorReleaseNotices();
   useProfileTaskReminders(profiles);
+  useSiteStorageNotices(profiles);
 
-  // First-run product tour: coach marks on the real controls.
-  const [tour, setTour] = useState<{ open: boolean; step: TourStep }>({
-    open: false,
-    step: 0,
-  });
+  // First-run tour: one coach mark on the first profile's Launch button,
+  // waiting until that profile exists.
+  const [launchTour, setLaunchTour] = useState<"off" | "waiting" | "open">(
+    "off",
+  );
+  // The agent's first task is on screen, so the day's tip waits.
+  const [agentIntroActive, setAgentIntroActive] = useState(false);
   const onboardingHandledRef = useRef(false);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
-  const [thankYouOpen, setThankYouOpen] = useState(false);
   // null = onboarding decision pending; false = not a first-run session (run
   // normal permission checks); true = first-run session, so "Not now" really
   // defers the standalone permission dialog until a later launch.
@@ -237,41 +314,16 @@ export default function Home() {
     });
   }, []);
 
-  // Welcome flow finished. Existing-profile users are done after the welcome +
-  // commercial-use steps; users with no profile yet continue into the in-app
-  // product tour that walks them through creating their first profile.
-  const handleWelcomeComplete = useCallback(() => {
-    setWelcomeOpen(false);
-    if (profiles.length === 0) {
-      setTour({ open: true, step: 0 });
-    } else {
-      persistOnboardingComplete();
-    }
-  }, [persistOnboardingComplete, profiles.length]);
-
-  // Finishing or skipping the product tour completes the one-shot
-  // onboarding. Only reaching the end earns the celebration.
-  const skipTour = useCallback(() => {
-    setTour((current) => ({ ...current, open: false }));
-    persistOnboardingComplete();
-  }, [persistOnboardingComplete]);
-  const finishTour = useCallback(() => {
-    setTour((current) => ({ ...current, open: false }));
-    persistOnboardingComplete();
-    setThankYouOpen(true);
-  }, [persistOnboardingComplete]);
-
-  // Suppress the global browser-download toasts while onboarding (welcome or
-  // tour) is active — the welcome dialog shows setup progress itself.
+  // Once startup settles, load the split-off chunks so a first open does not
+  // wait for them.
   useEffect(() => {
-    setOnboardingActive(welcomeOpen || tour.open);
-  }, [welcomeOpen, tour.open]);
+    const timer = window.setTimeout(preloadLazyChunks, 3000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
-  // On the very first launch, always show the welcome + commercial-use steps.
-  // The completion flag is only persisted after the user finishes or skips the
-  // full flow, so an interrupted setup can recover on the next launch.
-  // The welcome dialog itself decides whether to continue into the browser
-  // download + profile-creation flow — only when the user has no profile yet.
+  // On the very first launch, show the welcome. The completion flag is
+  // persisted when the welcome is finished or skipped, so a restart before
+  // that shows it again.
   useEffect(() => {
     if (profilesLoading || onboardingHandledRef.current) return;
     onboardingHandledRef.current = true;
@@ -291,14 +343,10 @@ export default function Home() {
     })();
   }, [profilesLoading]);
 
-  // The "create a profile" step moves on to "DNS blocking" as soon as the
-  // first profile exists. The coach mark finds the new row's DNS control by
-  // itself once the row renders.
+  // The coach mark finds the new row's Launch button once the row renders.
   useEffect(() => {
-    if (tour.open && tour.step === 0 && profiles.length > 0) {
-      setTour({ open: true, step: 1 });
-    }
-  }, [tour.open, tour.step, profiles.length]);
+    if (launchTour === "waiting" && profiles.length > 0) setLaunchTour("open");
+  }, [launchTour, profiles.length]);
 
   const {
     groups: groupsData,
@@ -413,10 +461,7 @@ export default function Home() {
     }
   }, [cloudUser]);
 
-  // Cloud sync follows `cloudBackup`, NOT `crossOsFingerprints`. They agreed on
-  // every plan until Solo, which buys 20 cloud backups and deliberately has no
-  // fingerprint editing — so deriving sync from the fingerprint capability put a
-  // Pro badge on the one feature a Solo customer is paying for.
+  // Cloud sync follows `cloudBackup`, not `crossOsFingerprints`.
   const cloudBackupUnlocked = getEntitlements(cloudUser).cloudBackup;
   const syncUnlocked = cloudBackupUnlocked || selfHostedSyncConfigured;
 
@@ -450,15 +495,6 @@ export default function Home() {
       storedProxies,
     ],
   );
-  const settledLaunch =
-    firstRunOnboarding === false &&
-    !profilesLoading &&
-    !welcomeOpen &&
-    !thankYouOpen &&
-    !tour.open &&
-    !termsLoading &&
-    termsAccepted === true &&
-    !commercialTrialModalOpen;
 
   const [currentPage, setCurrentPage] = useState<AppPage>("profiles");
   const currentPageRef = useRef(currentPage);
@@ -490,21 +526,66 @@ export default function Home() {
   const [cookieBotInitialTab, setCookieBotInitialTab] =
     useState<CookieBotTab>("overview");
   const [agentDialogOpen, setAgentDialogOpen] = useState(false);
-  const [agentInitialTab, setAgentInitialTab] =
-    useState<AgentTab>("conversation");
-  const [createProfileDialogOpen, setCreateProfileDialogOpen] = useState(false);
+  // Null until a view is asked for: chats lead when the agent is on.
+  const [agentView, setAgentView] = useState<AgentView | null>(null);
+  // The agent's chats, tasks and routines run in Donut's cloud: off with it,
+  // every agent surface below stays hidden and asks the backend nothing.
+  const agent = useAgentAvailability(DONUT_CLOUD ? cloudUser : null);
+  const agentActivity = useAgentActivity(agent.entitled);
+  const agentSummary = useAgentSummary(agentActivity);
+  // The profile the agent's first task works in: the one used last.
+  const agentIntroProfile = useMemo(() => {
+    let best: BrowserProfile | null = null;
+    for (const profile of profiles) {
+      if (profile.browser !== "wayfern" || isCrossOsProfile(profile)) continue;
+      const at = profile.last_launch ?? 0;
+      if (!best || at > (best.last_launch ?? 0)) best = profile;
+    }
+    return best?.id ?? null;
+  }, [profiles]);
+  const [chatSeed, setChatSeed] = useState<ChatSeed | null>(null);
+  // The New surface's tab while it is open.
+  const [createKind, setCreateKind] = useState<CreateKind | null>(null);
+  // The tab picked on the Proxies & VPNs page, until the page changes.
+  const [proxyPageTab, setProxyPageTab] = useState<"proxies" | "vpns" | null>(
+    null,
+  );
+  const [proxyTabPage, setProxyTabPage] = useState(currentPage);
+  if (proxyTabPage !== currentPage) {
+    setProxyTabPage(currentPage);
+    setProxyPageTab(null);
+  }
   const teamReadOnly = isTeamLauncher(cloudUser);
   const teamReadOnlyRef = useRef(teamReadOnly);
   teamReadOnlyRef.current = teamReadOnly;
-  // A launcher's new profile would be refused; say so before the form is
-  // filled in, not after.
-  const openCreateProfile = useCallback(() => {
-    if (teamReadOnlyRef.current) {
-      showErrorToast(t("backendErrors.teamRoleReadOnly"));
-      return;
+  // A launcher's new profile, group, proxy or VPN would be refused; say so
+  // before the form is filled in, not after.
+  const openCreate = useCallback(
+    (kind: CreateKind) => {
+      if (teamReadOnlyRef.current) {
+        showErrorToast(t("backendErrors.teamRoleReadOnly"));
+        return;
+      }
+      setCreateKind(kind);
+    },
+    [t],
+  );
+  const openCreateProfile = useCallback(
+    () => openCreate("profile"),
+    [openCreate],
+  );
+
+  // The welcome is done, finished or skipped. With no profile yet, the
+  // create dialog opens while the browser downloads, and the tour waits for
+  // the profile.
+  const handleWelcomeComplete = useCallback(() => {
+    setWelcomeOpen(false);
+    persistOnboardingComplete();
+    if (profiles.length === 0) {
+      openCreateProfile();
+      setLaunchTour("waiting");
     }
-    setCreateProfileDialogOpen(true);
-  }, [t]);
+  }, [persistOnboardingComplete, profiles.length, openCreateProfile]);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   // A settings section to land on, set by a tip's action for one opening.
   const [settingsInitialSection, setSettingsInitialSection] = useState<
@@ -583,8 +664,6 @@ export default function Home() {
   const [cloneProfile, setCloneProfile] = useState<BrowserProfile | null>(null);
   const [passwordDialogProfile, setPasswordDialogProfile] =
     useState<BrowserProfile | null>(null);
-  const [passwordDialogMode, setPasswordDialogMode] =
-    useState<PasswordDialogMode>("set");
   const pendingLaunchAfterUnlockRef = useRef<BrowserProfile | null>(null);
   const [windowResizeWarningOpen, setWindowResizeWarningOpen] = useState(false);
   const windowResizeWarningResolver = useRef<
@@ -596,6 +675,14 @@ export default function Home() {
   const [showBulkDeleteConfirmation, setShowBulkDeleteConfirmation] =
     useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  // A synced profile another device of this account runs: the take-over
+  // confirmation.
+  const [leaseConflict, setLeaseConflict] = useState<{
+    profile: BrowserProfile;
+    device: string;
+    expiresAt: string;
+  } | null>(null);
+  const [isTakingOver, setIsTakingOver] = useState(false);
   const [syncConfigDialogOpen, setSyncConfigDialogOpen] = useState(false);
   const [deviceCodeDialogOpen, setDeviceCodeDialogOpen] = useState(false);
   const [syncAllDialogOpen, setSyncAllDialogOpen] = useState(false);
@@ -732,6 +819,7 @@ export default function Home() {
         setIntegrationsDialogOpen(true);
         break;
       case "shortcuts":
+      case "previews":
         // Plain page render — nothing else to open.
         break;
     }
@@ -788,20 +876,71 @@ export default function Home() {
     ),
   );
 
+  // A chat, run or routine on the agent page, or its templates gallery.
+  const openAgentPane = useCallback(
+    (select: NonNullable<ChatSeed["select"]>) => {
+      setChatSeed((current) => ({
+        profileIds: [],
+        nonce: (current?.nonce ?? 0) + 1,
+        select,
+      }));
+      setAgentView("chat");
+      handleRailNavigate("agent");
+    },
+    [handleRailNavigate],
+  );
   const openAgentConversation = useCallback(() => {
-    setAgentInitialTab("conversation");
+    setAgentView("conversation");
     handleRailNavigate("agent");
   }, [handleRailNavigate]);
-  const agentConsole = useAgentConsole({
-    onOpenPage: openAgentConversation,
-    pageVisible: currentPage === "agent",
+  const agentConsole = useAgentConsole();
+  const handBackAgentProfile = useCallback(
+    (profileId: string) => agentConsole.handBack(profileId, null),
+    [agentConsole.handBack],
+  );
+  const profileNameOf = useCallback(
+    (profileId: string) =>
+      profiles.find((profile) => profile.id === profileId)?.name ??
+      t("agent.tasks.unknownProfile"),
+    [profiles, t],
+  );
+  const openAgentWait = useCallback(
+    (focus: AgentFocus) => {
+      requestAgentFocus(focus);
+      setAgentView("chat");
+      handleRailNavigate("agent");
+    },
+    [handleRailNavigate],
+  );
+  // Questions and changes of agent runs and chats: one notification each;
+  // AgentAlerts shows them on every page.
+  const agentInbox = useAgentInbox({
+    enabled: agent.entitled,
+    notify: true,
+    nameOf: profileNameOf,
   });
 
+  // The agent's first task comes before the day's tip, which waits for it.
+  const agentIntroDue =
+    agent.entitled &&
+    agentSummary.loaded &&
+    !agentSummary.used &&
+    agentIntroProfile !== null &&
+    !agentFirstTaskDone();
+  const settledLaunch =
+    firstRunOnboarding === false &&
+    !profilesLoading &&
+    !welcomeOpen &&
+    launchTour === "off" &&
+    !termsLoading &&
+    termsAccepted === true &&
+    !commercialTrialModalOpen;
   const tipsFlow = useTips({
     cloudUser,
     accountLoading: cloudAuthLoading,
     loggedInAt: cloudLoggedInAt,
     ready: settledLaunch,
+    inlineHeld: agentIntroDue || agentIntroActive,
     usage: tipUsage,
     activity: {
       page: currentPage,
@@ -852,10 +991,14 @@ export default function Home() {
         case "totp":
           setTotpToolOpen(true);
           break;
+        case "agent":
+          openAgentPane({ kind: action.pane });
+          break;
       }
     },
     [
       closeTips,
+      openAgentPane,
       handleRailNavigate,
       navigateNow,
       guardLeave,
@@ -960,12 +1103,22 @@ export default function Home() {
           break;
         }
         case "goAgent": {
-          // Mod+J: navigate first time; flip conversation↔activity while
-          // already there, matching how Mod+B flips the Cookie Bot tabs.
+          // Mod+J: navigate first time; flip chats↔connected agents (or,
+          // without the agent, conversation↔activity) while already there,
+          // matching how Mod+B flips the Cookie Bot tabs.
           if (currentPage === "agent") {
-            setAgentInitialTab((cur) =>
-              cur === "conversation" ? "activity" : "conversation",
+            setAgentView((cur) =>
+              agent.entitled
+                ? (cur ?? "chat") === "chat"
+                  ? "conversation"
+                  : "chat"
+                : cur === "conversation" || cur === null
+                  ? "activity"
+                  : "conversation",
             );
+          } else if (agent.entitled) {
+            setAgentView("chat");
+            handleRailNavigate("agent");
           } else {
             openAgentConversation();
           }
@@ -1000,28 +1153,49 @@ export default function Home() {
         case "openTotp":
           setTotpToolOpen(true);
           break;
+        case "zoomIn":
+        case "zoomOut":
+        case "zoomReset":
+          void setInterfaceZoom(
+            stepInterfaceZoom(
+              interfaceZoom,
+              id === "zoomIn" ? 1 : id === "zoomOut" ? -1 : 0,
+            ),
+          ).catch((error: unknown) => {
+            showErrorToast(translateBackendError(t, error));
+          });
+          break;
       }
     },
     [
+      interfaceZoom,
+      setInterfaceZoom,
+      t,
       handleRailNavigate,
       currentPage,
       proxyManagementInitialTab,
       cloudUser,
       openTips,
       openAgentConversation,
+      agent.entitled,
       openCreateProfile,
       focusProfileSearch,
     ],
   );
 
+  // The tabs wait for the saved order, so they never jump into it.
+  const groupOrder = useGroupOrder(groupsData);
+  const orderedGroups = groupOrder.ready ? groupOrder.groups : NO_GROUPS;
+
   // Ordered list the digit shortcuts and palette consume. "__all__" is index 1
-  // so Mod+1 always lands on the unfiltered view; the user's groups follow.
+  // so Mod+1 always lands on the unfiltered view; the user's groups follow in
+  // the order of the tabs.
   const orderedGroupTargets = useMemo(
     () => [
       { id: "__all__", name: t("rail.profiles") },
-      ...groupsData.map((g) => ({ id: g.id, name: g.name })),
+      ...orderedGroups.map((g) => ({ id: g.id, name: g.name })),
     ],
-    [groupsData, t],
+    [orderedGroups, t],
   );
 
   const selectGroupByDigit = useCallback(
@@ -1178,37 +1352,23 @@ export default function Home() {
     }
   }, []);
 
-  const [processingUrls, setProcessingUrls] = useState<Set<string>>(new Set());
+  // A ref, not state: the handler stays the same function, so the URL
+  // listeners that call it never have to be registered again.
+  const recentUrls = useRef(new Set<string>());
 
-  const handleUrlOpen = useCallback(
-    (url: string) => {
-      // Prevent duplicate processing of the same URL
-      if (processingUrls.has(url)) {
-        console.log("URL already being processed:", url);
-        return;
-      }
+  const handleUrlOpen = useCallback((url: string) => {
+    // The same link can arrive twice at once (deep link and logo click).
+    if (recentUrls.current.has(url)) return;
+    recentUrls.current.add(url);
+    setTimeout(() => recentUrls.current.delete(url), 1000);
+    // Always ask which profile opens it; a newer link replaces a pending one.
+    setPendingUrls([{ id: Date.now().toString(), url }]);
+  }, []);
 
-      setProcessingUrls((prev) => new Set(prev).add(url));
-
-      try {
-        console.log("URL received for opening:", url);
-
-        // Always show profile selector for manual selection - never auto-open
-        // Replace any existing pending URL with the new one
-        setPendingUrls([{ id: Date.now().toString(), url }]);
-      } finally {
-        // Remove URL from processing set after a short delay to prevent rapid duplicates
-        setTimeout(() => {
-          setProcessingUrls((prev) => {
-            const next = new Set(prev);
-            next.delete(url);
-            return next;
-          });
-        }, 1000);
-      }
-    },
-    [processingUrls],
-  );
+  const offerProfileForUrl = useEffectEvent(() => {
+    showErrorToast(t("errors.noProfilesForUrl"));
+    if (!teamReadOnlyRef.current) setCreateKind("profile");
+  });
 
   // Auto-update functionality - use the existing hook for compatibility
   const updateNotifications = useUpdateNotifications();
@@ -1343,8 +1503,7 @@ export default function Home() {
             "Received show create profile dialog request:",
             event.payload,
           );
-          showErrorToast(t("errors.noProfilesForUrl"));
-          if (!teamReadOnlyRef.current) setCreateProfileDialogOpen(true);
+          offerProfileForUrl();
         }),
       );
 
@@ -1364,7 +1523,26 @@ export default function Home() {
       // Tear down whatever did register before the failure so nothing leaks.
       teardown();
     }
-  }, [handleUrlOpen, t]);
+  }, [handleUrlOpen]);
+
+  useEffect(() => {
+    // Registered once. Registering again on every profile change left a gap
+    // between unlisten and listen in which an opened link was lost. Guard
+    // against teardown before the async setup resolves, so nothing leaks.
+    let cleanup: (() => void) | undefined;
+    let disposed = false;
+    void listenForUrlEvents().then((cleanupFn) => {
+      if (disposed) {
+        cleanupFn?.();
+        return;
+      }
+      cleanup = cleanupFn;
+    });
+    return () => {
+      disposed = true;
+      cleanup?.();
+    };
+  }, [listenForUrlEvents]);
 
   const handleConfigureWayfern = useCallback((profile: BrowserProfile) => {
     if (profile.browser === "camoufox") {
@@ -1401,97 +1579,6 @@ export default function Home() {
       }
     },
     [],
-  );
-
-  const handleCreateProfile = useCallback(
-    async (profileData: {
-      name: string;
-      browserStr: BrowserTypeString;
-      version: string;
-      releaseType: string;
-      proxyId?: string;
-      vpnId?: string;
-      camoufoxConfig?: CamoufoxConfig;
-      wayfernConfig?: WayfernConfig;
-      /** `null`: the person picked "No group" in the create dialog. */
-      groupId?: string | null;
-      extensionGroupId?: string;
-      ephemeral?: boolean;
-      dnsBlocklist?: string;
-      dnsServer?: string;
-      startUrls?: string[];
-      launchHook?: string;
-      password?: string;
-    }) => {
-      try {
-        const profile = await invoke<BrowserProfile>(
-          "create_browser_profile_new",
-          {
-            name: profileData.name,
-            browserStr: profileData.browserStr,
-            version: profileData.version,
-            releaseType: profileData.releaseType,
-            proxyId: profileData.proxyId,
-            vpnId: profileData.vpnId,
-            camoufoxConfig: profileData.camoufoxConfig,
-            wayfernConfig: profileData.wayfernConfig,
-            groupId:
-              profileData.groupId === null
-                ? undefined
-                : (profileData.groupId ??
-                  (selectedGroupId && selectedGroupId !== "__all__"
-                    ? selectedGroupId
-                    : undefined)),
-            ephemeral: profileData.ephemeral,
-            dnsBlocklist: profileData.dnsBlocklist,
-            dnsServer: profileData.dnsServer,
-            launchHook: profileData.launchHook,
-            startUrls: profileData.startUrls,
-          },
-        );
-
-        if (profileData.extensionGroupId) {
-          try {
-            await invoke("assign_extension_group_to_profile", {
-              profileId: profile.id,
-              extensionGroupId: profileData.extensionGroupId,
-            });
-          } catch (err) {
-            // The profile exists already; say that the extensions did not
-            // come with it instead of leaving the person to discover that at
-            // the next launch.
-            showErrorToast(translateBackendError(t, err));
-          }
-        }
-
-        if (profileData.password && !profileData.ephemeral) {
-          try {
-            await invoke("set_profile_password", {
-              profileId: profile.id,
-              password: profileData.password,
-            });
-          } catch (err) {
-            showErrorToast(
-              t("errors.setProfilePasswordFailed", {
-                error: translateBackendError(t, err),
-              }),
-            );
-          }
-        }
-
-        // No need to manually reload - useProfileEvents will handle the update
-      } catch (error) {
-        showErrorToast(
-          t("errors.createProfileFailed", {
-            error: translateBackendError(t, error),
-          }),
-        );
-        // Rethrow so the create dialog keeps itself open (its own handler
-        // skips closing on error), letting the user fix the proxy/VPN and retry.
-        throw error;
-      }
-    },
-    [selectedGroupId, t],
   );
 
   // Unattended launches — REST and MCP automation — are the only ones the
@@ -1722,7 +1809,6 @@ export default function Home() {
           });
           if (isLocked) {
             pendingLaunchAfterUnlockRef.current = profile;
-            setPasswordDialogMode("unlock");
             setPasswordDialogProfile(profile);
             return { status: "cancelled" };
           }
@@ -1788,7 +1874,8 @@ export default function Home() {
         if (
           blocked ||
           checks.vpn_extensions.length > 0 ||
-          checks.route_unreachable
+          checks.route_unreachable ||
+          checks.route_missing
         ) {
           const decision = await requestGateDecision(
             {
@@ -1801,6 +1888,7 @@ export default function Home() {
                 probePending: checks.exit_probe_pending,
                 unverified: checks.exit_unverified,
                 routeUnreachable: checks.route_unreachable ?? null,
+                routeMissing: checks.route_missing ?? false,
               },
             },
             opts?.bulkRunId,
@@ -1834,6 +1922,10 @@ export default function Home() {
         // exactly once with the token it minted — bounded, so a gate loop is
         // structurally impossible.
         const parsed = parseBackendError(err);
+        if (parsed?.code === "LAUNCH_CANCELLED") {
+          noteLaunchError(profile.id, null);
+          return { status: "cancelled" };
+        }
         if (parsed?.code === "FINGERPRINT_EXIT_MISMATCH") {
           const decision = await requestGateDecision(
             {
@@ -1884,6 +1976,20 @@ export default function Home() {
           }
         }
 
+        if (
+          parsed?.code === "PROFILE_LEASE_HELD" &&
+          parsed.params?.canTakeOver === "true" &&
+          !opts?.quiet
+        ) {
+          noteLaunchError(profile.id, err);
+          setLeaseConflict({
+            profile,
+            device: parsed.params.device ?? "",
+            expiresAt: parsed.params.expiresAt ?? "",
+          });
+          return { status: "blocked" };
+        }
+
         console.error("Failed to launch browser:", err);
         noteLaunchError(profile.id, err);
         if (!opts?.quiet) {
@@ -1905,26 +2011,51 @@ export default function Home() {
   const quickProfile = useQuickProfile(launchProfile);
   const [quickProfileDialogOpen, setQuickProfileDialogOpen] = useState(false);
 
+  const confirmLeaseTakeOver = useCallback(async () => {
+    if (!leaseConflict) return;
+    const { profile } = leaseConflict;
+    setIsTakingOver(true);
+    try {
+      await invoke("take_over_profile_lease", { profileId: profile.id });
+      setLeaseConflict(null);
+      // launchProfile reports its own failure.
+      await launchProfile(profile).catch(() => undefined);
+    } catch (err: unknown) {
+      setLeaseConflict(null);
+      showErrorToast(
+        t("errors.launchBrowserFailed", {
+          name: profile.name,
+          error: translateBackendError(t, err),
+        }),
+      );
+    } finally {
+      setIsTakingOver(false);
+    }
+  }, [leaseConflict, launchProfile, t]);
+
+  useEffect(() => {
+    const unlisten = listen<{
+      profile_id: string;
+      profile_name: string;
+      device: string;
+    }>("profile-sync-lease-lost", (event) => {
+      showErrorToast(
+        t("leaseTakeOver.lost", {
+          device: event.payload.device,
+          profile: event.payload.profile_name,
+        }),
+        { id: `lease-lost-${event.payload.profile_id}` },
+      );
+    });
+    return () => {
+      void unlisten.then((fn) => {
+        fn();
+      });
+    };
+  }, [t]);
+
   const handleCloneProfile = useCallback((profile: BrowserProfile) => {
     setCloneProfile(profile);
-  }, []);
-
-  const handleSetPassword = useCallback((profile: BrowserProfile) => {
-    pendingLaunchAfterUnlockRef.current = null;
-    setPasswordDialogMode("set");
-    setPasswordDialogProfile(profile);
-  }, []);
-
-  const handleChangePassword = useCallback((profile: BrowserProfile) => {
-    pendingLaunchAfterUnlockRef.current = null;
-    setPasswordDialogMode("change");
-    setPasswordDialogProfile(profile);
-  }, []);
-
-  const handleRemovePassword = useCallback((profile: BrowserProfile) => {
-    pendingLaunchAfterUnlockRef.current = null;
-    setPasswordDialogMode("remove");
-    setPasswordDialogProfile(profile);
   }, []);
 
   // The Undo of a move to the trash.
@@ -2436,6 +2567,27 @@ export default function Home() {
     t,
   ]);
 
+  const handleAskAgent = useCallback(
+    (profileId: string | null) => {
+      setChatSeed((current) => ({
+        profileIds: profileId ? [profileId] : [],
+        nonce: (current?.nonce ?? 0) + 1,
+      }));
+      setAgentView("chat");
+      handleRailNavigate("agent");
+    },
+    [handleRailNavigate],
+  );
+
+  const handleRunAgentTask = useCallback(() => {
+    setChatSeed((current) => ({
+      profileIds: [...selectedProfiles],
+      nonce: (current?.nonce ?? 0) + 1,
+    }));
+    setAgentView("chat");
+    handleRailNavigate("agent");
+  }, [selectedProfiles, handleRailNavigate]);
+
   const handleBulkStop = useCallback(() => {
     if (selectedProfiles.length === 0) return;
     const allowed = unlockedSelection();
@@ -2725,19 +2877,6 @@ export default function Home() {
   }, [t]);
 
   useEffect(() => {
-    // Listen for URL open events. Guard against the effect tearing down (or
-    // re-running) before the async listener setup resolves: if that happens,
-    // run the cleanup as soon as it's available so the listeners never leak.
-    let cleanup: (() => void) | undefined;
-    let disposed = false;
-    void listenForUrlEvents().then((cleanupFn) => {
-      if (disposed) {
-        cleanupFn?.();
-        return;
-      }
-      cleanup = cleanupFn;
-    });
-
     // Check for startup URLs (when app was launched as default browser)
     void checkCurrentUrl();
 
@@ -2762,13 +2901,10 @@ export default function Home() {
     }
 
     return () => {
-      disposed = true;
       clearInterval(updateInterval);
-      cleanup?.();
     };
   }, [
     checkForUpdates,
-    listenForUrlEvents,
     checkCurrentUrl,
     checkMissingBinaries,
     profilesLoading,
@@ -3013,6 +3149,22 @@ export default function Home() {
     };
   }, []);
 
+  // The first start after an update says so, once; the notes open on request.
+  useEffect(() => {
+    void invoke<WhatsNew | null>("take_whats_new")
+      .then((notes) => {
+        if (!notes) return;
+        showSuccessToast(t("whatsNew.updated", { version: notes.version }), {
+          duration: 12000,
+          action: {
+            label: t("whatsNew.open"),
+            onClick: () => setWhatsNew(notes),
+          },
+        });
+      })
+      .catch(() => {});
+  }, [t]);
+
   // Profiles that were running when the app last quit open again, through
   // the bulk launch path, once the list is loaded and launches are allowed.
   const reopenCheckedRef = useRef(false);
@@ -3038,10 +3190,12 @@ export default function Home() {
   // handed the resolution up front. Built off the entity lists rather than off
   // `profiles`, because the alternative — a .find() per row per term — is
   // O(profiles x entities) on every single keystroke.
+  const proxyCountries = useProxyCountries(storedProxies);
   const searchContext = useMemo<ProfileSearchContext>(
     () => ({
       groupNames: new Map(groupsData.map((g) => [g.id, g.name])),
       proxyNames: new Map(storedProxies.map((p) => [p.id, p.name])),
+      proxyCountries,
       vpnNames: new Map(vpnConfigs.map((v) => [v.id, v.name])),
       extensionGroupNames: new Map(extensionGroups.map((e) => [e.id, e.name])),
       statusNames: new Map(profileStatuses.map((s) => [s.id, s.name])),
@@ -3054,6 +3208,7 @@ export default function Home() {
       extensionGroups,
       profileStatuses,
       runningProfiles,
+      proxyCountries,
     ],
   );
 
@@ -3093,11 +3248,13 @@ export default function Home() {
   const isLoading = profilesLoading || groupsLoading || proxiesLoading;
 
   const subPageTitle =
-    currentPage === "profiles"
-      ? undefined
-      : currentPage === "import"
-        ? t("pageTitle.import")
-        : t(`pageTitle.${currentPage}`);
+    currentPage === "profiles" ? undefined : t(PAGE_TITLE_KEYS[currentPage]);
+  const pageCreateKind =
+    proxyPageTab && (currentPage === "proxies" || currentPage === "vpns")
+      ? proxyPageTab === "vpns"
+        ? "vpn"
+        : "proxy"
+      : PAGE_CREATE_KIND[currentPage];
   // Proxies and VPNs are one page with two tabs: switching tabs is no move.
   const transitionKey = currentPage === "vpns" ? "proxies" : currentPage;
 
@@ -3109,10 +3266,11 @@ export default function Home() {
       <div className="app-surface flex h-dvh flex-col bg-background">
         <CloseConfirmDialog />
         <HomeHeader
-          onCreateProfileDialogOpen={(open) =>
-            open ? openCreateProfile() : setCreateProfileDialogOpen(false)
+          newAction={
+            pageCreateKind && !teamReadOnly ? (
+              <NewButton kind={pageCreateKind} onOpen={openCreate} />
+            ) : null
           }
-          canCreateProfiles={!teamReadOnly}
           onQuickProfile={() => {
             setQuickProfileDialogOpen(true);
           }}
@@ -3121,7 +3279,8 @@ export default function Home() {
           onSearchQueryChange={changeProfileSearch}
           searchProfiles={profilesInGroup}
           searchContext={searchContext}
-          groups={groupsData}
+          groups={orderedGroups}
+          onGroupOrderChange={groupOrder.setOrder}
           totalProfiles={profiles.length}
           selectedGroupId={selectedGroupId}
           onGroupSelect={handleSelectGroup}
@@ -3142,7 +3301,9 @@ export default function Home() {
               setFeedbackDialogOpen(true);
             }}
             cookieBotRunning={Object.keys(cookieBotLiveSessions).length > 0}
-            agentRequests={agentConsole.openRequests.length}
+            agentRequests={
+              agentConsole.openRequests.length + agentInbox.waits.length
+            }
           />
           <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
             <ProxyOutageBanner
@@ -3166,6 +3327,14 @@ export default function Home() {
                 await launchProfile(profile);
               }}
             />
+            {DONUT_CLOUD && (
+              <AgentAlerts
+                agentConsole={agentConsole}
+                waits={agentInbox.waits}
+                nameOf={profileNameOf}
+                onOpenWait={openAgentWait}
+              />
+            )}
             <PageTransition
               pageKey={transitionKey}
               direction={pageMove.dir}
@@ -3223,9 +3392,6 @@ export default function Home() {
                     onLaunchProfile={launchProfile}
                     onKillProfile={handleKillProfile}
                     onCloneProfile={handleCloneProfile}
-                    onSetPassword={handleSetPassword}
-                    onChangePassword={handleChangePassword}
-                    onRemovePassword={handleRemovePassword}
                     onDeleteProfile={handleDeleteProfile}
                     onRenameProfile={handleRenameProfile}
                     onConfigureWayfern={handleConfigureWayfern}
@@ -3251,6 +3417,9 @@ export default function Home() {
                     }}
                     onBulkRun={handleBulkRun}
                     onBulkStop={handleBulkStop}
+                    onRunAgentTask={
+                      agent.entitled ? handleRunAgentTask : undefined
+                    }
                     bulkActionsUnlocked={automationUnlocked}
                     onBulkExtensionGroupAssignment={
                       handleBulkExtensionGroupAssignment
@@ -3289,6 +3458,17 @@ export default function Home() {
                         ? (profile) => void handleRunRemote(profile)
                         : undefined
                     }
+                    onAskAgent={
+                      agent.entitled
+                        ? (profile) => {
+                            handleAskAgent(profile.id);
+                          }
+                        : undefined
+                    }
+                    agentActivity={agent.entitled ? agentActivity : undefined}
+                    onOpenAgentSource={openAgentPane}
+                    agentHolds={agentConsole.holds}
+                    onAgentHandBack={handBackAgentProfile}
                   />
                   <TipCoachMark
                     flow={tipsFlow}
@@ -3301,6 +3481,16 @@ export default function Home() {
               {currentPage === "cloudflare" && (
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                   <CloudflarePage />
+                </div>
+              )}
+
+              {currentPage === "previews" && (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <ProfilePreviewsPage
+                    profiles={profiles}
+                    runningProfileIds={runningProfiles}
+                    unlocked={automationUnlocked}
+                  />
                 </div>
               )}
 
@@ -3349,6 +3539,8 @@ export default function Home() {
                   }}
                   subPage={currentPage === "proxies" || currentPage === "vpns"}
                   initialTab={proxyManagementInitialTab}
+                  onCreate={openCreate}
+                  onTabChange={setProxyPageTab}
                 />
               )}
 
@@ -3359,6 +3551,7 @@ export default function Home() {
                     closeSubPage(() => setGroupManagementDialogOpen(false));
                   }}
                   onGroupManagementComplete={handleGroupManagementComplete}
+                  onCreateGroup={() => openCreate("group")}
                   subPage={currentPage === "groups"}
                   headerTabs={
                     currentPage === "groups" ? (
@@ -3397,56 +3590,70 @@ export default function Home() {
               )}
 
               {cookieBotDialogOpen && (
-                <CookieBotPage
-                  isOpen={cookieBotDialogOpen}
-                  onClose={() => {
-                    closeSubPage(() => setCookieBotDialogOpen(false));
-                  }}
-                  subPage={currentPage === "cookieBot"}
-                  initialTab={cookieBotInitialTab}
-                  profiles={profiles}
-                  cloudUser={cloudUser}
-                  onOpenProfileSync={handleOpenProfileSyncDialog}
-                  onAssignProxy={handleAssignProfilesToProxy}
-                />
+                <Suspense fallback={null}>
+                  <CookieBotPage
+                    isOpen={cookieBotDialogOpen}
+                    onClose={() => {
+                      closeSubPage(() => setCookieBotDialogOpen(false));
+                    }}
+                    subPage={currentPage === "cookieBot"}
+                    initialTab={cookieBotInitialTab}
+                    profiles={profiles}
+                    cloudUser={cloudUser}
+                    onOpenProfileSync={handleOpenProfileSyncDialog}
+                    onAssignProxy={handleAssignProfilesToProxy}
+                    onOpenSignIn={() => {
+                      closeSubPage(() => {
+                        setCookieBotDialogOpen(false);
+                        setDeviceCodeDialogOpen(true);
+                      });
+                    }}
+                  />
+                </Suspense>
               )}
 
               {agentDialogOpen && (
-                <AgentPage
-                  isOpen={agentDialogOpen}
-                  onClose={() => {
-                    closeSubPage(() => setAgentDialogOpen(false));
-                  }}
-                  subPage={currentPage === "agent"}
-                  initialTab={agentInitialTab}
-                  onTabChange={setAgentInitialTab}
-                  profiles={profiles}
-                  cloudUser={cloudUser}
-                  agentConsole={agentConsole}
-                  onConnectAgent={() => {
-                    setIntegrationsInitialTab("remote");
-                    handleRailNavigate("integrations");
-                  }}
-                  onOpenAccount={() => {
-                    handleRailNavigate("account");
-                  }}
-                />
+                <Suspense fallback={null}>
+                  <AgentPage
+                    isOpen={agentDialogOpen}
+                    onClose={() => {
+                      closeSubPage(() => setAgentDialogOpen(false));
+                    }}
+                    subPage={currentPage === "agent"}
+                    initialView={agentView}
+                    onViewChange={setAgentView}
+                    profiles={profiles}
+                    cloudUser={cloudUser}
+                    agentConsole={agentConsole}
+                    onConnectAgent={() => {
+                      setIntegrationsInitialTab("remote");
+                      handleRailNavigate("integrations");
+                    }}
+                    onOpenAccount={() => {
+                      handleRailNavigate("account");
+                    }}
+                    agent={agent}
+                    chatSeed={chatSeed}
+                  />
+                </Suspense>
               )}
 
               {accountDialogOpen && (
-                <AccountPage
-                  isOpen={accountDialogOpen}
-                  onClose={() => {
-                    closeSubPage(() => setAccountDialogOpen(false));
-                  }}
-                  subPage={currentPage === "account"}
-                  onOpenSignIn={() => {
-                    closeSubPage(() => {
-                      setAccountDialogOpen(false);
-                      setDeviceCodeDialogOpen(true);
-                    });
-                  }}
-                />
+                <Suspense fallback={null}>
+                  <AccountPage
+                    isOpen={accountDialogOpen}
+                    onClose={() => {
+                      closeSubPage(() => setAccountDialogOpen(false));
+                    }}
+                    subPage={currentPage === "account"}
+                    onOpenSignIn={() => {
+                      closeSubPage(() => {
+                        setAccountDialogOpen(false);
+                        setDeviceCodeDialogOpen(true);
+                      });
+                    }}
+                  />
+                </Suspense>
               )}
 
               {trashPageOpen && (
@@ -3477,16 +3684,16 @@ export default function Home() {
           </main>
         </div>
 
-        <CreateProfileDialog
-          isOpen={createProfileDialogOpen}
-          onClose={() => {
-            setCreateProfileDialogOpen(false);
-          }}
-          onCreateProfile={handleCreateProfile}
+        <CreateSurface
+          kind={createKind}
+          onOpen={openCreate}
+          onClose={() => setCreateKind(null)}
           selectedGroupId={selectedGroupId}
           crossOsUnlocked={crossOsUnlocked}
+          profileNames={profileNames}
         />
 
+        <WhatsNewDialog whatsNew={whatsNew} onClose={() => setWhatsNew(null)} />
         <CommandPalette
           open={commandPaletteOpen}
           onOpenChange={setCommandPaletteOpen}
@@ -3503,6 +3710,11 @@ export default function Home() {
           onKillProfile={(profile) => {
             void handleKillProfile(profile);
           }}
+          onShowProfileWindow={(profile) => {
+            void showProfileWindow(profile.id).catch((error: unknown) => {
+              showErrorToast(translateBackendError(t, error));
+            });
+          }}
           onShowProfileInfo={(profile) => {
             goToProfilesThen(() => {
               setProfileInfoOpenMethod("keyboard");
@@ -3513,6 +3725,13 @@ export default function Home() {
           onOpenAbout={() => {
             setAboutDialogOpen(true);
           }}
+          onNewAgentChat={
+            agent.entitled
+              ? () => {
+                  handleAskAgent(null);
+                }
+              : undefined
+          }
         />
 
         <LeavePromptDialog />
@@ -3547,6 +3766,7 @@ export default function Home() {
             setFeedbackDialogOpen(false);
           }}
           accountEmail={cloudUser?.email ?? null}
+          profiles={profiles}
         />
 
         <PreLaunchGateDialog
@@ -3586,19 +3806,37 @@ export default function Home() {
 
         <WelcomeDialog
           isOpen={welcomeOpen}
-          needsSetup={profiles.length === 0}
           onComplete={handleWelcomeComplete}
         />
         <OnboardingTour
-          open={tour.open}
-          step={tour.step}
-          onSkip={skipTour}
-          onFinish={finishTour}
+          open={launchTour === "open"}
+          onDone={() => setLaunchTour("off")}
         />
-        <ThankYouDialog
-          isOpen={thankYouOpen}
-          onClose={() => setThankYouOpen(false)}
-        />
+        {agent.entitled && (
+          <AgentFirstTask
+            eligible={
+              agentIntroDue &&
+              tipsFlow.autoShow &&
+              currentPage === "profiles" &&
+              !profilesLoading &&
+              !welcomeOpen &&
+              launchTour === "off" &&
+              termsAccepted === true &&
+              !commercialTrialModalOpen &&
+              tipsFlow.pageTip === null
+            }
+            visible={currentPage === "profiles"}
+            profileId={agentIntroProfile}
+            store={agentActivity}
+            onActiveChange={setAgentIntroActive}
+            onOpenChat={(id) => {
+              openAgentPane({ kind: "chat", id });
+            }}
+            onOpenRoutine={(id) => {
+              openAgentPane({ kind: "routine", id });
+            }}
+          />
+        )}
         <TipsDialog
           key={tipsFlow.dialog.session}
           open={tipsFlow.dialog.open}
@@ -3659,33 +3897,11 @@ export default function Home() {
             setPasswordDialogProfile(null);
           }}
           profile={passwordDialogProfile}
-          mode={passwordDialogMode}
-          onSuccess={(p) => {
-            // Resume pending launch after unlock.
-            if (
-              passwordDialogMode === "unlock" &&
-              pendingLaunchAfterUnlockRef.current?.id === p.id
-            ) {
+          onUnlocked={(p) => {
+            if (pendingLaunchAfterUnlockRef.current?.id === p.id) {
               const target = pendingLaunchAfterUnlockRef.current;
               pendingLaunchAfterUnlockRef.current = null;
               void launchProfile(target);
-            }
-            // On set/change/remove, the profile's encryption state changed.
-            // Push that state to the sync server immediately so other devices
-            // see the new envelope before they next pull. Skip if the profile
-            // is currently running — its files would be in flux.
-            if (
-              (passwordDialogMode === "set" ||
-                passwordDialogMode === "change" ||
-                passwordDialogMode === "remove") &&
-              !runningProfiles.has(p.id) &&
-              p.sync_mode !== "Disabled"
-            ) {
-              void invoke("request_profile_sync", { profileId: p.id }).catch(
-                (err: unknown) => {
-                  console.error("post-password sync failed", err);
-                },
-              );
             }
           }}
         />
@@ -3838,6 +4054,22 @@ export default function Home() {
           }
           confirmButtonVariant="default"
           isLoading={isBulkActing}
+        />
+        <DeleteConfirmationDialog
+          isOpen={leaseConflict !== null}
+          onClose={() => {
+            setLeaseConflict(null);
+          }}
+          onConfirm={confirmLeaseTakeOver}
+          title={t("leaseTakeOver.title")}
+          description={t("leaseTakeOver.description", {
+            profile: leaseConflict?.profile.name ?? "",
+            device: leaseConflict?.device ?? "",
+            time: leaseExpiryTime(leaseConflict?.expiresAt),
+          })}
+          confirmButtonText={t("leaseTakeOver.confirm")}
+          confirmButtonVariant="default"
+          isLoading={isTakingOver}
         />
         <DeleteConfirmationDialog
           isOpen={showBulkDeleteConfirmation}

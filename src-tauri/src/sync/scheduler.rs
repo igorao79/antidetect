@@ -249,12 +249,7 @@ impl SyncScheduler {
     }
     drop(pending_extension_groups);
 
-    let pending_tombstones = self.pending_tombstones.lock().await;
-    if !pending_tombstones.is_empty() {
-      return true;
-    }
-
-    false
+    !self.pending_tombstones.lock().await.is_empty()
   }
 
   pub async fn mark_profile_running(&self, profile_id: &str) {
@@ -705,6 +700,7 @@ impl SyncScheduler {
           }
           // Deleted, or sync turned off, while it waited: end the pulse.
           emit_row_status(&profile_id, "disabled");
+          super::lease::sync_finished(&profile_id, true).await;
           return;
         };
 
@@ -725,6 +721,8 @@ impl SyncScheduler {
           let mut inf = in_flight.lock().await;
           inf.remove(&profile_id);
         }
+        let uploaded = matches!(result, Ok(_) | Err(super::types::SyncError::NotConfigured));
+        super::lease::sync_finished(&profile_id, uploaded).await;
 
         match result {
           Ok(super::ProfileSyncOutcome::Completed) => {

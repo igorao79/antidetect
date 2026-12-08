@@ -1,8 +1,10 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
+import {
+  createJobId,
+  makeProfileInToast,
+} from "@/components/profile-create-jobs";
 import {
   Dialog,
   DialogContent,
@@ -13,10 +15,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { translateBackendError } from "@/lib/backend-errors";
-import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
+import { showErrorToast, showSuccessToast, showToast } from "@/lib/toast-utils";
 import type { BrowserProfile } from "@/types";
 import { type CountHintLine, CountStepper } from "./create-profile-dialog";
-import { LoadingButton } from "./loading-button";
 import { RippleButton } from "./ui/ripple";
 
 /** The most copies one clone makes; the backend refuses more. */
@@ -38,14 +39,12 @@ export function CloneProfileDialog({
   const { t } = useTranslation();
   const [name, setName] = React.useState("");
   const [count, setCount] = React.useState(1);
-  const [isLoading, setIsLoading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
-    if (!(isOpen && profile)) {
-      setIsLoading(false);
-      return;
-    }
+    if (!(isOpen && profile)) return;
+    // The backend numbers a copy whose name is taken ("Work 2"), so the
+    // source's own name is the default (fork).
     setName(profile.name);
     setCount(1);
     const handle = window.setTimeout(() => {
@@ -59,28 +58,56 @@ export function CloneProfileDialog({
 
   if (!profile) return null;
 
-  const handleClone = async () => {
-    if (!name.trim() || isLoading) return;
-    setIsLoading(true);
-    try {
-      const copies = await invoke<BrowserProfile[]>("clone_profile_copies", {
-        profileId: profile.id,
-        name: name.trim(),
-        count,
-      });
-      showSuccessToast(
-        copies.length === 1
-          ? t("profiles.duplicated", { name: copies[0].name })
-          : t("profileInfo.clone.madeMany", { count: copies.length }),
+  // Copies are made after the dialog closes. One copy is upstream's job: a
+  // slow one shows a toast with Stop. Several (fork) report in one toast.
+  // Either way they come from clone_profile_copies, which gives a Camoufox
+  // copy new noise seeds.
+  const handleClone = () => {
+    const copyName = name.trim();
+    if (!copyName) return;
+    onClose();
+    const job = {
+      id: createJobId(),
+      title: t("create.job.title", { name: copyName }),
+      stopped: false,
+    };
+    const fail = (err: unknown) => {
+      showErrorToast(
+        t("errors.cloneProfileFailed", {
+          error: translateBackendError(t, err),
+        }),
+        { id: job.id },
       );
-      onClose();
-      onCloneComplete?.();
-    } catch (err: unknown) {
-      const errorMessage = translateBackendError(t, err);
-      showErrorToast(t("errors.cloneProfileFailed", { error: errorMessage }));
-    } finally {
-      setIsLoading(false);
+    };
+    const cloneCopies = (copies: number) =>
+      invoke<BrowserProfile[]>("clone_profile_copies", {
+        profileId: profile.id,
+        name: copyName,
+        count: copies,
+      });
+    if (count === 1) {
+      makeProfileInToast(job, () => cloneCopies(1).then((made) => made[0]))
+        .then(() => onCloneComplete?.())
+        .catch(fail);
+      return;
     }
+    showToast({
+      id: job.id,
+      type: "loading",
+      title: job.title,
+      description: t("create.job.working"),
+      duration: Number.POSITIVE_INFINITY,
+      dismissible: false,
+    });
+    cloneCopies(count)
+      .then((made) => {
+        showSuccessToast(
+          t("profileInfo.clone.madeMany", { count: made.length }),
+          { id: job.id },
+        );
+        onCloneComplete?.();
+      })
+      .catch(fail);
   };
 
   const base = name.trim() || profile.name;
@@ -120,39 +147,29 @@ export function CloneProfileDialog({
             setName(e.target.value);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void handleClone();
+            if (e.key === "Enter") handleClone();
           }}
           placeholder={t("profileInfo.clone.namePlaceholder")}
-          disabled={isLoading}
         />
         <p className="text-xs text-muted-foreground">
           {t("profileInfo.clone.copiedNote")}
         </p>
         <DialogFooter>
-          <RippleButton
-            variant="outline"
-            onClick={onClose}
-            disabled={isLoading}
-          >
+          <RippleButton variant="outline" onClick={onClose}>
             {t("common.buttons.cancel")}
           </RippleButton>
           <CountStepper
             value={count}
             max={MAX_COPIES}
             onChange={setCount}
-            disabled={isLoading}
             hint={countHint}
-            onEnter={() => void handleClone()}
+            onEnter={handleClone}
           />
-          <LoadingButton
-            onClick={() => void handleClone()}
-            isLoading={isLoading}
-            disabled={!name.trim()}
-          >
+          <RippleButton onClick={handleClone} disabled={!name.trim()}>
             {count > 1
               ? t("profileInfo.clone.buttonMany", { count })
               : t("profileInfo.clone.button")}
-          </LoadingButton>
+          </RippleButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

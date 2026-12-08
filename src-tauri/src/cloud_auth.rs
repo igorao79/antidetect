@@ -145,6 +145,15 @@ pub struct Entitlements {
   /// stale or edited copy here can open a screen but never run anything.
   #[serde(rename = "scheduledAutomation", default)]
   pub scheduled_automation: bool,
+  /// Natural-language tasks and routines that the agent runs. A hidden
+  /// rollout flag the cloud sets per account, on any plan including free.
+  /// Never derived from the plan: a backend that omits it means `false`.
+  #[serde(default)]
+  pub agent: bool,
+  /// Agent triggers and subscriptions (webhooks, Slack). A second rollout
+  /// flag, never derived from the plan.
+  #[serde(rename = "agentIntegrations", default)]
+  pub agent_integrations: bool,
   #[serde(rename = "profileLimit", default)]
   pub profile_limit: i64,
   #[serde(rename = "requestsPerHour", default)]
@@ -176,6 +185,8 @@ fn derive_entitlements(
       remote_interactive: false,
       remote_control: false,
       scheduled_automation: false,
+      agent: false,
+      agent_integrations: false,
       profile_limit: 0,
       requests_per_hour: 0,
       remote_browser_hours: 0,
@@ -220,6 +231,8 @@ fn derive_entitlements(
     remote_control,
     // Every plan that is sold with it; an unknown one waits for the server.
     scheduled_automation: matches!(plan, "solo" | "pro" | "team" | "enterprise"),
+    agent: false,
+    agent_integrations: false,
     profile_limit,
     requests_per_hour: if browser_automation {
       DEFAULT_REQUESTS_PER_HOUR
@@ -424,13 +437,14 @@ pub struct CloudAuthManager {
   refresh_lock: tokio::sync::Mutex<()>,
   refresh_deferred_until: std::sync::Mutex<Option<Instant>>,
   wayfern_token: Mutex<Option<String>>,
-  /// When the cached Wayfern token was minted, unix seconds. The server keeps a
-  /// token for a day of wall-clock time, sleep included.
+  /// When the cached Wayfern token was issued, unix seconds.
   wayfern_token_minted_at: std::sync::Mutex<Option<u64>>,
-  /// The server's reason for refusing this desktop a Wayfern token under a
-  /// device rule, until a token is acquired again. The engine reports a
-  /// missing token as a plan problem; this is what lets MCP say the real one.
+  /// Why the server refused this device a Wayfern token, until a token is
+  /// acquired again, so MCP can name the reason.
   wayfern_device_refusal: std::sync::Mutex<Option<String>>,
+  /// One replacement at a time for a token the browsers report refused, so a
+  /// refusal that every running browser logs costs one new token.
+  wayfern_token_renewal: Mutex<()>,
 }
 
 /// Tell what depends on the team seat that the signed-in account changed.
@@ -462,6 +476,7 @@ impl CloudAuthManager {
       wayfern_token: Mutex::new(None),
       wayfern_token_minted_at: std::sync::Mutex::new(None),
       wayfern_device_refusal: std::sync::Mutex::new(None),
+      wayfern_token_renewal: Mutex::new(()),
     }
   }
 
@@ -736,6 +751,9 @@ impl CloudAuthManager {
         wait.as_secs()
       ));
     }
+    // Held until the new refresh token is stored. It is read under the lock,
+    // so it is the newest one on disk.
+    let _other_processes = Self::lock_refresh_across_processes().await;
     let refresh_token =
       Self::load_refresh_token()?.ok_or_else(|| "No refresh token stored".to_string())?;
 
@@ -772,6 +790,41 @@ impl CloudAuthManager {
 
     log::debug!("Access token refreshed");
     Ok(())
+  }
+
+  /// Lock the refresh-token rotation against the other Donut processes on this
+  /// data directory, such as a version an update left running. Each rotation
+  /// revokes the token it was given, and the server reads a token older than
+  /// the previous rotation as stolen: it signs the account out everywhere and
+  /// revokes every Wayfern token. None after 30 seconds or on an I/O error;
+  /// the rotation then goes ahead unlocked.
+  async fn lock_refresh_across_processes() -> Option<fs::File> {
+    let path = Self::get_settings_dir().join("cloud_refresh.lock");
+    let locked = tokio::task::spawn_blocking(move || {
+      let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+      let deadline = Instant::now() + Duration::from_secs(30);
+      loop {
+        match file.try_lock() {
+          Ok(()) => return Ok(file),
+          Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+            std::thread::sleep(Duration::from_millis(100));
+          }
+          Err(fs::TryLockError::WouldBlock) => return Err("held for 30s".to_string()),
+          Err(fs::TryLockError::Error(e)) => return Err(e.to_string()),
+        }
+      }
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|locked| locked);
+    locked
+      .inspect_err(|e| log::warn!("Token refresh not locked against other processes err=\"{e}\""))
+      .ok()
   }
 
   fn refresh_deferral(&self) -> Option<Duration> {
@@ -1755,21 +1808,45 @@ impl CloudAuthManager {
     }
   }
 
-  /// Whether the cached Wayfern token is old enough to replace, by the clock on
-  /// the wall: a computer that slept through the night kept the app's timers
-  /// still while the server's day ran out.
-  fn wayfern_token_due(&self, now: u64) -> bool {
+  /// When the cached Wayfern token was minted, unix seconds.
+  fn wayfern_token_minted_at(&self) -> Option<u64> {
     self
       .wayfern_token_minted_at
       .lock()
       .ok()
       .and_then(|minted_at| *minted_at)
+  }
+
+  /// Whether the cached Wayfern token is old enough to replace, by wall-clock
+  /// time, so time asleep counts.
+  fn wayfern_token_due(&self, now: u64) -> bool {
+    self
+      .wayfern_token_minted_at()
       .is_some_and(|minted_at| wayfern_token_stale(minted_at, now))
   }
 
-  /// A fresh Wayfern token after the engine refused the cached one for a
-  /// feature this plan includes. The server drops a token on a plan change
-  /// and after a day; the cached copy does not know.
+  /// Replace a Wayfern token a browser reports refused, so new launches get a
+  /// valid one. The server revokes a token on a sign-out or a plan change, and
+  /// the cached copy does not know.
+  pub async fn renew_refused_wayfern_token(&self, refused: &str) {
+    let _one_at_a_time = self.wayfern_token_renewal.lock().await;
+    if self.wayfern_token.lock().await.as_deref() != Some(refused) {
+      return;
+    }
+    let renewable = self
+      .wayfern_token_minted_at()
+      .is_none_or(|minted_at| wayfern_token_renewable(minted_at, crate::proxy_manager::now_secs()));
+    if !renewable {
+      return;
+    }
+    match self.request_wayfern_token().await {
+      Ok(()) => log::info!("Wayfern token replaced after a browser was refused its plan"),
+      Err(e) => log::warn!("Wayfern token not replaced after a browser refusal err=\"{e}\""),
+    }
+  }
+
+  /// A fresh Wayfern token after the browser refused the cached one. The
+  /// server can revoke a token; the cached copy does not know.
   pub async fn wayfern_token_after_refusal(&self, refused: Option<&str>) -> Option<String> {
     if !self.can_use_cross_os_fingerprints().await {
       return None;
@@ -2062,11 +2139,9 @@ pub async fn cloud_refresh_profile() -> Result<CloudUser, String> {
   let mut user = CLOUD_AUTH.fetch_profile().await?;
   user.entitlements = Some(user.entitlements());
 
-  // Minting the token is what actually unlocks cross-OS fingerprints, and it
-  // only happened at login, at startup and once every 10 hours. An account
-  // that upgraded after its last sign-in therefore refreshed into the correct
-  // entitlements while still holding no token, and "Refresh" did not fix it.
-  // Only mint when one is genuinely missing, so this stays a no-op afterwards.
+  // An account that upgraded after its last sign-in has the new entitlements
+  // but no token yet, so "Refresh" requests one. Only when one is missing, so
+  // this stays a no-op afterwards.
   if CLOUD_AUTH.is_entitled_to_wayfern_token().await
     && CLOUD_AUTH.get_wayfern_token().await.is_none()
   {
@@ -2119,12 +2194,20 @@ pub async fn cloud_get_wayfern_token() -> Result<Option<String>, String> {
   Ok(CLOUD_AUTH.get_wayfern_token().await)
 }
 
-/// How old a Wayfern token may get before it is replaced; the server keeps one
-/// for a day.
+/// How old a Wayfern token may get before it is replaced.
 const WAYFERN_TOKEN_REFRESH_SECS: u64 = 10 * 60 * 60;
 
 fn wayfern_token_stale(minted_at: u64, now: u64) -> bool {
   now.saturating_sub(minted_at) >= WAYFERN_TOKEN_REFRESH_SECS
+}
+
+/// How old a refused Wayfern token must be before a refusal replaces it, so a
+/// refusal a new token cannot fix costs one token in this time, not one per
+/// browser report.
+const WAYFERN_TOKEN_RENEWAL_SECS: u64 = 10 * 60;
+
+fn wayfern_token_renewable(minted_at: u64, now: u64) -> bool {
+  now.saturating_sub(minted_at) >= WAYFERN_TOKEN_RENEWAL_SECS
 }
 
 #[tauri::command]
@@ -2335,6 +2418,22 @@ mod tests {
       refusal_message("Failed to request wayfern token: timeout"),
       "Failed to request wayfern token: timeout"
     );
+  }
+
+  #[test]
+  fn the_agent_flag_is_off_unless_the_server_sends_it() {
+    let older: Entitlements = serde_json::from_str(r#"{"active":true,"browserAutomation":true}"#)
+      .expect("an older backend omits agent");
+    assert!(!older.agent);
+    let granted: Entitlements =
+      serde_json::from_str(r#"{"active":false,"agent":true}"#).expect("a free account with agent");
+    assert!(granted.agent);
+    for plan in ["free", "solo", "pro", "team", "enterprise", "mystery"] {
+      assert!(
+        !derive_entitlements(plan, Some("monthly"), "active", 20).agent,
+        "{plan} must not imply agent"
+      );
+    }
   }
 
   fn active_solo() -> Entitlements {
@@ -2649,6 +2748,35 @@ mod tests {
     ));
     // A night asleep counts: the server's day ran on.
     assert!(wayfern_token_stale(minted, minted + 20 * 60 * 60));
+  }
+
+  #[test]
+  fn a_refused_wayfern_token_is_replaced_at_most_once_in_ten_minutes() {
+    let minted = 1_800_000_000;
+    assert!(!wayfern_token_renewable(minted, minted));
+    assert!(!wayfern_token_renewable(
+      minted,
+      minted + WAYFERN_TOKEN_RENEWAL_SECS - 1
+    ));
+    assert!(wayfern_token_renewable(
+      minted,
+      minted + WAYFERN_TOKEN_RENEWAL_SECS
+    ));
+  }
+
+  #[test]
+  fn a_refresh_reads_the_refresh_token_under_the_cross_process_lock() {
+    let source = include_str!("cloud_auth.rs");
+    let body = source
+      .split("async fn refresh_while_locked(&self)")
+      .nth(1)
+      .expect("refresh_while_locked must exist");
+    let body = &body[..body.find("\n  }").unwrap_or(body.len())];
+    let locked = body
+      .find("lock_refresh_across_processes()")
+      .expect("the rotation must lock out other processes");
+    assert!(locked < body.find("load_refresh_token()").unwrap());
+    assert!(locked < body.find("store_refresh_token(").unwrap());
   }
 
   #[test]

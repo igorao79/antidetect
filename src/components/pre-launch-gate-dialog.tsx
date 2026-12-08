@@ -1,5 +1,3 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,6 +40,8 @@ export interface GateFindings {
   /// The proxy or VPN did not answer a check just now. A warning: the user
   /// may launch anyway.
   routeUnreachable?: RouteUnreachable | null;
+  /// The profile has no proxy or VPN and the person asked to be asked first.
+  routeMissing?: boolean;
 }
 
 export interface GateDecision {
@@ -115,7 +115,7 @@ function ExtensionEntry({ extension }: { extension: DetectedVpnExtension }) {
       <span className="font-medium">{extension.name}</span>
       <span className="text-muted-foreground">
         {/* A version-less manifest is legal, and interpolating an empty string
-            into the one template left a doubled space before the dash. */}
+            into the one template left a doubled space before the colon. */}
         {extension.version
           ? t("prelaunchGate.vpnExtensionEntry", {
               version: extension.version,
@@ -331,6 +331,17 @@ export function PreLaunchGateDialog({
               )}
               <p className="text-xs text-muted-foreground">
                 {t("consistencyWarning.explainer")}
+              </p>
+            </div>
+          )}
+
+          {findings?.routeMissing && (
+            <div data-slot="gate-route-missing" className="space-y-1">
+              <p className="font-medium">
+                {t("prelaunchGate.routeMissingHeading")}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {t("prelaunchGate.routeMissingBody")}
               </p>
             </div>
           )}

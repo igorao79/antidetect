@@ -1,5 +1,3 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -82,7 +80,7 @@ export function RestorePoints({
 
   return (
     <div
-      className="rounded-lg bg-foreground/4 px-3 py-2"
+      className="rounded-lg bg-foreground/5 px-3 py-2"
       data-slot="restore-points"
     >
       <div className="flex items-center justify-between gap-2">

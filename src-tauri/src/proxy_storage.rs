@@ -24,9 +24,9 @@ pub struct ProxyConfig {
   /// resolution to the upstream.
   #[serde(default)]
   pub dns_server: Option<String>,
-  /// Protocol the local worker serves to the browser: "socks5" (Wayfern/Chromium so QUIC and
-  /// WebRTC UDP can be proxied without leaking the real IP). Independent of
-  /// `upstream_url`, which is the real upstream proxy/VPN this worker dials.
+  /// Protocol the local worker serves to the browser: "socks5" (the browser's
+  /// TCP and its WebRTC UDP go through it). Independent of `upstream_url`,
+  /// which is the real upstream proxy/VPN this worker dials.
   #[serde(default)]
   pub local_protocol: Option<String>,
   /// PID of the browser process this worker serves, recorded by the GUI after
@@ -272,10 +272,7 @@ pub fn update_proxy_config(config: &ProxyConfig) -> bool {
   let Ok(content) = serde_json::to_string_pretty(config) else {
     return false;
   };
-  if crate::app_dirs::write_owner_only(&file_path, content.as_bytes()).is_err() {
-    return false;
-  }
-  true
+  crate::app_dirs::write_owner_only(&file_path, content.as_bytes()).is_ok()
 }
 
 pub fn generate_proxy_id() -> String {
@@ -336,10 +333,17 @@ fn process_has_exited(process: &sysinfo::Process) -> bool {
   }
 }
 
+/// A process table refreshed as `refreshes` asks. sysinfo refuses only
+/// platforms Donut is not built for, so the error cannot happen here.
+pub fn process_table(refreshes: sysinfo::RefreshKind) -> sysinfo::System {
+  sysinfo::System::new_with_specifics(refreshes)
+    .expect("sysinfo supports every platform Donut is built for")
+}
+
 pub fn process_start_time(pid: u32) -> Option<u64> {
-  use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+  use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind};
   let pid = sysinfo::Pid::from_u32(pid);
-  let mut system = System::new();
+  let mut system = process_table(RefreshKind::nothing());
   system.refresh_processes_specifics(
     ProcessesToUpdate::Some(&[pid]),
     true,

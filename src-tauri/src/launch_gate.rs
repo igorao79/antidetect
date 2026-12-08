@@ -20,11 +20,11 @@
 //! reachable at all) and before the local proxy starts or the browser spawns.
 //! `get_profile_pre_launch_checks` is the cheap half the UI calls first, so a
 //! profile whose exit is already known blocks without starting a single
-//! worker. Its one network use is a route check of at most four seconds,
-//! skipped when a recent result exists. With the route kill switch on, the
-//! enforcing half also asks the route to answer just now (`check_route_now`),
-//! so a proxy that is configured but dead stops the launch instead of opening
-//! a browser with no traffic.
+//! worker. Its one network use is a route check, skipped when a recent result
+//! exists: four seconds for the proxy or VPN server to answer, then at most
+//! ten for a request through a proxy. A configured route is also asked to
+//! answer just now (`check_route_now`), so a proxy that is configured but dead
+//! stops the launch instead of opening a browser with no traffic.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -149,9 +149,9 @@ fn mismatch_error(result: &ConsistencyResult, token: &str) -> String {
 /// second used to be reported as the first.
 ///
 /// Reaching an exit and finding nothing to compare is deliberately not a block:
-/// a fingerprint whose geolocation probe failed carries no location at all,
-/// since generation stopped inventing one, and refusing to start those profiles
-/// would break profiles that are legitimately in that state. It is not a pass
+/// a fingerprint whose geolocation lookup failed carries no location at all,
+/// and refusing to start those profiles would break profiles that are
+/// legitimately in that state. It is not a pass
 /// either, so the launch says what it could not check.
 fn report_consistency(profile: &BrowserProfile, result: &ConsistencyResult) {
   if result.is_verified() {
@@ -250,6 +250,16 @@ fn route_reachable_verdict(
     unreachable.code
   );
   Err(crate::backend_error("PROFILE_ROUTE_UNAVAILABLE"))
+}
+
+/// "Ask before a launch without a proxy or VPN": on, and not overruled by the
+/// block, which refuses the launch outright instead.
+fn route_missing(profile: &BrowserProfile) -> bool {
+  let declares_route = profile.proxy_id.is_some() || profile.vpn_id.is_some();
+  !declares_route
+    && crate::settings_manager::SettingsManager::instance()
+      .load_settings()
+      .is_ok_and(|s| s.ask_route_for_launch && !s.require_route_for_launch)
 }
 
 fn extension_warning_disabled() -> bool {
@@ -483,6 +493,8 @@ pub struct PreLaunchChecks {
   /// The profile's proxy or VPN did not answer a check just now. A warning
   /// the user can launch past, never a block.
   pub route_unreachable: Option<crate::proxy_manager::RouteUnreachable>,
+  /// No proxy or VPN, and the person asked to be asked before such a launch.
+  pub route_missing: bool,
 }
 
 fn load_profile(profile_id: &str) -> Result<BrowserProfile, String> {
@@ -579,6 +591,7 @@ pub async fn get_profile_pre_launch_checks(profile_id: String) -> Result<PreLaun
     exit_measurement_unreliable,
     consent_token,
     route_unreachable,
+    route_missing: route_missing(&profile),
   })
 }
 

@@ -27,8 +27,6 @@
       "export": "エクスポート",
       "refresh": "更新",
       "loading": "読み込み中...",
-      "saveSettings": "設定を保存",
-      "moreInfo": "詳細",
       "downloading": "ダウンロード中...",
       "minimize": "最小化",
       "saving": "保存中…",
@@ -122,13 +120,14 @@
     "appearance": {
       "title": "外観",
       "theme": "テーマ",
-      "themeDescription": "お好みのテーマを選択するか、システム設定に従います。カスタムテーマの変更は保存時のみ適用されます。",
+      "themeDescription": "テーマを選ぶか、システム設定に従います。",
       "themePreset": "テーマプリセット",
       "customColors": "カスタムカラー",
       "yourOwn": "カスタム",
       "light": "ライト",
       "dark": "ダーク",
-      "system": "システム"
+      "system": "システム",
+      "interfaceSize": "表示サイズ"
     },
     "language": {
       "title": "言語",
@@ -191,10 +190,10 @@
     "commercial": {
       "title": "商用ライセンス",
       "trialActive": "トライアル: 残り {{days}} 日 {{hours}} 時間",
-      "trialActiveDescription": "トライアル期間中は商用利用が無料です。期間が終了してもすべての機能はそのまま使用できます — 個人利用は引き続き無料で、商用利用のみライセンスが必要になります。",
+      "trialActiveDescription": "トライアル期間中は商用利用が無料です。期間が終了してもすべての機能はそのまま使用できます。個人利用は引き続き無料で、商用利用のみライセンスが必要になります。",
       "trialExpired": "トライアル期限切れ",
       "trialExpiredDescription": "個人利用は引き続き無料です。商用利用にはライセンスが必要です。",
-      "subscriptionActive": "サブスクリプション中 — {{plan}} プラン",
+      "subscriptionActive": "{{plan}} プランが有効です",
       "subscriptionActiveDescription": "Donut Browser のサブスクリプションが有効です。プランの期間中、商用利用がライセンスされます。"
     },
     "advanced": {
@@ -222,41 +221,21 @@
       "requireRoute": "プロキシまたは VPN なしの起動をブロック",
       "requireRouteDescription": "これをオンにすると、プロファイルは自分の IP アドレスから起動しません。プロキシや VPN がない場合も、プロキシや VPN が消えた/応答しない場合も同様です。設定済みのプロキシや VPN はオン・オフに関係なく毎回確認されます。",
       "recordSites": "訪問したサイトを記録",
-      "recordSitesDescription": "トラフィック統計には各プロファイルがアクセスしたサイトが記録されます。オフにするとデータ量の合計だけが残ります。パスワード保護されたプロファイルと一時プロファイルはサイトを記録しません。"
+      "recordSitesDescription": "トラフィック統計には各プロファイルがアクセスしたサイトが記録されます。オフにするとデータ量の合計だけが残ります。パスワード保護されたプロファイルと一時プロファイルはサイトを記録しません。",
+      "askRoute": "プロキシや VPN なしで起動する前に確認する",
+      "askRouteDescription": "毎回、起動するかキャンセルするかを選びます。"
     },
     "trashRetention": "削除したプロファイルの保持期間",
     "trashRetentionDescription": "削除したプロファイルはゴミ箱に保管され、期限まで復元できます。期限を過ぎると完全に削除されます。",
     "trashRetentionDays_one": "{{count}}日",
     "trashRetentionDays_other": "{{count}}日",
     "dataRoot": {
-      "title": "データディレクトリ",
-      "current": "現在の場所",
-      "usage": "{{files}} 個のファイルで {{size}}",
-      "description": "プロファイル、ダウンロードしたブラウザー、設定はすべてここにあります。システムディスクが手狭になったら別のドライブへ移せます。",
-      "choose": "フォルダーを選ぶ",
-      "chooseTitle": "データディレクトリにするフォルダーを選んでください",
-      "move": "移動",
-      "willMoveTo": "すべての移動先",
       "moved": "データディレクトリを移動しました。Owl を再起動すると使われます。",
-      "reading": "データディレクトリを読み込んでいます…",
-      "restartRequired": "新しい場所を使うには Owl を再起動してください。それまでは以前の場所で動きます。",
-      "environmentOverride": "DONUTBROWSER_DATA_DIR が設定されているため、ここで何を選んでもアプリはその場所を使います。",
-      "missing": "選んだデータディレクトリが見つかりません。取り外し可能なドライブにある場合は、つなぎ直して再起動してください。",
-      "useDefault": "既定の場所に戻す",
-      "usingDefault": "次回の起動から既定の場所を使います。",
-      "copiedCount": "{{total}} 個中 {{copied}} 個",
-      "phase": {
-        "scanning": "現在のディレクトリを計測しています",
-        "copying": "コピー中",
-        "verifying": "コピーを確認しています",
-        "cleaning": "以前のディレクトリを削除しています",
-        "done": "完了"
-      }
+      "restartRequired": "新しい場所を使うには Owl を再起動してください。それまでは以前の場所で動きます。"
     },
     "trashRetentionOff": "すぐに削除",
     "scrollSectionsLeft": "セクションを左へスクロール",
     "scrollSectionsRight": "セクションを右へスクロール",
-    "changed": "変更あり",
     "open": "開く",
     "manage": "管理",
     "clear": "消去",
@@ -311,7 +290,7 @@
       "notificationsDescription": "Owl がバックグラウンドにある間、起動の失敗やエージェントからの質問などを OS が通知します。"
     },
     "launches": {
-      "title": "一括起動",
+      "title": "起動",
       "delay": "起動の間隔",
       "delayDescription": "複数のプロファイルを起動するとき、次のプロファイルを起動するまで Owl が待つ時間です。",
       "concurrency": "同時に起動するプロファイル数",
@@ -347,13 +326,15 @@
       "chart-3": "グラフ 3",
       "chart-4": "グラフ 4",
       "chart-5": "グラフ 5"
+    },
+    "network": {
+      "title": "ネットワーク"
     }
   },
   "header": {
     "searchPlaceholder": "プロファイルを検索...",
     "clearSearch": "検索をクリア",
     "moreActions": "その他のアクション",
-    "createProfile": "新しいプロファイルを作成",
     "menu": {
       "settings": "設定",
       "proxies": "プロキシ & VPN",
@@ -399,7 +380,8 @@
       "ephemeral": "一時プロファイル",
       "created": "作成日",
       "launched": "最終起動日",
-      "state": "プロファイルのステータス"
+      "state": "プロファイルのステータス",
+      "country": "プロキシの国"
     },
     "operators": {
       "negate": "一致するものを除外します",
@@ -476,7 +458,8 @@
       "emptyFilteredTitle": "プロファイルが見つかりません",
       "emptyFilteredHint": "このグループまたは検索に一致するプロファイルはありません。別のフィルターを試すか、新規作成してください。",
       "bot": "ボット",
-      "profileId": "ID"
+      "profileId": "ID",
+      "runningFor": "{{duration}}実行中"
     },
     "actions": {
       "launch": "起動",
@@ -485,16 +468,10 @@
       "delete": "削除",
       "copyCookies": "Cookieをコピー",
       "configure": "設定",
-      "clone": "プロファイルを複製",
-      "viewNetwork": "ネットワークを表示",
       "syncSettings": "同期設定",
       "assignToGroup": "グループに割り当て",
       "changeFingerprint": "フィンガープリントを変更",
-      "copyCookiesToProfile": "Cookieをプロファイルにコピー",
-      "launchHook": "起動フックURL",
-      "setPassword": "パスワードを設定",
-      "changePassword": "パスワードを変更",
-      "removePassword": "パスワードを削除"
+      "copyCookiesToProfile": "Cookieをプロファイルにコピー"
     },
     "synchronizer": {
       "launchWithSync": "シンクロナイザーで起動",
@@ -561,7 +538,8 @@
       "distributeProxies": "プロキシを配分",
       "runCount": "{{count}} 件を実行",
       "stopCount": "{{count}} 件を停止",
-      "enableSync": "同期を有効にする"
+      "enableSync": "同期を有効にする",
+      "runTask": "エージェントタスクを実行"
     },
     "passwordProtectedBadge": "パスワード保護",
     "launchHook": {
@@ -611,7 +589,6 @@
     "lockedToast": "「{{name}}」をロックしました"
   },
   "createProfile": {
-    "title": "新しいプロファイルを作成",
     "configureTitle": "新しい{{browser}}プロファイルを作成",
     "antiDetect": {
       "title": "アンチ検出ブラウザ",
@@ -644,11 +621,11 @@
       "fetchError": "ブラウザバージョンの取得に失敗しました。インターネット接続を確認して再試行してください。",
       "needsDownload": "{{browser}} バージョン ({{version}}) をダウンロードする必要があります",
       "available": "{{browser}} バージョン ({{version}}) は利用可能です",
-      "downloading": "{{browser}} バージョン ({{version}}) をダウンロード中...",
       "latestNeedsDownload": "最新バージョン ({{version}}) をダウンロードする必要があります",
       "latestAvailable": "最新バージョン ({{version}}) は利用可能です",
       "latestDownloading": "バージョン ({{version}}) をダウンロード中...",
-      "upgradeAvailable": "{{browser}} の新しいバージョン（{{version}}）が利用可能です。"
+      "upgradeAvailable": "{{browser}} の新しいバージョン（{{version}}）が利用可能です。",
+      "createWhenReady": "{{browser}} のダウンロードが終わるとプロファイルが作成されます。"
     },
     "chromiumLabel": "Chromium",
     "chromiumSubtitle": "Wayfern搭載",
@@ -662,8 +639,7 @@
     "advancedOptions": "詳細オプション",
     "moreOptions": "その他のオプション",
     "hourlyLimit": {
-      "reached": "ご利用プランでは1時間に{{limit}}件まで新規プロファイルを作成できます。次は約{{minutes}}分後に作成できます。",
-      "warningTitle": "プロファイルの作成ペースが速すぎます",
+      "reached": "ご利用プランの新規プロファイル上限に達しました。次は約{{minutes}}分後に作成できます。",
       "warning": "少し時間をおいてください。1時間に多くのプロファイルを作成しすぎると、24時間以上の一時的なブロックがかかり、その間は新しいアイデンティティを生成できません。1時間あたりの上限を引き上げたい場合は、有料プランで Owl を支援することをご検討ください。"
     },
     "engine": {
@@ -674,7 +650,16 @@
     "group": {
       "notFound": "グループが見つかりません。"
     },
-    "extensionGroupWrongEngine": "{{engine}} 非対応"
+    "extensionGroupWrongEngine": "{{engine}} 非対応",
+    "defaultName": "プロファイル {{n}}",
+    "screen": {
+      "label": "画面サイズ",
+      "any": "指定なし",
+      "anyScreen": "画面サイズ指定なし",
+      "size": "{{width}} × {{height}}",
+      "search": "画面サイズを検索...",
+      "notFound": "画面サイズが見つかりません。"
+    }
   },
   "deleteDialog": {
     "title": "プロファイルを削除",
@@ -859,9 +844,9 @@
     },
     "bulkDelete": {
       "proxiesTitle": "選択したプロキシを削除",
-      "proxiesDescription": "この操作は取り消せません。{{count}} 件のプロキシを完全に削除します: {{names}}",
+      "proxiesDescription": "この操作は取り消せません。{{count}} 件のプロキシを完全に削除します。",
       "vpnsTitle": "選択したVPNを削除",
-      "vpnsDescription": "この操作は取り消せません。{{count}} 件のVPNを完全に削除します: {{names}}",
+      "vpnsDescription": "この操作は取り消せません。{{count}} 件のVPNを完全に削除します。",
       "confirmButton": "{{count}} 件を削除",
       "skippedProxies_one": "プロファイルで使用中のため、{{count}} 件のプロキシをスキップしました",
       "skippedProxies_other": "プロファイルで使用中のため、{{count}} 件のプロキシをスキップしました",
@@ -1008,7 +993,7 @@
     "title": "同期サービス",
     "config": {
       "serverUrlRequired": "サーバーURLを入力してください",
-      "connectionSuccess": "接続に成功しました!",
+      "connectionSuccess": "接続に成功しました",
       "serverError": "サーバーがエラーで応答しました",
       "connectFailed": "サーバーへの接続に失敗しました",
       "storageEndpoint": "ストレージ: {{endpoint}}",
@@ -1048,7 +1033,7 @@
       "manageAccount": "アカウント管理",
       "logout": "ログアウト",
       "logoutConfirm": "ログアウトしてもよろしいですか？クラウド同期が停止します。",
-      "loginSuccess": "ログインに成功しました！",
+      "loginSuccess": "ログインに成功しました",
       "logoutSuccess": "ログアウトしました。",
       "server": "サーバー"
     },
@@ -1062,7 +1047,7 @@
       "manageOnWeb": "Webダッシュボードでチームを管理",
       "profileLocked": "{{email}} が使用中",
       "profileLockedShort": "使用中",
-      "cannotLaunchLocked": "起動できません — {{email}} がプロファイルを使用中です",
+      "cannotLaunchLocked": "起動できません。{{email}} がプロファイルを使用中です",
       "createdBy": "{{email}} が作成",
       "roleLauncher": "ランチャー"
     },
@@ -1249,7 +1234,7 @@
       "toggleFailed": "リモート制御を変更できませんでした",
       "endpointLabel": "リモート MCP エンドポイント",
       "endpointCopied": "エンドポイントをコピーしました",
-      "endpointDescription": "MCP クライアントをここに向け、上の資格情報を Bearer トークンとして使用してください。1 アカウントにつき 1 インスタンスです。最初に接続したアプリが枠を保持します。",
+      "endpointDescription": "MCP クライアントをここに向けてください。Claude や ChatGPT など OAuth 対応のクライアントはサインインを求めます。その他のクライアントは上の資格情報を Bearer トークンとして送信します。1 アカウントにつき 1 インスタンスです。最初に接続したアプリが枠を保持します。",
       "exampleRequest": "リクエスト例",
       "credentialLabel": "資格情報",
       "credentialPrefix": "{{prefix}}…",
@@ -1546,7 +1531,7 @@
       "settingsSaved": "設定が正常に保存されました",
       "copied": "クリップボードにコピーしました",
       "permissionRequested": "{{permission}}へのアクセスをリクエストしました",
-      "downloadComplete": "{{browser}} {{version}} が正常にダウンロードされました！",
+      "downloadComplete": "{{browser}} {{version}} が正常にダウンロードされました",
       "importSuccess": "{{count}} 個のアイテムが正常にインポートされました",
       "exportSuccess": "{{count}} 個のアイテムが正常にエクスポートされました",
       "syncSuccess": "同期が正常に完了しました",
@@ -1586,7 +1571,8 @@
     "progress": {
       "remaining": "残り {{time}}",
       "filesProgress": "{{completed}}/{{total}} ファイル",
-      "filesFailed": "{{count}} 件のファイルが失敗しました"
+      "filesFailed": "{{count}} 件のファイルが失敗しました",
+      "starting": "開始中…"
     },
     "region": "通知"
   },
@@ -1628,8 +1614,6 @@
     "wayfern": "Wayfern"
   },
   "fingerprint": {
-    "crossOsWarning": "異なるオペレーティングシステムのフィンガープリント偽装は、すべての基盤コンポーネントを完璧に模倣することが不可能なため、信頼性が低くなります。注意してご使用ください。",
-    "crossOsLimitations": "クロスOSフィンガープリントには制限があります。システムレベルのAPIは実際のオペレーティングシステムを反映する場合があり、一部の機能のパフォーマンスが低下する可能性があります。",
     "osLabel": "オペレーティングシステムのフィンガープリント",
     "selectOSPlaceholder": "オペレーティングシステムを選択",
     "generateRandomOnLaunch": "起動ごとにランダムなフィンガープリントを生成",
@@ -1642,15 +1626,15 @@
       "tcp_only": "プロキシの出口のみ",
       "block": "ブロック"
     },
-    "webrtcModeDescription": "自動では、経路が WebRTC を通す場合にのみサイトにプロキシの出口アドレスを見せ、それ以外はすべて隠します。プロキシの出口のみでは常にプロキシの出口という単一のアドレスだけを公開します。ブロックではサイトに WebRTC アドレスを一切渡しません。",
+    "webrtcModeDescription": "自動では、経路が WebRTC を通す場合はサイトにプロキシの出口アドレスを見せ、それ以外はアドレスを見せません。プロキシの出口のみでは常にサイトにプロキシの出口アドレスを見せます。ブロックではサイトに WebRTC アドレスを一切見せません。",
     "personaLabel": "ペルソナ",
-    "personaDescription": "このプロファイルがフォームに入力する人物です。すべての値はプロファイル自身のシードから生成されるため、起動のたびに同じで、プロファイルごとに異なります。項目を編集すると、その値が固定されます。",
+    "personaDescription": "このプロファイルがフォームに入力する人物です。起動のたびに同じで、プロファイルごとに異なります。項目を編集すると、その値が固定されます。",
     "personaReset": "生成された値に戻す",
     "cameraLabel": "カメラ",
     "cameraChoose": "ソースを選択",
     "cameraFileFilter": "画像または動画",
     "cameraCrop": "切り抜き（ソースのピクセルで x, y, 幅, 高さ）",
-    "cameraDescription": "申告したカメラが映す内容です。PNG は静止画として保持され、Y4M または MJPEG のクリップはループ再生されます。ソースがない場合、カメラは暗いフレームを返し、実際のカメラを開くことはありません。",
+    "cameraDescription": "プロファイルのカメラが映す内容です。PNG は静止画として保持され、Y4M または MJPEG のクリップはループ再生されます。ソースがない場合、カメラは暗いフレームを返し、実際のカメラを開くことはありません。",
     "generateRandomDescriptionAuto": "有効にすると、ブラウザの起動ごとに新しいフィンガープリントが生成されます。生成されたフィンガープリントは参照用に保存されます。",
     "autoLocationDescription": "プロキシ設定に基づいて位置情報を自動的に設定します。プロキシが提供されていない場合は接続情報を使用します。",
     "editingDisabledRunning": "プロファイルが現在実行中のため、フィンガープリントの編集は無効です。変更するにはプロファイルを停止してください。",
@@ -1718,7 +1702,7 @@
     "webgl2ShaderPrecisionFormats": "WebGL2 シェーダー精度フォーマット",
     "canvasFingerprint": "Canvas フィンガープリント",
     "canvasNoiseSeed": "Canvas ノイズシード",
-    "canvasNoiseSeedDescription": "このシードは一貫性がありながらもユニークなCanvasフィンガープリントを生成するために使用されます。各プロファイルには異なるシードを設定してください。",
+    "canvasNoiseSeedDescription": "各プロファイルには異なるシードを設定してください。",
     "fonts": "フォント",
     "fontsJson": "フォント (JSON配列)",
     "battery": "バッテリー",
@@ -1754,7 +1738,9 @@
     "launchArgsDescription": "1 行に 1 つの引数を --name または --name=value の形式で入力します。使用できるのは対応している引数だけです（例: --disable-gpu、--mute-audio、--disable-features=Name）。プロファイル、プロキシ、ウィンドウ、デバッグの引数は Owl が管理します。",
     "launchArgsSkipped": "{{profile}} ではカスタム起動引数が使われませんでした。{{reason}}",
     "refreshFingerprint": "フィンガープリントを更新",
-    "readingDevice": "このプロファイルのフィンガープリントを読み込んでいます…"
+    "readingDevice": "このプロファイルのフィンガープリントを読み込んでいます…",
+    "crossOsWarning": "異なるオペレーティングシステムのフィンガープリント偽装は、すべての基盤コンポーネントを完璧に模倣することが不可能なため、信頼性が低くなります。注意してご使用ください。",
+    "crossOsLimitations": "クロスOSフィンガープリントには制限があります。システムレベルのAPIは実際のオペレーティングシステムを反映する場合があり、一部の機能のパフォーマンスが低下する可能性があります。"
   },
   "warnings": {
     "windowResizeTitle": "カスタムウィンドウサイズ",
@@ -1811,12 +1797,13 @@
       "localDataTransfer": "ローカルデータ転送量",
       "created": "作成日",
       "windowColor": "ウィンドウの色",
-      "dns": "DNS"
+      "dns": "DNS",
+      "runTime": "実行時間"
     },
     "values": {
       "none": "なし",
       "never": "なし",
-      "copied": "コピーしました！",
+      "copied": "コピーしました",
       "yes": "はい",
       "activeNow": "現在アクティブ",
       "direct": "直接",
@@ -1824,23 +1811,15 @@
       "unknown": "不明"
     },
     "network": {
-      "bypassRules": "プロキシバイパスルール",
       "bypassRulesTitle": "プロキシバイパスルール",
-      "bypassRulesDescription": "これらのルールに一致するリクエストは、プロキシをバイパスして直接接続します。",
-      "addRule": "ルールを追加",
-      "rulePlaceholder": "例: example.com, 192.168.1.*, .*\\.local",
-      "noRules": "バイパスルールは設定されていません。",
-      "ruleTypes": "ホスト名、IPアドレス、正規表現パターンをサポートしています。",
+      "bypassRulesDescription": "これらのホストへのリクエストはプロキシを使わずに直接接続します。1 行に 1 つのルール：ドメイン（サブドメインを含む）、IPアドレス、10.0.0.0/8 のような範囲、またはホスト名全体に一致する正規表現。",
+      "rulePlaceholder": "example.com\n10.0.0.0/8\n.*\\.local",
       "vpnLabel": "VPN: {{name}}",
-      "proxyLabel": "プロキシ: {{name}}",
-      "removeRule": "{{rule}} を削除"
+      "proxyLabel": "プロキシ: {{name}}"
     },
     "launchHook": {
-      "title": "起動フックURL",
-      "label": "起動フックURL",
-      "description": "プロファイルが起動するたびに、このURLにGETリクエストが送信されます。",
-      "placeholder": "https://example.com/hooks/profile-launch",
-      "invalidUrlHint": "有効な http:// または https:// URL を入力してください。"
+      "invalidUrlHint": "有効な http:// または https:// URL を入力してください。",
+      "description": "プロファイルが起動するたびに、このURLにGETリクエストが送信されます。"
     },
     "actions": {
       "manageCookies": "Cookieを管理",
@@ -1858,7 +1837,6 @@
       "maxHint": "一度に最大 {{max}} 個まで"
     },
     "duplicate": "複製",
-    "breadcrumbRoot": "プロファイル",
     "openDialog": "設定を開く",
     "sections": {
       "overview": "概要",
@@ -1877,7 +1855,9 @@
       "twoFactor": "2FA コード",
       "requests": "リクエスト",
       "logs": "ログ",
-      "tasks": "タスク"
+      "tasks": "タスク",
+      "launch": "起動",
+      "data": "データ"
     },
     "sectionDesc": {
       "fingerprint": "フィンガープリント対策スクリプトに対するこのプロファイルの表示を設定します。",
@@ -1909,14 +1889,15 @@
     "fingerprint": {
       "notSupported": "フィンガープリント編集は Wayfern プロファイルでのみ利用できます。",
       "lockedTitle": "フィンガープリントの表示と編集は Pro 機能です",
-      "lockedDescription": "デバイス情報はすべてのプロファイルで保護されています。プロファイルのフィンガープリントを表示・編集するには、有効な有料プランが必要です。",
+      "lockedDescription": "プロファイルのフィンガープリントを表示・編集するには、有効な有料プランが必要です。",
       "customValuesKept": "カスタムのフィンガープリント値は保存されています。アカウントに有効な Pro プランがあるときに適用されます。"
     },
     "syncStatusValue": {
       "waiting": "待機中",
       "syncing": "同期中",
       "synced": "同期済み",
-      "error": "エラー"
+      "error": "エラー",
+      "disabled": "無効"
     },
     "ephemeral": {
       "cookiesUnavailable": "一時プロファイルはブラウザーを閉じると破棄されるため、ここで管理できる Cookie はありません。",
@@ -2085,7 +2066,17 @@
     "fetchSuccess": "拡張機能をダウンロードしました。名前を確認して追加してください。",
     "fetchFailed": "拡張機能をダウンロードできませんでした",
     "searchExtensions": "拡張機能を検索",
-    "membersSelected": "{{total}} 件中 {{selected}} 件を選択"
+    "membersSelected": "{{total}} 件中 {{selected}} 件を選択",
+    "updates": {
+      "check": "アップデートを確認",
+      "none": "すべての拡張機能は最新です",
+      "found": "利用できるアップデート: {{count}}",
+      "updateTo": "{{version}} にアップデート",
+      "updated": "{{name}} を {{version}} にアップデートしました",
+      "consentTitle": "{{name}} をアップデートしますか?",
+      "consentBody": "新しいバージョンは追加のアクセスを求めています: {{permissions}}",
+      "update": "アップデート"
+    }
   },
   "pro": {
     "badge": "PRO",
@@ -2093,7 +2084,8 @@
     "cookieCopyLocked": "Cookieのコピーはプロ機能です",
     "cookieImportLocked": "Cookieのインポートはプロ機能です",
     "cookieExportLocked": "Cookieのエクスポートはプロ機能です",
-    "cookieManagementLocked": "Cookie管理はプロ機能です"
+    "cookieManagementLocked": "Cookie管理はプロ機能です",
+    "seePlans": "Pro の機能。プランを見る"
   },
   "dnsBlocklist": {
     "title": "DNSブロックリスト",
@@ -2217,8 +2209,8 @@
     "fewer": "減らす",
     "more": "増やす",
     "namesHint": "プロファイル名は {{name}} 1、{{name}} 2 のように、使用済みの番号の続きになります。",
-    "allowanceLeft_one": "この1時間であと {{count}} 件作成できます。",
-    "allowanceLeft_other": "この1時間であと {{count}} 件作成できます。",
+    "allowanceLeft_one": "現在あと {{count}} 件作成できます。",
+    "allowanceLeft_other": "現在あと {{count}} 件作成できます。",
     "progress": "{{total}} 件中 {{done}} 件を作成中",
     "stop": "停止",
     "created_one": "{{count}} 件のプロファイルを作成しました",
@@ -2232,7 +2224,7 @@
     "form": {
       "titleEdit": "VPN を編集",
       "titleCreate": "WireGuard VPN を作成",
-      "descEdit": "VPN 設定の名前を更新します。",
+      "descEdit": "VPN 設定の名前と WireGuard の設定を変更します。",
       "descCreate": "WireGuard インターフェースとピアの詳細を入力してください。",
       "name": "名前",
       "namePlaceholder": "例: 自宅 WireGuard",
@@ -2268,14 +2260,14 @@
     },
     "import": {
       "title": "VPN 設定をインポート",
-      "descDropzone": "WireGuard (.conf) 設定ファイルをインポート",
+      "descDropzone": "WireGuard/AmneziaWG (.conf) 設定ファイルをインポート",
       "descPreview": "インポートする VPN 設定を確認してください",
       "descResult": "VPN のインポートが完了しました",
-      "dropzonePrompt": "WireGuard .conf ファイルをここにドロップするか、クリックして参照してください",
+      "dropzonePrompt": "WireGuard/AmneziaWG .conf ファイルをここにドロップするか、クリックして参照してください",
       "pasteHint": "{{modKey}}+V でクリップボードから貼り付け",
       "invalidContent": "コンテンツは有効な VPN 設定ではないようです",
       "fileReadError": "ファイルの読み込みに失敗しました",
-      "wrongFileType": "WireGuard .conf ファイルをドロップしてください",
+      "wrongFileType": "WireGuard/AmneziaWG .conf ファイルをドロップしてください",
       "configurationLabel": "{{type}} 設定",
       "endpointLabel": "エンドポイント: {{endpoint}}",
       "vpnNameLabel": "VPN 名",
@@ -2392,7 +2384,8 @@
     "enable": "同期を有効化",
     "disable": "同期を無効化",
     "lockedInUse": "同期されたプロファイルが使用中のため、同期は無効化できません",
-    "bulkToggle": "同期を切り替え"
+    "bulkToggle": "同期を切り替え",
+    "column": "オン: この項目をほかのデバイスと同じ状態に保ちます。スイッチの横のランプは、実行中、待機中、または失敗した同期を示します。"
   },
   "groupManagement": {
     "description": "プロファイルのグループを管理します",
@@ -2459,7 +2452,7 @@
     "selectButton": "選択",
     "launching": "起動中...",
     "openLink": "リンクを開く",
-    "urlCopied": "URL をクリップボードにコピーしました!",
+    "urlCopied": "URL をクリップボードにコピーしました",
     "noneAvailableShort": "利用可能なプロファイルがありません。まずプロファイルを作成してください。",
     "noneAvailableLong": "このダイアログを閉じてメインウィンドウからプロファイルを作成してください。",
     "badgeRunning": "実行中",
@@ -2622,7 +2615,8 @@
       "sync": "{{name}} の同期: {{status}}",
       "launchError": "前回の起動に失敗しました: {{error}}",
       "health": "{{name}} の接続: {{status}}",
-      "traffic": "{{name}} のトラフィック詳細"
+      "traffic": "{{name}} のトラフィック詳細",
+      "cancelLaunch": "{{name}} の起動をキャンセル"
     },
     "menu": {
       "openDetails": "詳細を開く",
@@ -2636,7 +2630,9 @@
       "unpin": "固定を解除",
       "bulkLock": "一括操作から保護",
       "bulkUnlock": "一括操作を許可",
-      "copyProxy": "プロキシをコピー"
+      "copyProxy": "プロキシをコピー",
+      "askAgent": "エージェントに依頼",
+      "showWindow": "ウィンドウを表示"
     },
     "emptyGroupTitle": "このグループは空です",
     "emptyGroupHint": "このグループにプロファイルを作成するか、既存のプロファイルを移動してください。",
@@ -2656,8 +2652,6 @@
     "pin": {
       "pin": "{{name}} を固定",
       "unpin": "{{name}} の固定を解除",
-      "pinSelected": "選択を先頭に固定",
-      "unpinSelected": "選択の固定を解除",
       "filter": "固定",
       "filterPinned": "固定済み",
       "filterUnpinned": "固定なし"
@@ -2672,6 +2666,16 @@
       "action": "選択したプロファイルのプロキシを確認",
       "none": "選択したプロファイルに確認できるプロキシがありません",
       "summary": "プロキシ確認結果: 正常 {{ok}} 件、失敗 {{failed}} 件"
+    },
+    "pinned": "ピン留め済み",
+    "agent": {
+      "header": "エージェント",
+      "ask": "依頼",
+      "aria": "{{name}} のエージェント: {{status}}",
+      "openChat": "チャットを開く",
+      "openRun": "実行を開く",
+      "loadingRoutines": "ルーティンを読み込み中…",
+      "noRoutines": "ルーティンはまだありません"
     }
   },
   "dataTableActionBar": {
@@ -2698,7 +2702,7 @@
   "browserDownload": {
     "toast": {
       "fetchVersionsFailed": "{{browser}} のバージョン取得に失敗しました",
-      "foundNewVersions": "{{browser}} の新バージョン {{count}} 個が見つかりました!",
+      "foundNewVersions": "{{browser}} の新バージョン {{count}} 個が見つかりました",
       "totalAvailableVersions": "合計利用可能: {{count}} バージョン",
       "downloadFailed": "{{browser}} {{version}} のダウンロードに失敗しました",
       "calculating": "計算中...",
@@ -2708,8 +2712,9 @@
       "verifying": "ブラウザファイルを検証中...",
       "downloadingRolling": "ローリングリリースビルドをダウンロード中...",
       "geoipDownloading": "GeoIP データベースをダウンロード中",
-      "geoipDownloaded": "GeoIP データベースのダウンロードが完了しました！",
-      "downloadFailedDescription": "ダウンロードを完了できませんでした。接続を確認して、もう一度お試しください。"
+      "geoipDownloaded": "GeoIP データベースのダウンロードが完了しました",
+      "downloadFailedDescription": "ダウンロードを完了できませんでした。接続を確認して、もう一度お試しください。",
+      "geoipFailed": "GeoIP データベースのダウンロードに失敗しました"
     }
   },
   "versionUpdater": {
@@ -2737,25 +2742,10 @@
     }
   },
   "profilePassword": {
-    "set": {
-      "title": "プロファイルにパスワードを設定",
-      "description": "{{name}} のディスク上のデータを暗号化します。プロファイルを起動するたびにこのパスワードが必要になります。",
-      "button": "プロファイルを暗号化"
-    },
     "unlock": {
       "title": "プロファイルを解除",
       "description": "{{name}} を解除するためのパスワードを入力してください。",
       "button": "解除"
-    },
-    "change": {
-      "title": "プロファイルのパスワードを変更",
-      "description": "新しいパスワードで {{name}} を再暗号化します。",
-      "button": "パスワードを変更"
-    },
-    "remove": {
-      "title": "プロファイルのパスワードを削除",
-      "description": "{{name}} のディスク上のデータを復号します。プロファイルはパスワード保護されなくなります。",
-      "button": "パスワードを削除"
     },
     "fields": {
       "password": "パスワード",
@@ -2765,7 +2755,6 @@
       "confirmPassword": "新しいパスワード（確認）"
     },
     "errors": {
-      "oldPasswordRequired": "現在のパスワードが必要です",
       "passwordRequired": "パスワードが必要です",
       "tooShort": "パスワードは 8 文字以上必要です",
       "mismatch": "パスワードが一致しません"
@@ -2776,7 +2765,6 @@
       "removed": "プロファイルのパスワードを削除しました"
     },
     "warnings": {
-      "forgetWarningTitle": "重要: このパスワードは復元できません",
       "forgetWarningBody": "Owlはこのパスワードをリセット、復元、回避することはできません。忘れた場合、このプロファイルのデータへのアクセスは永続的に失われます。"
     },
     "modes": {
@@ -2804,7 +2792,7 @@
     "profileNotProtected": "プロファイルはパスワード保護されていません",
     "profileAlreadyProtected": "プロファイルはすでにパスワード保護されています",
     "profileRunning": "プロファイルの実行中はこの操作を実行できません",
-    "profileEphemeral": "エフェメラル プロファイルにはパスワードを設定できません — 終了時にデータが消去されます。",
+    "profileEphemeral": "エフェメラル プロファイルにはパスワードを設定できません。終了時にデータが消去されます。",
     "profileMissingSalt": "プロファイルに暗号化ソルトがありません",
     "profileLocked": "プロファイルはロックされています。先にパスワードを入力してください。",
     "invalidProfileId": "無効なプロファイルIDです",
@@ -2829,18 +2817,18 @@
     "syncNotConfigured": "同期が設定されていません。サインインするか、セルフホストサーバーを設定してください。",
     "internal": "問題が発生しました: {{detail}}",
     "invalidLaunchHookUrl": "起動フックURLが無効です。完全な http:// または https:// URL を使用してください。",
-    "cookieDbLocked": "Cookie を読み取れません — データベースがロックされています。ブラウザを閉じてから再試行してください。",
+    "cookieDbLocked": "Cookie を読み取れません。データベースがロックされています。ブラウザを閉じてから再試行してください。",
     "droppedFileNotAllowed": "ウィンドウにドロップしたファイルだけを読み込めます。もう一度ドロップしてください。",
     "droppedFileTooLarge": "ファイルが大きすぎます（8 MB 超）。",
     "droppedFileUnreadable": "ドロップしたファイルを読み込めませんでした。",
     "droppedFileNotText": "ドロップしたファイルはテキストファイルではありません。",
-    "cookieDbUnavailable": "Cookie を読み取れません — Cookie ストアを利用できません。",
+    "cookieDbUnavailable": "Cookie を読み取れません。Cookie ストアを利用できません。",
     "cookieImportBrowserRunning": "ブラウザの実行中は Cookie をインポートできません。ブラウザを閉じてから再試行してください。",
     "cookieImportProfileProtected": "パスワード保護されたプロファイルには Cookie をインポートできません。先にパスワードを解除してください。",
     "cookieImportRemoteSession": "リモートセッションがこのプロファイルを使用している間は Cookie をインポートできません。同期の完了をお待ちください。",
     "cookieImportNoCookies": "貼り付けた内容から Cookie が見つかりませんでした。",
     "selfHostedRequiresLogout": "セルフホストサーバーを設定する前に Donut アカウントからサインアウトしてください。",
-    "fingerprintRequiresPro": "フィンガープリントの表示または編集には有効な有料プランが必要です。保護機能はすべてのプランに含まれています。",
+    "fingerprintRequiresPro": "フィンガープリントの表示または編集には有効な有料プランが必要です。",
     "proxyNotWorking": "選択したプロキシが機能していないため、プロファイルは作成されませんでした。",
     "proxyPaymentRequired": "選択したプロキシは支払いが必要です（402）。サブスクリプションが期限切れの可能性があります。そのため、プロファイルは作成されませんでした。",
     "vpnNotWorking": "選択したVPNが機能していないため、プロファイルは作成されませんでした。",
@@ -2911,7 +2899,7 @@
     "cookieBotExitCheckFailed": "前回のチェックでこのプロファイルのプロキシまたは VPN に接続できませんでした。確認してからもう一度お試しください。",
     "cookieBotProxyKindUnsupported": "このプロファイルは {{kind}} プロキシを使用していますが、これには当社のホストが実行していない Xray サイドカーが必要です。Cookie Bot は当社のホスト上で実行されるため、HTTP、HTTPS、SOCKS または WireGuard の出口に変更してください。",
     "unknownCode": "エラーが発生しました: {{code}}",
-    "cookieBotTouchFingerprintUnsupported": "このプロファイルはタッチ端末を名乗っており、ボットは操作できません。デスクトップのフィンガープリントをお使いください。",
+    "cookieBotTouchFingerprintUnsupported": "このプロファイルはタッチ端末のフィンガープリントを使っており、ボットは操作できません。デスクトップのフィンガープリントをお使いください。",
     "profileRunningRemotely": "このプロファイルはリモートマシンで実行中です。先にリモートセッションを停止してください。",
     "profileRemoteSyncPending": "リモートセッションが終了しました。この profile をここで開く前に、変更のダウンロードを待っています。",
     "profileDataNotDownloaded": "このプロファイルのファイルはまだこのコンピューターにダウンロードされていません。同期が接続されていることを確認してから、もう一度お試しください。",
@@ -2945,14 +2933,14 @@
     "wayfernFingerprintGenerationFailed": "このプロファイルのフィンガープリントを作成できませんでした。{{detail}}",
     "wayfernGenerationLimitReached": "一時的なフィンガープリント生成上限に達しました。しばらくしてから再度お試しください。",
     "wayfernCrossOsRequiresPlan": "このプロファイルは {{detail}} として動作し、このコンピューターでは別のオペレーティングシステムが動作しています。ここで開くには Pro または Team プランが必要です。",
-    "wayfernIdentityRefused": "ブラウザーがこのプロファイルのアイデンティティで起動しなかったため、終了しました。{{detail}}",
+    "wayfernIdentityRefused": "ブラウザーがこのプロファイルを開けなかったため、終了しました。{{detail}}",
     "wayfernInstanceLimitReached": "ご利用のプランでは、開いているブラウザーが多すぎます。ブラウザーを1つ閉じてからもう一度お試しください。",
     "tooManyBrowsersRunning": "続行するには、ブラウザーのウィンドウを1つ閉じてください。",
     "wayfernPlanCheckUnavailable": "現在、ご利用のプランを確認できません。しばらくしてからもう一度お試しください。",
     "wayfernCustomFingerprintRequiresPlan": "ご利用のプランにはカスタムフィンガープリントが含まれていません。",
     "wayfernGenerationUnavailable": "現在、フィンガープリントを作成できません。しばらくしてから再度お試しください。",
-    "profileGenerationLimitReached": "過去1時間に{{limit}}件のプロファイルを作成しました。これはご利用プランの上限です。次の作成まで約{{minutes}}分お待ちください。",
-    "wayfernBrowserBusy": "ブラウザーがフィンガープリントを適用中でした。もう一度お試しください。",
+    "profileGenerationLimitReached": "ご利用プランの新規プロファイル上限に達しました。次の作成まで約{{minutes}}分お待ちください。",
+    "wayfernBrowserBusy": "ブラウザーが処理中でした。もう一度お試しください。",
     "wayfernBrowserExited": "ブラウザーが起動中に終了しました。{{detail}}",
     "profileExportFailed": "このプロファイルを書き出せませんでした。{{detail}}",
     "profileExportTooLarge": "このプロファイルは大きすぎて書き出せません。閲覧データを一部消してからもう一度お試しください。",
@@ -2961,7 +2949,6 @@
     "profileImportUnsafeArchive": "このアーカイブはプロファイルフォルダーの外に書き込もうとしたため、拒否しました。",
     "recordingAlreadyRunning": "すでに記録中です。別の記録を始める前に停止してください。",
     "profileNotRunning": "このプロファイルのブラウザーは起動していません。先に起動してください。",
-    "wayfern152Required": "記録には Wayfern 152 以降が必要です。このプロファイルのブラウザーを更新してください。",
     "recordingFailed": "記録を開始できませんでした。{{detail}}",
     "mcpRemoteRequiresSignIn": "リモート制御を有効にする前に Donut アカウントにサインインしてください。",
     "mcpRemoteUnauthorized": "Donut クラウドがこのデバイスの資格情報を拒否しました。サインアウトして、もう一度サインインしてください。",
@@ -3170,7 +3157,7 @@
     "proxyUpstreamUnreachable": "プロキシに接続できませんでした。",
     "proxyUpstreamTimeout": "プロキシが応答しません。",
     "proxyAuthFailed": "プロキシがユーザー名またはパスワードを拒否しました。",
-    "vpnUnreachable": "VPN サーバーが応答しません。",
+    "vpnUnreachable": "VPN サーバーが応答しません。ネットワークが WireGuard をブロックしている場合は、VPN プロバイダーに AmneziaWG の設定を依頼してください。",
     "entityInUse": "{{count}} 件のプロファイルで使用中です。先に別のプロキシまたはVPNに切り替えてください。",
     "syncPasswordBlocksRemoteRun": "同期暗号化のパスワードがこのプロファイルの同期済み設定を暗号化しているため、リモートホストでは復号できません。リモートで実行するには、同期暗号化の設定でパスワードを削除してください。",
     "templateEngineUnsupported": "テンプレートに、このアプリにないエンジンが指定されています。",
@@ -3181,7 +3168,7 @@
     "browserUpdateFailed": "ブラウザーの更新を完了できませんでした: {{detail}}",
     "browserVersionsUnavailable": "ブラウザーのバージョンを取得できませんでした: {{detail}}",
     "browserVersionsRefreshFailed": "ブラウザーのバージョンを更新できませんでした: {{detail}}",
-    "browserDownloadFailed": "ブラウザーをダウンロードできませんでした: {{detail}}",
+    "browserDownloadFailed": "ダウンロードに失敗しました。接続を確認してから、もう一度お試しください。",
     "browserLaunchFailed": "ブラウザーを起動できませんでした: {{detail}}",
     "browserOpenUrlFailed": "ブラウザーでリンクを開くことができませんでした: {{detail}}",
     "browserStopFailed": "ブラウザーを停止できませんでした: {{detail}}",
@@ -3252,7 +3239,76 @@
     "proxyGeneratorPoolExhausted": "プロキシジェネレーターの空きポートがなくなりました。管理者に連絡してください。",
     "proxyGeneratorRateLimited": "プロキシジェネレーターへのリクエストが多すぎます。1 分待ってから再試行してください。",
     "proxyGeneratorUnavailable": "プロキシジェネレーターを利用できません: {{detail}}",
-    "proxyGeneratorRejected": "プロキシジェネレーターがリクエストを拒否しました: {{detail}}"
+    "proxyGeneratorRejected": "プロキシジェネレーターがリクエストを拒否しました: {{detail}}",
+    "portableUpdateFailed": "ポータブルフォルダー内のファイルを置き換えられなかったため、現在のバージョンのままです。このフォルダーのファイルを使っているプログラムを閉じてから、もう一度再起動してください。",
+    "cloudBrowserUpdating": "クラウドブラウザーをお使いの Wayfern のバージョンに更新しています。数分後にもう一度お試しください。",
+    "cookieBotCustomDnsUnsupported": "このプロファイルはカスタム DNS リストを使っています。このリストはこのコンピューターにしかありません。Cookie Bot は当社のホストで動くため、組み込みのブロックリストレベルか「なし」を選んでください。",
+    "wayfernCrossOsPrimaryDevice": "このプロファイルは {{detail}} として動作します。別のオペレーティングシステムのプロファイルは、プライマリデバイスでのみ実行できます。ほかのコンピューターで Owl からサインアウトしてから、もう一度お試しください。",
+    "wayfernScreenNotOffered": "その画面サイズは利用できません。別のサイズか「指定なし」を選んでください。",
+    "wayfernScreenNotFound": "その画面サイズでプロファイルを作成できませんでした。もう一度試すか、「指定なし」を選んでください。",
+    "wayfernScreenOptionsFailed": "画面サイズを読み込めませんでした。{{detail}}",
+    "browserUpdateRequired": "このプロファイルを起動するには、ブラウザーを更新してください。",
+    "bypassRuleInvalid": "「{{rule}}」は有効なバイパスルールではありません。ドメイン、IPアドレス、10.0.0.0/8 のような範囲、または正規表現を使用してください。",
+    "agentNotEntitled": "このアカウントではエージェントを使用できません。",
+    "noCredits": "エージェントのクレジットが残っていません。",
+    "agentPlanRequired": "エージェントのクレジットは有料プランに含まれます。",
+    "taskBudget": "タスクがクレジット上限に達しました。",
+    "agentUnsupported": "このブラウザのバージョンではエージェントを実行できません。Wayfern を更新してください。",
+    "agentBusy": "このプロファイルはすでにタスクを実行中です。",
+    "agentTokenRequired": "エージェントがサインインできませんでした。もう一度お試しください。",
+    "agentEngineFailed": "エージェントはその操作を実行できませんでした。",
+    "agentTaskEnded": "このタスクはすでに終了しています。",
+    "agentEngineRestarted": "エージェントが予期せず停止しました。メッセージをもう一度送信してください。",
+    "agentApprovalClosed": "この質問はもう受け付けていません。",
+    "agentBrowserUnreachable": "プロファイルのブラウザが応答しませんでした。",
+    "agentBrowserClosed": "タスクの完了前にブラウザが閉じました。",
+    "agentTaskSilent": "エージェントから15分間応答がなかったため、タスクを終了しました。",
+    "agentPromptEmpty": "先にタスクを書いてください。",
+    "agentStartUrlInvalid": "開始ページは http または https のアドレスにしてください。",
+    "agentRoutineInvalid": "ルーティンが正しくありません。各項目を確認してください。",
+    "agentRoutineNotFound": "そのルーティンはもう存在しません。",
+    "agentNoProfiles": "プロファイルを 1 つ以上選んでください。",
+    "agentTooManyProfiles": "プロファイルが多すぎます。上限は {{max}} です。",
+    "agentTaskNotFound": "そのタスクはもう実行されていません。",
+    "agentBatchNotFound": "その実行はもう一覧にありません。",
+    "agentActionInvalid": "エージェントはその操作を知りません。",
+    "siteStorageNotFound": "このサイトデータはもうプロファイルにありません。",
+    "siteStorageUnsafePath": "このサイトデータはプロファイルフォルダーの外を指しているため、Owl は変更しませんでした。",
+    "siteStorageIoFailed": "Owl はサイトデータを変更できませんでした: {{detail}}",
+    "agentChatNotFound": "このチャットはもう存在しません。",
+    "profileLeaseHeld": "このプロファイルは {{device}} で開かれています。{{time}} またはそのデバイスが閉じると使用できます。",
+    "profileStillSyncing": "このプロファイルはまだ同期中です。しばらくしてからもう一度お試しください。",
+    "launchCancelled": "起動をキャンセルしました。",
+    "extensionUpdateCheckFailed": "Chrome ウェブストアでアップデートを確認できませんでした。",
+    "extensionNotFromStore": "この拡張機能は Chrome ウェブストアから追加されたものではありません。",
+    "extensionUpdateNeedsConsent": "新しいバージョンは追加のアクセスを求めています: {{permissions}}",
+    "bookmarksFileInvalid": "このファイルからブックマークを読み込めません。Chrome の Bookmarks ファイルか、書き出した HTML ファイルを使ってください。",
+    "previewsNotEntitled": "ライブプレビューには Pro 以上のプランが必要です。",
+    "agentRoutineLimit": "ルーティンの上限に達しています。新しく追加するには、1つ削除してください。",
+    "agentScheduleTooOften": "ルーティンは最短でも5分に1回までしか実行できません。",
+    "desktopOffline": "予定時刻に Owl が起動していませんでした。",
+    "desktopRefused": "Owl はこの実行を開始できませんでした。",
+    "runLost": "この実行について Donut からの報告が途絶えました。",
+    "agentColumnDuplicate": "列にはそれぞれ別の名前が必要です。",
+    "agentExportFailed": "ファイルを保存できませんでした。",
+    "agentSettingsNotSaved": "上限を保存できなかったため、タスクは開始しませんでした。",
+    "agentMemoryUnreadable": "このプロファイルのエージェントのメモを読み込めません。",
+    "agentNoteNotFound": "そのメモはもうありません。",
+    "agentPlaybookInvalid": "プレイブックの名前、手順、サイトを確認してください。",
+    "agentPlaybookReadOnly": "このプレイブックを変更できるのは作成者かチーム管理者だけです。",
+    "agentPlaybookNotFound": "そのプレイブックはもうありません。",
+    "agentPlaybookLimit": "プレイブックが上限に達しています。",
+    "agentPlaybookSiteInvalid": "サイトは shop.example.com のようなドメインで指定してください。",
+    "agentSubscriptionInvalid": "アドレスとイベントを確認してください。",
+    "agentSubscriptionUrlInvalid": "https のアドレスを使ってください。",
+    "agentSubscriptionNotFound": "その配信先はもうありません。",
+    "agentSubscriptionLimit": "配信先が上限に達しています。",
+    "agentIntegrationsNotEntitled": "このアカウントでは Webhook と配信が有効になっていません。",
+    "agentFieldInvalid": "無効な項目があります。",
+    "agentHookNotFound": "このルーティンには Webhook がありません。",
+    "agentHookBusy": "このルーティンを待つ Webhook 呼び出しが多すぎます。",
+    "agentRoutineDisabled": "ルーティンはオフです。",
+    "agentActionCap": "1日のアクション上限に達しました。"
   },
   "rail": {
     "profiles": "プロファイル",
@@ -3273,13 +3329,15 @@
       "tips": "ヒント",
       "tipsHint": "機能の使い方",
       "feedback": "フィードバックを送信",
-      "feedbackHint": "不具合の報告やアイデアの共有"
+      "feedbackHint": "不具合の報告やアイデアの共有",
+      "previews": "ライブプレビュー",
+      "previewsHint": "実行中のすべてのプロファイルを一覧"
     },
     "network": "ネットワーク",
     "integrations": "連携",
     "account": "アカウント",
     "cookieBot": "Cookie Bot",
-    "cookieBotRunning": "Cookie Bot — 実行中",
+    "cookieBotRunning": "Cookie Bot：実行中",
     "agent": "エージェント",
     "agentWaiting": "エージェント、対応待ちのリクエスト: {{count}}",
     "brand": "Owl",
@@ -3300,11 +3358,12 @@
     "trash": "ゴミ箱",
     "agent": "エージェント",
     "workspace": "Owl サーバー",
-    "cloudflare": "Cloudflare"
+    "cloudflare": "Cloudflare",
+    "previews": "ライブプレビュー"
   },
   "encryption": {
     "required": {
-      "title": "同期一時停止 — パスワードが必要です",
+      "title": "同期一時停止：パスワードが必要です",
       "description": "暗号化されたデータがダウンロードされましたが、このデバイスにはE2Eパスワードが設定されていません。設定 → 暗号化を開いてパスワードを入力し、同期を再開してください。",
       "openSettings": "設定を開く"
     },
@@ -3330,17 +3389,15 @@
     "loggedOut": "ログアウトしました",
     "signedOut": "未ログイン",
     "signedOutDescription": "クラウド同期、暗号化プロファイル、チーム機能を有効にするにはサインインしてください。",
-    "plan": "プラン: {{plan}} · {{period}}",
+    "plan": "{{plan}} プラン · {{period}}",
     "teamSeat": "{{team}} の{{role}}シート",
     "teamSeatUnnamed": "チームの{{role}}シート",
     "refresh": "更新",
     "logout": "サインアウト",
     "signIn": "サインイン",
     "fields": {
-      "plan": "プラン",
       "status": "ステータス",
       "teamRole": "チームロール",
-      "period": "請求周期",
       "device": "デバイス"
     },
     "tabs": {
@@ -3374,10 +3431,40 @@
       "removed": "同期サーバーを削除しました。",
       "switched": "{{server}} と同期しています。",
       "tokenServer": "{{host}}（同期トークン）"
+    },
+    "planOnly": "{{plan}} プラン",
+    "plans": {
+      "free": "無料",
+      "solo": "Solo",
+      "pro": "Pro",
+      "team": "Team",
+      "enterprise": "Enterprise"
+    },
+    "periods": {
+      "monthly": "月払い",
+      "yearly": "年払い"
+    },
+    "statuses": {
+      "active": "有効",
+      "trialing": "試用中",
+      "past_due": "支払い期限切れ",
+      "unpaid": "未払い",
+      "canceled": "解約済み",
+      "incomplete": "未完了",
+      "incomplete_expired": "期限切れ",
+      "paused": "一時停止中"
+    },
+    "seePlans": "プランを見る",
+    "manageSubscription": "サブスクリプションを管理",
+    "hoursLeftOf": "残り {{left}} 時間（{{total}} 時間中）",
+    "benefits": {
+      "sync": "プロファイル、プロキシ、グループをデバイス間で同期",
+      "backup": "プロファイルの暗号化コピーをクラウドに保存",
+      "team": "チームとプロファイルを共有",
+      "remote": "クラウドでプロファイルを実行し、Cookie Bot で Cookie を維持"
     }
   },
   "shortcutsPage": {
-    "title": "キーボードショートカット",
     "description": "これらのショートカットでワークフローを高速化できます。",
     "paletteHint": "すべてのページ、プロファイル、アクションを検索します。",
     "holdHint": "これらのキーを押し続けると、使うショートカットが分かります。",
@@ -3387,7 +3474,9 @@
       "run": "選択したコマンドを実行",
       "back": "検索が空のときに戻る",
       "close": "パレットを閉じる"
-    }
+    },
+    "reorderTab": "フォーカス中のグループタブを移動",
+    "reorderRow": "フォーカス中の行を移動"
   },
   "commandPalette": {
     "placeholder": "コマンドを入力するか検索...",
@@ -3396,14 +3485,17 @@
       "profiles": "プロファイル",
       "actions": "アクション",
       "profileGroups": "プロファイルグループ",
-      "recent": "最近使用"
+      "recent": "最近使用",
+      "pinned": "ピン留め"
     },
     "actions": {
       "launchProfile": "{{name}} を起動",
       "stopProfile": "{{name}} を停止",
-      "profileInfo": "情報 — {{name}}",
+      "profileInfo": "情報：{{name}}",
       "createProfile": "プロファイルを作成",
-      "about": "Owl について"
+      "about": "Owl について",
+      "agentChat": "新しいエージェントチャット",
+      "showWindow": "{{name}} のウィンドウを表示"
     },
     "pages": {
       "launch": {
@@ -3429,6 +3521,12 @@
         "title": "グループ",
         "placeholder": "グループを検索...",
         "empty": "グループはまだありません。"
+      },
+      "window": {
+        "entry": "ウィンドウを表示…",
+        "title": "ウィンドウを表示",
+        "placeholder": "実行中のプロファイルを検索...",
+        "empty": "実行中のプロファイルはありません。"
       }
     },
     "emptyFor": "「{{query}}」に一致する結果はありません。",
@@ -3467,7 +3565,12 @@
       "newProfile": "新規 追加 作成 プロファイル ブラウザ",
       "stopAllRunning": "停止 すべて 実行中 終了 閉じる",
       "focusSearch": "検索 探す フィルター",
-      "goBack": "戻る エスケープ ホーム"
+      "goBack": "戻る エスケープ ホーム",
+      "agentChat": "エージェント チャット 依頼 アシスタント AI 会話 タスク",
+      "window": "ウィンドウ 表示 前面 切り替え",
+      "zoomIn": "ズーム 拡大 大きく サイズ",
+      "zoomOut": "ズーム 縮小 小さく サイズ",
+      "zoomReset": "ズーム リセット 標準 100"
     },
     "listLabel": "コマンド"
   },
@@ -3491,7 +3594,10 @@
     "newProfile": "新しいプロファイル",
     "stopAllRunning": "実行中のプロファイルをすべて停止",
     "focusSearch": "プロファイルを検索",
-    "goBack": "プロファイルに戻る"
+    "goBack": "プロファイルに戻る",
+    "zoomIn": "表示を拡大",
+    "zoomOut": "表示を縮小",
+    "zoomReset": "表示サイズを標準に戻す"
   },
   "closeConfirm": {
     "title": "Owl を閉じますか？",
@@ -3506,25 +3612,16 @@
   "onboarding": {
     "steps": {
       "createProfile": {
-        "title": "最初のプロファイルを作成",
         "content": "ここをクリックして最初のプロファイルを作成します。Owl に同梱のアンチディテクト Firefox、Camoufox で開きます。"
-      },
-      "dnsBlocking": {
-        "title": "DNS ブロック",
-        "content": "このドロップダウンでプロファイルの DNS ブロックリストのレベルを設定します。広告・トラッカー・マルウェアをネットワークレベルでブロックします。レベルが高いほど多くブロックします。"
       }
     },
-    "buttons": {
-      "skip": "スキップ",
-      "finish": "完了"
-    },
     "thankYou": {
-      "title": "Owl を選んでいただきありがとうございます",
-      "body": "それぞれのIDを分けて、データを端末の外に出さずに、よりプライベートなブラウジングのお役に立てれば幸いです。どうぞお楽しみください。",
-      "cta": "ブラウジングを始める"
+      "title": "Owl を選んでいただきありがとうございます"
     },
-    "stepOf": "ステップ {{current}}/{{total}}",
-    "progress": "ツアーの進行状況"
+    "launch": {
+      "title": "プロファイルを開く",
+      "content": "起動すると、このプロファイルが専用のブラウザーで開きます。"
+    }
   },
   "welcome": {
     "title": "Owl へようこそ",
@@ -3534,40 +3631,11 @@
     "permissions": {
       "title": "マイクとカメラを許可",
       "desc": "マイクやカメラを必要とするサイトがブラウザプロファイル内で動作するよう、アクセスを許可してください。macOS は一度だけ確認します。各サイトは引き続き個別に許可を求めます。",
-      "skip": "後で",
       "grant": "アクセスを許可",
       "requesting": "リクエスト中…"
     },
     "ready": {
-      "title": "準備しています",
-      "descDownloading": "最初のブラウザ（Camoufox）をダウンロードしています。この初回セットアップはバックグラウンドで実行されます。少々お待ちください。",
-      "descReady": "ブラウザの準備ができました。最初のプロファイルを作成しましょう。",
-      "cta": "最初のプロファイルを作成",
-      "downloading": "ダウンロード中…",
-      "extracting": "展開中…",
-      "stats": "{{total}} 中 {{downloaded}}",
-      "speed": "{{speed}}/秒",
-      "timeLeft": "残り {{time}}",
-      "descExtracting": "ブラウザを展開しています。この初回セットアップはバックグラウンドで実行されます。少々お待ちください。",
-      "almostFinished": "まもなく完了します…",
-      "errorTitle": "セットアップに失敗しました",
-      "errorDownload": "{{browser}} をダウンロードできませんでした。接続を確認して、もう一度お試しください。",
-      "errorExtraction": "{{browser}} を展開できませんでした。もう一度お試しください。",
-      "errorGeneric": "{{browser}} のセットアップ中に問題が発生しました。もう一度お試しください。",
-      "retry": "再試行"
-    },
-    "features": {
-      "title": "機能",
-      "items": {
-        "setDefault": "既定のブラウザに設定",
-        "proxy": "プロキシ対応（HTTP/SOCKS5）",
-        "vpn": "VPN対応（WireGuard）",
-        "profiles": "無制限のローカルプロファイル",
-        "api": "プロファイル管理API",
-        "openSource": "オープンソース",
-        "groups": "プロファイルグループ",
-        "cookies": "Cookieのインポート・エクスポート"
-      }
+      "descDownloading": "最初のブラウザ（Camoufox）をダウンロードしています。この初回セットアップはバックグラウンドで実行されます。少々お待ちください。"
     },
     "license": {
       "title": "ライセンス",
@@ -3576,18 +3644,17 @@
       "personalTitle": "個人利用",
       "personalDesc": "永久に無料です。",
       "commercialTitle": "商用利用",
-      "trialBadge": "2週間無料",
       "commercialDesc": "2週間の評価期間は無料です。その後は有料プランが必要で、これによりプロジェクトの維持と発展が支えられます。"
     },
     "progress": "セットアップの進行状況"
   },
   "wayfernBlocked": {
-    "title": "ブラウザの自動化が一時停止しました",
-    "description": "ブラウザの自動化は同時に1台のデバイスでのみ利用できます。現在、サインイン中の別のデバイスが使用しています。そのデバイスからサインアウトして、プロファイルを再起動してください。"
+    "title": "プライマリデバイスではありません",
+    "description": "ブラウザの自動化と別のオペレーティングシステムのプロファイルは、プライマリデバイスでのみ実行できます。ほかのコンピューターで Owl からサインアウトしてから、もう一度お試しください。"
   },
   "profileGenerationLimit": {
-    "title": "1時間あたりのプロファイル上限に達しました",
-    "description": "ご利用プランの1時間あたりの新規プロファイル上限に達しました。時間が経過すると作成を再開できます。アカウントはブロックされていません。"
+    "title": "プロファイルの上限に達しました",
+    "description": "ご利用プランの新規プロファイル上限に達しました。まもなく再び作成できます。アカウントはブロックされていません。"
   },
   "wayfernConfigDialog": {
     "titleView": "フィンガープリント設定を表示 - {{name}} ({{browser}})",
@@ -3632,9 +3699,6 @@
     },
     "diagnostics": {
       "title": "診断",
-      "version": "バージョン",
-      "channel": "チャンネル",
-      "system": "システム",
       "yes": "はい",
       "no": "いいえ",
       "notInstalled": "未インストール",
@@ -3666,7 +3730,7 @@
   "consistencyWarning": {
     "timezoneDetail": "出口ノードは {{exit}} にありますが、フィンガープリントは {{fingerprint}} を示しています。",
     "languageDetail": "出口の国は {{country}} ですが、フィンガープリントの言語は {{fingerprint}} です。",
-    "explainer": "出口 IP と食い違うタイムゾーンや言語は、実際のデバイス情報が漏れていなくても強力なアンチボットシグナルになります。フィンガープリントをプロキシの場所に合わせて、警戒される扱いを減らしましょう。",
+    "explainer": "出口 IP と食い違うタイムゾーンや言語は、強力なアンチボットシグナルになります。フィンガープリントをプロキシの場所に合わせて、警戒される扱いを減らしましょう。",
     "matchToProxy": "フィンガープリントをプロキシに合わせる",
     "matching": "調整中…",
     "matchSuccess": "フィンガープリントをプロキシに合わせて更新しました。反映するにはプロファイルを再起動してください。",
@@ -3986,7 +4050,8 @@
       "profileNotSynced": "クラウド上のコピーが不完全です。デスクトップから同期を完了してください",
       "profileOsMismatch": "プロファイルは実行したホストとは別のオペレーティングシステムのものです",
       "cancelledByUser": "手動で停止しました",
-      "unknown": "不明な理由 ({{code}})"
+      "unknown": "不明な理由 ({{code}})",
+      "cloudBrowserUpdating": "クラウドブラウザーをお使いの Wayfern のバージョンに更新中でした"
     },
     "exitCheck": {
       "failed": "前回のチェック（{{time}}）でプロキシまたは VPN に接続できませんでした。設定を確認してください。",
@@ -4039,14 +4104,16 @@
     "exitUnverifiedLanguage": "このプロファイルのフィンガープリントの言語は出口の国と比較できないため、このチェックは合格ではなく未検証のままです。",
     "routeProxyHeading": "プロキシが応答しません",
     "routeVpnHeading": "VPN が応答しません",
-    "routeExplainer": "ページが読み込まれない可能性があります。プロキシや VPN を確認するか、そのまま起動してください。"
+    "routeExplainer": "ページが読み込まれない可能性があります。プロキシや VPN を確認するか、そのまま起動してください。",
+    "routeMissingHeading": "プロキシも VPN もありません",
+    "routeMissingBody": "サイトにあなたの実際の IP アドレスが見えます。"
   },
   "profileMotion": {
     "inspectorSections": "プロファイルのセクション",
     "dragHandle": "{{name}}をグループに移動",
-    "dragHint": "グループにドラッグするか、クリックして選択します。Escapeでキャンセルします。",
+    "dragHint": "グループや行の間にドラッグするか、クリックしてグループを選択します。Escapeでキャンセルします。",
     "dragSelection": "選択したプロファイル: {{count}}",
-    "dragPickedUp": "選択項目（{{count}}）を移動中。グループにドロップするか、Escapeでキャンセルします。",
+    "dragPickedUp": "選択項目（{{count}}）を移動中。グループや行の間にドロップするか、Escapeでキャンセルします。",
     "dragTarget": "{{group}}に移動",
     "dragUnavailable": "現在、これらのプロファイルは移動できません。",
     "dragCancelled": "移動をキャンセルしました。",
@@ -4073,35 +4140,10 @@
     "starting": "プロファイルを起動し、同期機能に接続中…",
     "startError": "同期機能を開始できませんでした。選択内容は保持されています。プロファイルを確認して再試行してください。"
   },
-  "isolationDemo": {
-    "title": "1つの変更。1つのプロファイル。",
-    "description": "サンプルのプロファイルを試せます。実際のプロファイルは変更されません。",
-    "research": "調べ物",
-    "shopping": "買い物",
-    "cookies": "セッションCookie",
-    "noCookie": "セッションCookieなし",
-    "savedCookie": "セッションCookieを保存済み",
-    "route": "経路",
-    "direct": "直接接続",
-    "proxy": "サンプルのプロキシ",
-    "signIn": "ログイン",
-    "signOut": "ログアウト",
-    "switchRoute": "経路を切り替え",
-    "reset": "サンプルをリセット",
-    "hint": "プロファイルを選択して、Cookieや経路を変更してください。",
-    "changed": "{{name}}を変更しました。もう一方のプロファイルのCookieと経路はそのままです。",
-    "resetDone": "両方のサンプルをリセットしました。",
-    "device": "デバイス",
-    "site": "サイト"
-  },
   "appFeedback": {
     "saveFailed": "設定を保存できませんでした",
     "searchSettings": "設定を検索…",
-    "pendingChanges": "未保存の変更: {{count}}",
-    "reviewChanges": "変更を確認",
-    "noChanges": "未保存の変更はありません",
     "discardChanges": "変更を破棄",
-    "appliesImmediately": "このセクションの操作はすぐに適用されます。",
     "searchShortcuts": "ショートカットを検索…",
     "requestedSchedule": "バーは各タイムゾーンで指定した最大実行時間を示します。重複は同じ曜日に発生します。実際の実行は異なる場合があります。",
     "overlappingBookings": "重複する予定: {{count}}",
@@ -4139,7 +4181,8 @@
       "starting": "ブラウザーを起動中",
       "running": "ブラウザーは実行中です",
       "failed": "起動に失敗しました",
-      "stopped": "前回の起動は完了しました。ブラウザーは停止中です"
+      "stopped": "前回の起動は完了しました。ブラウザーは停止中です",
+      "cancelled": "起動をキャンセルしました"
     },
     "checking": "チェック中…",
     "testConnection": "接続をテスト",
@@ -4230,7 +4273,6 @@
     "deletedMany_other": "{{count}} 件を削除しました"
   },
   "agent": {
-    "description": "AI エージェントが Donut で何をしているかを確認し、質問に答え、ページに人の操作が必要なときは代わりに対応できます。",
     "tabs": {
       "conversation": "会話",
       "profiles": "プロファイル",
@@ -4248,7 +4290,6 @@
       "notePlaceholder": "例: プロキシを変更中です。再開するまで待ってください。",
       "explain": "一時停止中も、エージェントはメモを読んだり質問したりできます。",
       "confirm": "一時停止",
-      "banner": "{{time}} からエージェントを一時停止しています。",
       "bannerNote": "メモ: {{note}}",
       "resume": "再開",
       "pausedToast": "エージェントを一時停止しました",
@@ -4272,11 +4313,9 @@
       "starterCopied": "指示をコピーしました"
     },
     "request": {
-      "needsYou": "対応が必要",
       "waitingCount": "対応待ちのリクエスト: {{count}}",
       "questionTitle": "{{agent}} からの質問",
       "helpTitle": "{{agent}} が人の操作を求めています",
-      "choices": "回答の候補",
       "answerLabel": "回答",
       "answerPlaceholder": "回答を入力",
       "send": "送信"
@@ -4325,7 +4364,8 @@
       "joined": "{{agent}} が参加しました",
       "left": "{{agent}} が退出しました",
       "feedbackSent": "が Donut チームにフィードバックを送信しました",
-      "feedbackLogs": "ログ添付あり"
+      "feedbackLogs": "ログ添付あり",
+      "feedbackAnonymous": "匿名で送信されたため、Donut チームは返信できません。返信が必要な場合は「その他」メニューからフィードバックを送信してください。"
     },
     "composer": {
       "label": "エージェントへのメモ",
@@ -4412,7 +4452,8 @@
         "scroll": "スクロール",
         "sleep": "待機",
         "type": "入力",
-        "waitFor": "要素を待つ"
+        "waitFor": "要素を待つ",
+        "hold": "長押し"
       },
       "fields": {
         "attribute": "属性（任意）",
@@ -4507,6 +4548,522 @@
         "testFailed": "テスト通知に失敗しました（Webhook のステータス {{status}}）。",
         "secretRotated": "新しい署名シークレットを作成しました。"
       }
+    },
+    "credits": {
+      "unlimited": "クレジット無制限",
+      "detail": "今期 {{total}} クレジット中 {{used}} を使用",
+      "left": "残り {{n}} クレジット",
+      "meter": "今期の残りクレジット"
+    },
+    "tasks": {
+      "status": {
+        "queued": "待機中",
+        "launching": "起動中",
+        "running": "作業中",
+        "paused": "一時停止中",
+        "needs_approval": "対応が必要",
+        "done": "完了",
+        "failed": "失敗",
+        "stopped": "停止",
+        "no_credits": "クレジット切れ",
+        "budget": "クレジット上限に到達",
+        "missed": "未実行",
+        "unknown": "不明",
+        "pending": "待機中"
+      },
+      "chooseProfiles": "プロファイルを選択",
+      "searchProfiles": "プロファイルを検索",
+      "noProfileMatch": "一致するプロファイルはありません",
+      "clearProfiles": "選択を解除",
+      "allProfiles": "すべて選択",
+      "promptPlaceholder": "エージェントにしてほしいことを書いてください",
+      "startUrl": "開始ページ",
+      "options": "タスクのオプション",
+      "autonomy": "実行のしかた",
+      "autonomyOptions": {
+        "ask": "重要な操作の前に確認する",
+        "auto": "自分の判断で進める"
+      },
+      "creditCap": "クレジット上限",
+      "noCap": "上限なし",
+      "concurrency": "同時実行数",
+      "concurrencyDefault": "既定",
+      "stepKinds": {
+        "think": "考え中",
+        "act": "操作",
+        "observe": "確認"
+      },
+      "approvalTitle": "エージェントからの確認",
+      "decline": "拒否",
+      "approve": "承認",
+      "endedNoCredits": "停止しました:クレジットが残っていません。",
+      "endedBudget": "クレジット上限で停止しました。",
+      "streamLabel": "{{name}} の手順",
+      "credits": "{{n}} クレジット",
+      "resume": "再開",
+      "pause": "一時停止",
+      "stop": "停止",
+      "launching": "ブラウザを起動しています…",
+      "waitingFirstStep": "最初の手順を待っています…",
+      "steerLabel": "エージェントへのメッセージ",
+      "steerPlaceholder": "エージェントに指示する(例:未読のものだけ)",
+      "steerSend": "送信",
+      "needsYou": "あなたの回答を待っています",
+      "unknownProfile": "削除されたプロファイル",
+      "progress": "{{total}} 件中 {{done}} 件完了",
+      "fromRoutine": "ルーティン",
+      "stopAll": "すべて停止",
+      "retryFailed": "失敗分を再試行",
+      "dismiss": "一覧から削除",
+      "runOn_one": "{{count}} 件のプロファイルで実行",
+      "runOn_other": "{{count}} 件のプロファイルで実行",
+      "profileCount_one": "{{count}} 件のプロファイル",
+      "profileCount_other": "{{count}} 件のプロファイル",
+      "stepCount_one": "{{count}} ステップ",
+      "stepCount_other": "{{count}} ステップ",
+      "filterLabel": "状態でプロファイルを表示",
+      "rowsLabel": "この実行のプロファイル",
+      "allProfilesBack": "すべてのプロファイルに戻る"
+    },
+    "routines": {
+      "updated": "ルーティンを保存しました",
+      "created": "ルーティンを作成しました",
+      "name": "名前",
+      "namePlaceholder": "朝の受信箱チェック",
+      "prompt": "タスク",
+      "profiles": "プロファイル",
+      "creditCap": "1 回あたりのクレジット上限",
+      "cron": "cron 式",
+      "noRuns": "まだ実行はありません",
+      "manual": "手動で実行",
+      "new": "新しいルーティン",
+      "runAria": "{{name}} を実行",
+      "run": "実行",
+      "history": "実行履歴",
+      "deleteTitle": "{{name}} を削除しますか?",
+      "deleteDescription": "ルーティンとそのスケジュールが削除されます。",
+      "menuAria": "{{name}} のその他の操作",
+      "every": {
+        "daily": "毎日 {{time}}",
+        "weekdays": "平日 {{time}}",
+        "weekends": "週末 {{time}}",
+        "weekly": "毎週{{day}} {{time}}",
+        "hourly": "毎時 {{minute}} 分",
+        "custom": "スケジュール {{cron}}",
+        "minutes_one": "毎分",
+        "minutes_other": "{{count}} 分ごと"
+      },
+      "paused": "一時停止中",
+      "pausedPlan": "スケジュールは一時停止中です。スケジュールには有料プランが必要です。",
+      "pausedResume": "プランにスケジュールが含まれていなかった間、スケジュールは一時停止されました。"
+    },
+    "chat": {
+      "chooseProfile": "プロファイルを選択",
+      "newChat": "新しいチャット",
+      "chats": "チャット",
+      "justNow": "今",
+      "delete": "チャットを削除",
+      "confirmDelete": "もう一度クリックして削除",
+      "noProfiles": "まず Wayfern プロファイルを作成してください。エージェントはそのブラウザで作業します。",
+      "placeholderStart": "エージェントに依頼する",
+      "placeholderFollowUp": "続けて質問する",
+      "placeholderSteer": "作業中のエージェントに指示する",
+      "hint": "Enter で送信、Shift+Enter で改行",
+      "send": "送信",
+      "steer": "作業中に送信",
+      "steps": "ステップ",
+      "replyLabel": "エージェントに返信",
+      "replyPlaceholder": "返信（任意）",
+      "fresh": "エージェントは前のタスクを続けられず、最初からやり直します。前のメッセージは見えません。",
+      "noCreditsTitle": "クレジットがありません",
+      "noCreditsBody": "次の期間まで、またはクレジットを購入するまでエージェントは停止します。",
+      "worked_one": "{{count}} ステップを実行",
+      "worked_other": "{{count}} ステップを実行",
+      "groups": "グループ",
+      "profiles": "プロファイル",
+      "routines": "ルーティン",
+      "placeholderRun": "各プロファイルでエージェントに依頼する",
+      "placeholderRoutine": "ルーティンで何をしますか？",
+      "saveRoutine": "ルーティンを保存",
+      "saveAsRoutine": "ルーティンとして保存",
+      "routineOn": "オン",
+      "routineOff": "オフ",
+      "repeat": {
+        "label": "繰り返し",
+        "once": "繰り返さない",
+        "hourly": "毎時",
+        "daily": "毎日",
+        "weekdays": "平日",
+        "weekly": "毎週",
+        "custom": "カスタム",
+        "day": "曜日",
+        "at": "時刻",
+        "needsPlan": "スケジュールには有料プランが必要です"
+      },
+      "host": {
+        "save": "新しいルーティン",
+        "edit": "ルーティンを変更",
+        "run": "ルーティンを実行",
+        "delete": "ルーティンを削除",
+        "tasks": "他のプロファイルで実行",
+        "saved": "{{name}} を保存しました",
+        "deleted": "{{name}} を削除しました",
+        "started_one": "{{count}} 件のプロファイルで開始しました",
+        "started_other": "{{count}} 件のプロファイルで開始しました",
+        "declined": "キャンセルしました"
+      },
+      "sync": {
+        "locked": "チャットがあるコンピューターで Owl を開くと、ここに同期されます。",
+        "erase": "同期したチャットを消去",
+        "eraseTitle": "同期したチャットを消去しますか？",
+        "eraseBody": "すべてのデバイスから削除されます。このコンピューターのチャットは残ります。",
+        "eraseConfirm": "消去"
+      },
+      "fillBlank": "{{blank}} をご自身の言葉に置き換えてください。Tab で次の空欄に移動します。"
+    },
+    "shell": {
+      "sidebar": "チャット、実行、ルーティン",
+      "showSidebar": "サイドバーを表示"
+    },
+    "sidebar": {
+      "live": "実行中",
+      "noMatch": "一致するものはありません。",
+      "nextRun": "次回 {{when}}"
+    },
+    "console": {
+      "title": "接続中のエージェント",
+      "back": "チャットに戻る"
+    },
+    "home": {
+      "title": "プロファイルに何をさせますか？"
+    },
+    "live": {
+      "label": "{{name}} のライブビュー"
+    },
+    "templates": {
+      "title": "テンプレート",
+      "all": "すべてのテンプレート",
+      "search": "テンプレートを検索",
+      "categoriesLabel": "カテゴリ",
+      "allCategories": "すべて",
+      "noMatch": "一致するテンプレートはありません",
+      "asksFirst": "投稿、送信、支払い、設定の変更の前にエージェントが確認します",
+      "scope": {
+        "one": "1 つのプロファイル",
+        "each": "各プロファイル"
+      },
+      "categories": {
+        "accounts": "アカウント",
+        "social": "SNS",
+        "sellers": "販売者",
+        "ads": "広告とアフィリエイト",
+        "research": "リサーチ",
+        "monitoring": "監視",
+        "health": "プロファイルの状態"
+      },
+      "items": {
+        "accountStatus": {
+          "title": "アカウントの状態を確認",
+          "description": "ログイン中、制限中、ロック中",
+          "prompt": "[サイト] を開き、このプロファイルのアカウントを確認してください。アカウント名、ログインしているかどうか、ページ上の警告(制限、ロック、確認の要求、未払いの請求など)を 1 行で報告してください。ログアウトしていてブラウザにパスワードが保存されている場合は、もう一度ログインしてください。コードや CAPTCHA を求められたら、止めて私に知らせてください。設定は変更しないでください。"
+        },
+        "warmUp": {
+          "title": "プロファイルをウォームアップ",
+          "description": "実際の訪問者のように閲覧",
+          "prompt": "このプロファイルを約 15 分間ウォームアップしてください。このプロファイルのプロキシの国で人気のニュース、天気、動画、ショッピングのサイトを訪れてください。Cookie のバナーを承諾し、スクロールし、記事や商品ページをいくつか開き、動画を 1 本少し見てください。[トピック] を検索して結果を 2 つ開いてください。ログイン、登録、購入はしないでください。最後に、訪れたサイトを一覧にしてください。"
+        },
+        "sessionCheck": {
+          "title": "セッションと 2FA を確認",
+          "description": "ログイン中のデバイスと 2 段階認証",
+          "prompt": "[サイト] の私のアカウントのセキュリティページを開いてください。ログイン中の各セッションやデバイスを、場所、デバイスの種類、最後のアクティビティとともに一覧にし、2 段階認証がオンかどうかを教えてください。このプロファイルのプロキシの国以外からのセッションに印を付けてください。セッションをログアウトさせたり、セキュリティ設定を変えたりする前に私に確認してください。"
+        },
+        "passwordAge": {
+          "title": "パスワード変更のリマインダー",
+          "description": "90 日より古いパスワードを見つけます",
+          "prompt": "[サイト] の私のアカウントのセキュリティ設定を開き、パスワードが最後に変更された日を調べてください。90 日より前、またはページに表示がない場合は私に知らせてください。パスワードを変更する前に私に確認し、私が渡す新しいパスワードだけを使ってください。"
+        },
+        "platformNotices": {
+          "title": "プラットフォームのお知らせを読む",
+          "description": "サイトからの警告と依頼",
+          "prompt": "このプロファイルのアカウントで [サイト] を開き、過去 7 日間に他のユーザーではなくプラットフォーム自体から届いた通知とメッセージを読んでください。対応を求めるお知らせをそれぞれ、日付、件名、求められていること、期限とともに一覧にしてください。返信、承諾、異議申し立てはしないでください。"
+        },
+        "postAcross": {
+          "title": "各アカウントに投稿",
+          "description": "アカウントごとに書いた 1 つの投稿",
+          "prompt": "このプロファイルのアカウントで [サイト] を開き、最新の投稿を 5 件読んでください。[トピック] について、同じ口調と言語で 280 文字未満の新しい投稿を書いてください。本文を見せて、投稿する前に私に確認してください。投稿したら、リンクを教えてください。"
+        },
+        "dailyPost": {
+          "title": "リストから投稿",
+          "description": "ドキュメントから次の投稿を取り出します",
+          "prompt": "[リンク] のドキュメントを開き、完了の印が付いていない最初の投稿を見つけてください。このプロファイルのアカウントから、画像があれば画像付きで [サイト] に投稿してください。投稿する前に私に確認してください。その後、ドキュメントでその投稿に完了の印を付け、投稿のリンクを教えてください。"
+        },
+        "replyComments": {
+          "title": "コメントに返信",
+          "description": "新しいコメントへの返信の下書き",
+          "prompt": "[サイト] でこのプロファイルのアカウントの最新 3 件の投稿を開き、過去 24 時間のコメントを読んでください。質問や苦情それぞれに、短く丁寧な返信を書いてください。スパムと、アカウントがすでに返信したコメントは飛ばしてください。すべての返信を一覧で見せて、投稿する前に私に確認してください。"
+        },
+        "inboxDigest": {
+          "title": "受信箱のまとめ",
+          "description": "未読メッセージ、急ぎのものから",
+          "prompt": "[サイト] でこのプロファイルのアカウントの受信箱を開いてください。未読の会話ごとに、送信者、1 行の要約、返信が今日必要か、後でよいか、不要かを示してください。今日返信が必要なものを先頭にしてください。誰にも返信しないでください。"
+        },
+        "followerStats": {
+          "title": "フォロワー統計",
+          "description": "フォロワーとリーチを表に",
+          "prompt": "[サイト] でこのプロファイルのアカウントのプロフィールページと統計を開いてください。次の列で表を作ってください: アカウント、フォロワー、フォロー中、投稿数、7 日間のフォロワー増減、直近 10 件の投稿の平均いいね数。サイトに表示がない値は「なし」と書いてください。フォロー、いいね、投稿はしないでください。"
+        },
+        "newOrders": {
+          "title": "新しい注文",
+          "description": "過去 24 時間の注文",
+          "prompt": "このプロファイルのショップについて、[マーケットプレイス] の販売者ダッシュボードを開いてください。過去 24 時間の注文を次の列の表にしてください: 注文番号、日付、商品、数量、合計、購入者の国、ステータス。表の下に、注文数と売上合計を書いてください。注文の承認、キャンセル、発送はしないでください。"
+        },
+        "listingHealth": {
+          "title": "出品の状態",
+          "description": "停止中、非表示、警告付きの出品",
+          "prompt": "このプロファイルのショップについて、[マーケットプレイス] の出品または在庫のページを開いてください。停止中、非表示、在庫切れ、またはポリシー警告のある出品を見つけてください。次の列で表を作ってください: 出品タイトル、SKU、問題、ページに書かれた直し方。出品の編集や削除はしないでください。"
+        },
+        "reviewReplies": {
+          "title": "返信が必要なレビュー",
+          "description": "新しいレビューと返信の下書き",
+          "prompt": "このプロファイルのショップについて、[マーケットプレイス] のレビューまたは評価のページを開いてください。過去 7 日間の返信のないレビューを、日付、評価、商品、本文とともに一覧にしてください。星 3 つ以下のレビューそれぞれに、サポートを申し出る丁寧な返信を書いてください。返信を投稿する前に私に確認してください。"
+        },
+        "buyerMessages": {
+          "title": "購入者からのメッセージ",
+          "description": "未回答の質問と回答の下書き",
+          "prompt": "このプロファイルのショップについて、[マーケットプレイス] の購入者メッセージを開いてください。未回答のメッセージごとに、注文番号、1 行の質問、注文内容に基づく短い回答を示してください。回答を送る前に私に確認してください。返金や値引きはしないでください。"
+        },
+        "listingPrice": {
+          "title": "マーケットプレイスごとの価格と在庫",
+          "description": "ほかの出品と並べたあなたの出品",
+          "prompt": "このプロファイルのアカウントで、[マーケットプレイス] にある私の [商品] の出品を開いてください。次の列で 1 行を示してください: マーケットプレイス、私の価格、送料、在庫、販売者数、ほかの販売者の最安値、最良の出品が私のものか(はい/いいえ)。価格や在庫は変更しないでください。"
+        },
+        "adsByCountry": {
+          "title": "国別の検索広告",
+          "description": "各プロファイルの国で広告を出している相手",
+          "prompt": "このプロファイルで Google で [キーワード] を検索してください。国はプロキシで決まります。1 ページ目の広告を次の列の表にしてください: 順位、広告主、見出し、表示 URL。表の下に、Google がページ下部に表示する国と言語を書いてください。広告はクリックしないでください。"
+        },
+        "landingByCountry": {
+          "title": "国別のランディングページ",
+          "description": "地域ごとのリダイレクト、言語、ブロック",
+          "prompt": "このプロファイルで [リンク] を開き、すべてのリダイレクトをたどってください。最終 URL、リダイレクトの各段階、ページの言語、表示された通貨、読み込み時間(秒)を報告してください。ページがブロックされている、CAPTCHA が出る、同意を求められる場合は知らせてください。ページのフォームに入力したりボタンを押したりしないでください。"
+        },
+        "offerLinks": {
+          "title": "オファーリンクを確認",
+          "description": "切れたリンクや期限切れのアフィリエイトリンク",
+          "prompt": "このリストのリンクを 1 つずつ開いてください: [リンク一覧]。次の列で表を作ってください: リンク、リダイレクト後の最終 URL、エラー(あれば)、オファーが有効か(はい/いいえ)、ページが対象とする国。ページに価格か登録フォームがあれば、オファーは有効です。フォームへの入力や購入はしないでください。"
+        },
+        "competitorAds": {
+          "title": "競合の広告",
+          "description": "広告ライブラリにあるブランドの配信中の広告",
+          "prompt": "[プラットフォーム] の公開広告ライブラリを開き、[ブランド] を検索してください。配信中の広告ごとに、開始日、形式、見出し、1 行の本文、行動を促すフレーズ、ランディングページのドメインを記録してください。新しい順に最大 20 行の表にしてください。ログインはしないでください。"
+        },
+        "adSpend": {
+          "title": "広告アカウントの費用",
+          "description": "昨日の費用と警告",
+          "prompt": "このプロファイルのアカウントで [プラットフォーム] の広告マネージャを開いてください。昨日について、キャンペーンごとに 1 行、次の列で表を作ってください: キャンペーン、ステータス、費用、表示回数、クリック数、成果、成果あたりの費用。表の下に、アカウントの警告や不承認の広告をすべて挙げてください。予算、入札、広告は変更しないでください。"
+        },
+        "pageToTable": {
+          "title": "ページを表に",
+          "description": "ページ上のリストを行に",
+          "prompt": "[リンク] を開き、メインのリストの各項目を次の列の表に集めてください: 名前、価格、評価、レビュー数、リンク。50 行になるか次のページがなくなるまで、次ページのリンクをたどってください。ログインやカートへの追加はしないでください。"
+        },
+        "serpByCountry": {
+          "title": "国別の検索結果",
+          "description": "各プロファイルの国での上位 10 件",
+          "prompt": "このプロファイルで Google で [キーワード] を検索してください。国はプロキシで決まります。上位 10 件の自然検索結果を次の列の表にしてください: 順位、タイトル、ドメイン、URL。広告、地図、動画は除きますが、表示されたものを表の下に書いてください。検索結果は開かないでください。"
+        },
+        "pricesByCountry": {
+          "title": "国ごとの価格を比較",
+          "description": "1 つの商品を各プロファイルの国から見る",
+          "prompt": "このプロファイルで [商品リンク] を開いてください。サイトが選んだ国と通貨のままにしてください。次の列で 1 行を示してください: 国、価格、通貨、送料、割引。カートには何も入れないでください。"
+        },
+        "enrichList": {
+          "title": "リストを補完",
+          "description": "名前のリストにサイトと連絡先を追加",
+          "prompt": "このリストの各企業について、ウェブサイト、本社の国、LinkedIn のページ、自社サイトにある連絡先メールを調べてください: [企業]。次の列で表を作ってください: 企業、ウェブサイト、国、LinkedIn、メール、情報元のページ。見つからない値は「見つかりません」と書き、推測はしないでください。"
+        },
+        "reviewSummary": {
+          "title": "レビューを要約",
+          "description": "購入者が気に入った点と不満な点",
+          "prompt": "[商品リンク] を開き、レビューを読んでください。50 件以上あれば 50 件以上、良いものも悪いものも読んでください。よくある称賛 5 つとよくある不満 5 つを、出てくる頻度と短い引用とともに挙げてください。最後に平均評価とレビュー数を書いてください。"
+        },
+        "priceDrop": {
+          "title": "値下がり",
+          "description": "価格が下がったら知らせます",
+          "prompt": "[商品リンク] を開き、現在の価格を読んでください。[目標価格] 以下なら、回答を「値下がり」で始め、価格、販売者、リンクを示してください。そうでなければ、価格を 1 行で答えてください。購入はしないでください。"
+        },
+        "pageWatch": {
+          "title": "ページの言葉を監視",
+          "description": "ページが言及したら知らせます",
+          "prompt": "[リンク] を開き、ページ内で [言葉] を探してください。見つかったら、回答を「見つかりました」で始め、それを含む文をすべて引用し、リンクを示してください。見つからなければ「見つかりません」と 1 行で答えてください。ページ上では何もクリックしないでください。"
+        },
+        "backInStock": {
+          "title": "再入荷",
+          "description": "買えるようになるまで毎時確認します",
+          "prompt": "[商品リンク] を開き、[サイズまたはバリエーション] が今買えるか確認してください。買えるなら、回答を「在庫あり」で始め、価格とリンクを示してください。買えなければ「在庫なし」と 1 行で答えてください。カートに入れたり購入したりしないでください。"
+        },
+        "rankByCountry": {
+          "title": "国別の順位",
+          "description": "各地域でのあなたのサイトの順位",
+          "prompt": "このプロファイルで Google で [キーワード] を検索してください。国はプロキシで決まります。最初の 5 ページで [あなたのドメイン] の最初の結果を見つけてください。次の列で 1 行を示してください: 国、キーワード、順位、表示された URL。上位 50 件にない場合は「50 位圏外」と書いてください。検索結果はクリックしないでください。"
+        },
+        "accountLimits": {
+          "title": "アカウントの上限",
+          "description": "アカウントごとの割り当てと制限",
+          "prompt": "[サイト] でこのプロファイルのアカウントの状態、上限、または品質のページを開いてください。ページに表示される上限を、現在の使用量とともにすべて挙げてください。例: 1 日あたりのメッセージ、費用、投稿、出品。使用率 80% を超える上限と新しい制限に印を付けてください。設定の変更や異議申し立てはしないでください。"
+        },
+        "proxyMatch": {
+          "title": "プロキシとフィンガープリントの一致",
+          "description": "IP の国、タイムゾーン、言語",
+          "prompt": "このプロファイルで https://ipinfo.io/json を開き、IP アドレス、国、都市、タイムゾーン、組織を記録してください。次に、ブラウザのタイムゾーンと言語を表示するページを開いてください。次の列で 1 行を示してください: IP、国、IP のタイムゾーン、ブラウザのタイムゾーン、ブラウザの言語、一致(はい/いいえ)。一致しない場合は理由を書いてください。"
+        },
+        "stillSignedIn": {
+          "title": "ログインが続いているか",
+          "description": "使っているサイトのセッション",
+          "prompt": "このプロファイルで次のサイトをそれぞれ開いてください: [サイト一覧]。それぞれで、ログインし直さずに、アカウントにログインしているかを確認してください。次の列で表を作ってください: サイト、ログイン中(はい/いいえ)、表示されたアカウント名、確認の要求などのメモ。ログイン、ログアウト、新しい規約への同意はしないでください。"
+        },
+        "blockedPages": {
+          "title": "ブロックと CAPTCHA",
+          "description": "このプロファイルをブロックするサイト",
+          "prompt": "このプロファイルで次のサイトをそれぞれ開いてください: [サイト一覧]。それぞれについて、ページが普通に読み込まれるか、CAPTCHA、アクセス拒否や異常なトラフィックのページ、Cookie ウォールが出るかを示してください。次の列で表を作ってください: サイト、結果、ページタイトル、ページが求めていること。CAPTCHA は解かないでください。"
+        },
+        "leakCheck": {
+          "title": "DNS と WebRTC の漏れ",
+          "description": "プロキシを迂回するものがないか確認します",
+          "prompt": "このプロファイルで DNS 漏れテストのページを開き、標準のテストを実行してください。各 DNS サーバーを国と所有者とともに記録してください。次に WebRTC 漏れテストのページを開き、見つかった IP アドレスをすべて記録してください。次の列で 1 行を示してください: プロキシの IP、DNS の国、WebRTC の IP、漏れ(はい/いいえ)。漏れとは、プロキシの国の外にある DNS サーバーや IP アドレスのことです。"
+        }
+      }
+    },
+    "options": {
+      "effort": "精度",
+      "efforts": {
+        "fast": "速さ重視",
+        "standard": "標準",
+        "thorough": "丁寧"
+      },
+      "humanPace": "人間のペース",
+      "capDay": "1日のアクション数",
+      "capSite": "サイトごとの1日の上限"
+    },
+    "output": {
+      "add": "列を追加",
+      "hint": "各実行はこれらの値で終わります。",
+      "name": "列名",
+      "namePlaceholder": "列",
+      "type": "種類",
+      "types": {
+        "text": "テキスト",
+        "number": "数値",
+        "bool": "はい／いいえ",
+        "url": "リンク"
+      },
+      "remove": "列を削除",
+      "copy": "コピー",
+      "copied": "表をコピーしました",
+      "export": "CSV",
+      "exported_one": "{{count}} 行を保存しました",
+      "exported_other": "{{count}} 行を保存しました",
+      "profile": "プロファイル",
+      "result": "結果",
+      "yes": "はい",
+      "no": "いいえ"
+    },
+    "playbooks": {
+      "title": "プレイブック",
+      "new": "新しいプレイブック",
+      "pick": "プレイブック",
+      "count_one": "{{count}} 件のプレイブック",
+      "count_other": "{{count}} 件のプレイブック",
+      "search": "プレイブックを検索",
+      "none": "プレイブックはまだありません。",
+      "noMatch": "一致するプレイブックはありません。",
+      "bySite": "ルーティンのサイト用のプレイブックは自動で追加されます。",
+      "saved": "プレイブックを保存しました",
+      "name": "名前",
+      "namePlaceholder": "プレイブック名",
+      "instructions": "手順",
+      "instructionsPlaceholder": "サイトでの作業方法：どこに何があるか、何を確認し、何を避けるか",
+      "sites": "サイト",
+      "shared": "チームと共有",
+      "deleteTitle": "{{name}} を削除しますか？",
+      "deleteDescription": "タスクはこのプレイブックを受け取らなくなります。",
+      "empty": "サイトでの作業方法を一度書いておけば、そのサイトのすべてのタスクが受け取ります。",
+      "anySite": "すべてのサイト",
+      "team": "チーム"
+    },
+    "triggers": {
+      "webhook": "Webhook",
+      "hookHint": "Webhook への POST で、本文を入力としてこのルーティンを実行します。",
+      "hookCreate": "Webhook を作成",
+      "hookUse": "このアドレスへの POST でルーティンを実行します。本文が入力になります。",
+      "hookRotate": "新しいアドレス",
+      "hookDelete": "Webhook を削除",
+      "copy": "コピー",
+      "copied": "コピーしました",
+      "sendTo": "結果の送信先",
+      "events": {
+        "run": {
+          "finished": "実行が完了",
+          "needs_you": "実行が対応を待っています"
+        },
+        "batch": {
+          "finished": "すべての実行が完了"
+        }
+      },
+      "slack": "Slack",
+      "failed": "配信に失敗しました",
+      "test": "テスト",
+      "testSent": "テストを配信しました",
+      "testFailed": "テストを配信できませんでした：{{error}}",
+      "remove": "削除",
+      "url": "Slack または Webhook の URL",
+      "urlPlaceholder": "https://hooks.slack.com/…",
+      "event": "イベント",
+      "add": "追加",
+      "secret": "署名シークレット（一度だけ表示）："
+    },
+    "inbox": {
+      "title": "受信トレイ",
+      "empty": "待っているものはありません。",
+      "notifyQuestion": "{{name}} が対応を待っています",
+      "notifyChange": "{{name}} がアプリの変更を求めています",
+      "changes": {
+        "routines": {
+          "save": "ルーティン {{name}} を保存",
+          "run": "ルーティン {{name}} を実行",
+          "delete": "ルーティン {{name}} を削除"
+        },
+        "tasks": {
+          "run": "{{name}} を他のプロファイルで実行"
+        }
+      }
+    },
+    "memory": {
+      "title": "メモリー",
+      "choose": "プロファイルを選択してください。",
+      "notes": "エージェントが知っていること",
+      "note": "メモ",
+      "notePlaceholder": "今後のタスク用に事実を追加",
+      "add": "追加",
+      "edit": "編集",
+      "delete": "メモを削除",
+      "empty": "メモはまだありません。タスクが学んだことを追加します。",
+      "useHistory": "このプロファイルの履歴を使う",
+      "historyHint": "タスクは、このプロファイルが過去 14 日間に最も訪れたサイトを見ます。この情報はこのデバイスに残ります。",
+      "historySites": "タスクが見るサイト：{{sites}}",
+      "actionsToday_one": "今日のアクション {{n}} 件",
+      "actionsToday_other": "今日のアクション {{n}} 件"
+    },
+    "alerts": {
+      "label": "エージェントがあなたを待っています",
+      "help": "{{agent}} が {{profile}} であなたの操作を求めています",
+      "question": "{{agent}} が {{profile}} について質問しています",
+      "helpHint": "戻すかウィンドウを閉じるまで、エージェントはこのプロファイルを使えません。",
+      "held": "{{profile}} はあなたが操作中",
+      "heldHint": "戻すまで、エージェントはこのプロファイルを使えません。",
+      "paused": "エージェントは一時停止中",
+      "showMore": "さらに {{count}} 件を表示",
+      "showLess": "表示を減らす"
     }
   },
   "proxyDistribution": {
@@ -4546,7 +5103,12 @@
     "titlePlaceholder": "サポートデスク",
     "urlPlaceholder": "https://example.com",
     "folderPlaceholder": "任意",
-    "saved": "グループのブックマークを保存しました"
+    "saved": "グループのブックマークを保存しました",
+    "import": "ファイルから読み込む",
+    "imported": "追加したブックマーク: {{count}}",
+    "everyProfileAction": "すべてのプロファイルのブックマーク",
+    "everyProfileTitle": "すべてのプロファイルのブックマーク",
+    "everyProfileDescription": "このデバイスのすべてのプロファイルに、Owl が管理するフォルダーでこれらのブックマークが入ります。ほかのブックマークは変わりません。"
   },
   "tips": {
     "title": "ヒント",
@@ -4709,7 +5271,7 @@
       "vpn": {
         "label": "VPN",
         "title": "プロファイルを VPN 経由にする",
-        "body": "ネットワークページで WireGuard ファイル、または VLESS、VMess、Trojan、Hysteria2 のリンクをインポートします。プロファイルで選ぶと、そのプロファイルだけがトンネルを使います。",
+        "body": "ネットワークページで WireGuard/AmneziaWG ファイル、または VLESS、VMess、Trojan、Hysteria2 のリンクをインポートします。プロファイルで選ぶと、そのプロファイルだけがトンネルを使います。",
         "action": "VPN を開く"
       },
       "requireRoute": {
@@ -4729,6 +5291,30 @@
         "title": "複数のプロファイルを同時に操作",
         "body": "プロファイルのメニューで「シンクロナイザーで起動」を選び、フォロワーを選びます。リーダーでのクリックや入力が各フォロワーで繰り返されます。",
         "action": "プロファイルを開く"
+      },
+      "agentChat": {
+        "label": "プロファイルでチャット",
+        "title": "プロファイルでの作業をエージェントに依頼",
+        "body": "必要なことを自分の言葉で書いてください。エージェントはプロファイルのブラウザで作業し、その様子をライブで見られます。重要な操作の前には確認します。",
+        "action": "エージェントを開く"
+      },
+      "agentRun": {
+        "label": "1つのタスクを複数のプロファイルで",
+        "title": "1つのタスクを複数のプロファイルで実行",
+        "body": "プロファイルを選択し、表の下のバーでエージェントを選びます。各行のタスクの進み具合はエージェント列に表示されます。",
+        "action": "プロファイルを開く"
+      },
+      "agentRoutine": {
+        "label": "ルーティン",
+        "title": "ルーティンでタスクを繰り返す",
+        "body": "タスクをルーティンとして保存し、手動またはスケジュールで実行します。各実行の結果はプロファイルごとに残ります。",
+        "action": "エージェントを開く"
+      },
+      "agentTemplates": {
+        "label": "テンプレート",
+        "title": "テンプレートから始める",
+        "body": "アカウント、ショップ、広告、リサーチ、プロファイルの健全性のための既製タスクです。1つ選んで空欄を埋めてください。",
+        "action": "テンプレートを見る"
       }
     },
     "sections": {
@@ -4736,7 +5322,8 @@
       "network": "ネットワーク",
       "privacy": "プライバシーとデータ",
       "connect": "連携",
-      "plan": "プランに含まれる機能"
+      "plan": "プランに含まれる機能",
+      "agent": "エージェント"
     },
     "progress": "{{total}} 件中 {{read}} 件既読",
     "unread": "未読",
@@ -4766,7 +5353,6 @@
     "noOptions": "一致する選択肢がありません。",
     "removeFilter": "フィルターを削除: {{filter}}",
     "clearFilters": "フィルターをクリア",
-    "results": "{{total}} 行中 {{count}} 行",
     "sortSummary": "{{column}}: {{direction}}",
     "descending": "降順",
     "ascending": "昇順",
@@ -4811,7 +5397,11 @@
     "moveColumnLeft": "{{column}} を左へ移動",
     "moveColumnRight": "{{column}} を右へ移動",
     "selectRowNamed": "{{name}} を選択",
-    "rowAction": "{{action}}: {{name}}"
+    "rowAction": "{{action}}: {{name}}",
+    "results_one": "{{count}} 行中 {{shown}} 行",
+    "results_other": "{{count}} 行中 {{shown}} 行",
+    "invertSelection": "選択を反転",
+    "dragToReorder": "ドラッグして並び順を変更"
   },
   "camoufoxDialog": {
     "invalidFingerprint": "無効なフィンガープリント設定",
@@ -4987,11 +5577,15 @@
     "included": "あわせて送信: Owl {{version}}、{{os}} {{arch}}",
     "send": "送信",
     "success": {
-      "title": "ありがとうございます！",
+      "title": "ありがとうございます",
       "body": "フィードバックは Donut チームに届きました。",
       "bodyWithLogs": "フィードバックとログは Donut チームに届きました。",
       "reply": "詳細が必要な場合は {{email}} にご連絡します。",
       "done": "完了"
+    },
+    "profile": {
+      "label": "対象のプロファイル",
+      "idOnly": "送信されるのはプロファイル ID のみです。"
     }
   },
   "teamRoles": {
@@ -5152,6 +5746,18 @@
       "notChecked": "未チェック",
       "valid": "有効",
       "invalid": "無効"
+    },
+    "filters": {
+      "country": "国",
+      "city": "都市",
+      "inUse": "使用中",
+      "unused": "未使用"
+    },
+    "bulkCheck": {
+      "proxies": "プロキシをチェック中: {{done}} / {{total}}",
+      "vpns": "VPNをチェック中: {{done}} / {{total}}",
+      "tally": "成功: {{passed}}。失敗: {{failed}}。",
+      "stopped": "チェックを停止しました。成功: {{passed}}。失敗: {{failed}}。未チェック: {{left}}。"
     }
   },
   "leavePrompt": {
@@ -5489,5 +6095,101 @@
       "failed": "エラー"
     },
     "delete": "削除"
+  },
+  "siteStorage": {
+    "title": "サイトデータが大きすぎます",
+    "description": "以下の各サイトは {{size}} を超えるデータを保存しています。これほど大きなサイトデータがあると、ブラウザーが起動直後に終了することがあります。「修復」はサイトのデータをプロファイル内で別の場所に移します。Cookie、ログイン、拡張機能、他のサイトはそのまま残ります。",
+    "repair": "修復",
+    "stopFirst": "修復するにはブラウザーを停止してください。",
+    "repaired": "{{site}} のデータを移動しました",
+    "deleted": "古いサイトデータを削除しました",
+    "backupsTitle": "移動したサイトデータ",
+    "backupMeta": "{{size}}、{{date}} に移動",
+    "deleteTitle": "{{site}} の古いデータを削除しますか?",
+    "deleteDescription": "修復で移動した {{size}} のデータを完全に削除します。",
+    "unknownSite": "不明なサイト ({{folder}})",
+    "kinds": {
+      "indexed_db": "IndexedDB",
+      "cache_storage": "Cache Storage",
+      "file_system": "ファイルシステム",
+      "storage_bucket": "ストレージバケット"
+    },
+    "notice": {
+      "title": "{{name}} は起動直後に終了しました: {{site}} が {{size}} を保存しています",
+      "description": "これほど大きなサイトデータはブラウザーを終了させることがあります。「修復」はサイトのデータをプロファイル内で別の場所に移します。Cookie、ログイン、他のサイトはそのまま残ります。"
+    }
+  },
+  "leaseTakeOver": {
+    "title": "このプロファイルを引き継ぎますか?",
+    "description": "{{profile}} は {{time}} まで {{device}} で開かれています。引き継ぐと、そのデバイスは同期を停止し、開いてからの変更は失われます。",
+    "confirm": "引き継ぐ",
+    "lost": "{{device}} が {{profile}} を引き継ぎました。ここでの変更は同期されません。"
+  },
+  "previews": {
+    "description": "プレビューをクリックすると、そのウィンドウを前面に出します。",
+    "locked": "実行中のプロファイルのライブプレビューは Pro 以上のプランに含まれます。",
+    "seePlans": "プランを見る",
+    "empty": "実行中のプロファイルはありません",
+    "emptyBody": "プロファイルを起動すると、そのウィンドウがここに表示されます。"
+  },
+  "whatsNew": {
+    "updated": "{{version}} にアップデートしました",
+    "open": "新機能",
+    "title": "{{version}} の新機能"
+  },
+  "errorBoundary": {
+    "title": "エラーが発生しました",
+    "description": "エラーのため Owl のこの部分が停止しました。続けるには再読み込みしてください。エラーはログに記録されています。",
+    "reload": "再読み込み",
+    "copyDetails": "詳細をコピー"
+  },
+  "agentIntro": {
+    "notNow": "後で",
+    "hide": "閉じる",
+    "done": "完了",
+    "offer": {
+      "title": "エージェントを試す",
+      "body": "このプロファイル自身のブラウザで、人と同じように作業します。実際のタスクを1つ実行しましょう: プロキシとフィンガープリントが一致しているか確認します。",
+      "start": "実行"
+    },
+    "working": {
+      "title": "エージェントが作業中です",
+      "body": "これはライブのウィンドウです。作業を続けられます。進み具合はエージェント列に表示されます。"
+    },
+    "result": {
+      "title": "結果はこちらです",
+      "body": "ルーティンとして保存すると、任意のプロファイルで再実行したり、スケジュールで実行したりできます。"
+    },
+    "ended": {
+      "title": "タスクは完了しませんでした"
+    },
+    "saved": {
+      "title": "ルーティンを保存しました",
+      "body": "表でプロファイルを選び、エージェントメニューから実行するか、エージェントページでスケジュールを設定します。",
+      "open": "ルーティンを開く"
+    }
+  },
+  "create": {
+    "tooltip": "プロファイル、グループ、プロキシ、VPN を作成",
+    "kinds": {
+      "profile": "プロファイル",
+      "group": "グループ",
+      "proxy": "プロキシ",
+      "vpn": "VPN"
+    },
+    "job": {
+      "title": "{{name}} を作成中",
+      "titleMany": "プロファイルを作成中",
+      "waitTerms": "{{browser}} の利用規約に同意するとプロファイルが作成されます。",
+      "working": "プロファイルとフィンガープリントを作成しています。",
+      "queued": "前のプロファイルの完了を待っています。",
+      "stopping": "停止中…",
+      "created": "{{name}} を作成しました",
+      "stopped": "{{name}} は作成されませんでした",
+      "stoppedLate": "{{name}} はすでに作成されていたため、ゴミ箱に移動しました",
+      "stoppedLateDeleted": "{{name}} はすでに作成されていたため、削除しました",
+      "stoppedLateKept": "{{name}} はすでに作成されており、削除できませんでした",
+      "downloadFailed": "Wayfern のダウンロードが停止したため、{{name}} は作成されませんでした"
+    }
   }
 }

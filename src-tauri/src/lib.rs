@@ -93,6 +93,7 @@ fn clear_stale_browser_pids() {
       profile.id,
       stale.process_id.unwrap_or_default()
     );
+    crate::profile::activity::stopped(&profile.id.to_string());
     let _ = events::emit("profile-updated", &profile);
     let _ = events::emit(
       "profile-running-changed",
@@ -170,10 +171,12 @@ mod app_auto_updater;
 pub mod app_dirs;
 mod auto_updater;
 mod automation_rate_limiter;
+mod bookmark_import;
 mod browser;
 mod browser_runner;
 mod browser_tabs;
 mod browser_version_manager;
+pub mod bypass_rules;
 pub mod camoufox;
 mod camoufox_manager;
 mod cdp_target;
@@ -189,6 +192,7 @@ mod entity_trash;
 mod ephemeral_dirs;
 mod extension_fetch;
 mod extension_manager;
+mod extension_updates;
 mod extraction;
 mod feedback;
 mod file_stamp;
@@ -198,6 +202,7 @@ mod geoip_downloader;
 mod geolocation;
 mod group_bookmarks;
 mod group_manager;
+mod human_hold;
 mod human_typing;
 mod indexed_db;
 mod ip_utils;
@@ -209,12 +214,13 @@ pub mod log_streak;
 mod log_viewer;
 mod octo_compat_api;
 mod platform_browser;
+mod portable_update;
 mod process_report;
 mod profile;
 mod profile_dns;
-mod profile_generation_limiter;
 mod profile_import;
 mod profile_importer;
+mod profile_previews;
 mod profile_statuses;
 mod profile_tasks;
 mod profile_templates;
@@ -238,6 +244,7 @@ mod remote_exit;
 mod remote_handoff;
 mod remote_session;
 mod settings_manager;
+mod site_storage;
 pub mod socks5_local;
 pub mod ssh_upstream;
 pub mod sync;
@@ -250,6 +257,7 @@ mod wayfern_identity_storage;
 mod wayfern_manager;
 mod wayfern_persona;
 mod wayfern_terms;
+mod whats_new;
 mod window_decorations;
 mod workspace;
 mod workspace_api;
@@ -258,6 +266,7 @@ mod workspace_servers;
 // mod theme_detector; // removed: theme detection handled in webview via CSS prefers-color-scheme
 mod agent_console;
 mod agent_schedules;
+mod agent_tasks;
 mod agent_uploads;
 mod autostart;
 mod cloud_api;
@@ -266,6 +275,7 @@ mod cloud_errors;
 mod commercial_license;
 mod cookie_bot;
 mod cookie_bot_exit;
+mod cookie_health;
 mod cookie_manager;
 mod cookie_paste;
 mod cookie_robot;
@@ -281,6 +291,7 @@ mod mcp_toolsets;
 mod mcp_views;
 mod navigation_watch;
 mod network_capture;
+mod page_dialog;
 mod tag_manager;
 pub mod team_activity;
 mod team_lock;
@@ -844,7 +855,7 @@ fn check_wayfern_terms_accepted() -> bool {
 
 #[tauri::command]
 fn check_wayfern_downloaded() -> bool {
-  wayfern_terms::WayfernTermsManager::instance().is_wayfern_downloaded()
+  wayfern_terms::WayfernTermsManager::instance().is_supported_wayfern_downloaded()
 }
 
 #[tauri::command]
@@ -1090,6 +1101,7 @@ fn mcp_key_display_prefix(key: &str) -> String {
 fn mcp_remote_key_label() -> String {
   const MAX_LABEL_CHARS: usize = 80;
   let host = sysinfo::System::host_name()
+    .ok()
     .map(|h| h.trim().to_string())
     .filter(|h| !h.is_empty())
     .unwrap_or_else(|| "this computer".to_string());
@@ -1834,9 +1846,21 @@ async fn get_vpn_config(vpn_id: String) -> Result<vpn::VpnConfig, String> {
     .map_err(|e| crate::coded_failure("VPN_LOAD_FAILED", e))
 }
 
+/// The values the VPN form edits, read from the stored config.
+#[tauri::command]
+async fn get_vpn_config_fields(vpn_id: String) -> Result<vpn::WireGuardFields, String> {
+  let storage = vpn::VPN_STORAGE
+    .lock()
+    .map_err(|e| format!("Failed to lock VPN storage: {e}"))?;
+  let config = storage
+    .load_config(&vpn_id)
+    .map_err(|e| format!("Failed to load VPN config: {e}"))?;
+  Ok(vpn::WireGuardFields::read(&config.config_data))
+}
+
 #[tauri::command]
 async fn delete_vpn_config(app_handle: tauri::AppHandle, vpn_id: String) -> Result<(), String> {
-  entity_trash::refuse_in_use(entity_trash::EntityKind::Vpn, &vpn_id)?;
+  entity_trash::refuse_in_use_now(entity_trash::EntityKind::Vpn, &vpn_id)?;
 
   // First disconnect if connected (stop VPN worker)
   let _ = vpn_worker_runner::stop_vpn_worker_by_vpn_id(&vpn_id).await;
@@ -1904,6 +1928,7 @@ async fn create_vpn_config_manual(
       .create_config_manual(&name, vpn_type, &config_data)
       .map_err(|e| crate::coded_failure("VPN_SAVE_FAILED", e))?
   };
+  let _ = events::emit("vpn-configs-changed", ());
 
   if config.sync_enabled {
     crate::team_activity::record("vpn.create", &config.id, Some(&config.name), None);
@@ -1919,14 +1944,18 @@ async fn create_vpn_config_manual(
 }
 
 #[tauri::command]
-async fn update_vpn_config(vpn_id: String, name: String) -> Result<vpn::VpnConfig, String> {
+async fn update_vpn_config(
+  vpn_id: String,
+  name: String,
+  fields: Option<vpn::WireGuardFields>,
+) -> Result<vpn::VpnConfig, String> {
   let config = {
     let storage = vpn::VPN_STORAGE
       .lock()
       .map_err(|e| crate::coded_failure("VPN_LOAD_FAILED", e))?;
 
     storage
-      .update_config_name(&vpn_id, &name)
+      .update_config(&vpn_id, &name, fields.as_ref())
       .map_err(|e| crate::coded_failure("VPN_SAVE_FAILED", e))?
   };
 
@@ -2167,11 +2196,9 @@ async fn list_active_vpn_connections() -> Result<Vec<vpn::VpnStatus>, String> {
 
 /// What the fingerprint form gets back from `generate_sample_fingerprint`.
 ///
-/// The identity fields are `None` on a browser without the identity API. They
-/// have to travel with the fingerprint rather than be re-derived later: the
-/// form writes all three into the profile's Wayfern config in one edit, and a
-/// fingerprint stored without its identity is one the launch path would throw
-/// away and mint again.
+/// The identity fields travel with the fingerprint: the form writes all three
+/// into the profile's Wayfern config in one edit, and the launch path replaces
+/// a fingerprint stored without its identity.
 #[derive(serde::Serialize)]
 struct SampleFingerprint {
   fingerprint: String,
@@ -2247,7 +2274,7 @@ async fn generate_sample_fingerprint(
       .await
       .map(|generated| SampleFingerprint {
         fingerprint: generated.fingerprint,
-        identity_id: generated.identity_id,
+        identity_id: Some(generated.identity_id),
         location: generated.location,
       })
       .map_err(|e| {
@@ -2785,13 +2812,19 @@ pub fn run_with_builder(
       log::info!(
         "Donut started version={} os=\"{}\" arch={} pid={} tz={} portable={} data_dir={}",
         env!("BUILD_VERSION"),
-        sysinfo::System::long_os_version().unwrap_or_else(|| std::env::consts::OS.to_string()),
+        sysinfo::System::long_os_version().unwrap_or_else(|_| std::env::consts::OS.to_string()),
         std::env::consts::ARCH,
         std::process::id(),
         chrono::Local::now().format("%:z"),
         app_dirs::is_portable(),
         data_dir
       );
+
+      // Before an update check can stage a new portable update there.
+      #[cfg(target_os = "windows")]
+      if let Some(dir) = app_dirs::portable_dir() {
+        portable_update::clean_up(dir);
+      }
 
       // Recover ephemeral dir mappings from RAM-backed storage (tmpfs/ramdisk)
       ephemeral_dirs::recover_ephemeral_dirs();
@@ -2873,6 +2906,7 @@ pub fn run_with_builder(
 
       #[allow(unused_variables)]
       let window = win_builder.build().unwrap();
+      settings_manager::apply_interface_zoom(&window);
 
       // Extract icons and metadata for existing extensions that don't have
       // them yet. It reads every extension's files, so it waits for no one.
@@ -2972,6 +3006,8 @@ pub fn run_with_builder(
       if let Err(e) = events::set_global_emitter(emitter) {
         log::warn!("Setting the global event emitter failed err=\"{e}\"");
       }
+      agent_tasks::init(&handle);
+      sync::lease::init(&handle);
 
       #[cfg(all(windows, not(feature = "e2e")))]
       {
@@ -3127,7 +3163,6 @@ pub fn run_with_builder(
               log::error!("Moving profiles to the latest installed browser failed err=\"{e}\"");
             }
           }
-          wayfern_identity_storage::request_conversion_pass();
 
           if !e2e_automation_enabled() {
             auto_updater::check_for_updates_with_progress(handle).await;
@@ -3534,6 +3569,7 @@ pub fn run_with_builder(
                   if !is_running {
                     crate::profile::clear_on_close::clear_profile_browsing_data(&profile)
                       .await;
+                    crate::site_storage::check_after_exit(profile.clone());
                     if let Some(pid) = profile.process_id {
                       crate::proxy_manager::PROXY_MANAGER
                         .stop_worker_of_exited_browser(pid)
@@ -3702,6 +3738,7 @@ pub fn run_with_builder(
       purge_trashed_profile,
       empty_trash,
       entity_trash::trash_entity,
+      entity_trash::trash_entities,
       entity_trash::list_trashed_entities,
       entity_trash::restore_trashed_entity,
       entity_trash::purge_trashed_entity,
@@ -3714,6 +3751,7 @@ pub fn run_with_builder(
       create_browser_profile_new,
       list_browser_profiles,
       launch_browser_profile,
+      browser_runner::cancel_profile_launch,
       fetch_browser_versions_with_count,
       fetch_browser_versions_cached_first,
       fetch_browser_versions_with_count_cached_first,
@@ -3733,6 +3771,7 @@ pub fn run_with_builder(
       update_profile_dns_server,
       update_profile_start_urls,
       bulk_update_profiles,
+      profile::activity::get_profile_activity,
       profile_dns::describe_dns_server,
       profile_statuses::list_profile_statuses,
       profile_statuses::create_profile_status,
@@ -3769,6 +3808,7 @@ pub fn run_with_builder(
       network_capture::get_network_request,
       rename_profile,
       get_app_settings,
+      settings_manager::set_interface_zoom,
       save_app_settings,
       read_log_files,
       log_viewer::read_app_log,
@@ -3801,6 +3841,7 @@ pub fn run_with_builder(
       check_for_app_updates_manual,
       download_and_prepare_app_update,
       restart_application,
+      whats_new::take_whats_new,
       detect_existing_profiles,
       import_browser_profiles,
       cancel_profile_import,
@@ -3858,6 +3899,8 @@ pub fn run_with_builder(
       cookie_robot::stop_cookie_robot,
       cookie_robot::get_cookie_robot_status,
       generate_sample_fingerprint,
+      wayfern_manager::get_wayfern_screen_options,
+      wayfern_manager::release_wayfern_screen_helper,
       get_profile_fingerprint,
       get_profile_groups,
       get_groups_with_profile_counts,
@@ -3867,6 +3910,9 @@ pub fn run_with_builder(
       assign_profiles_to_group,
       get_group_bookmarks,
       set_group_bookmarks,
+      group_bookmarks::get_shared_bookmarks,
+      group_bookmarks::set_shared_bookmarks,
+      bookmark_import::read_bookmarks_file,
       apply_group_bookmarks_to_profile,
       delete_selected_profiles,
       plan_proxy_distribution,
@@ -3876,6 +3922,9 @@ pub fn run_with_builder(
       add_extension,
       add_unpacked_extension,
       fetch_extension_from_url,
+      extension_updates::check_extension_updates,
+      extension_updates::update_extension_from_store,
+      profile_previews::capture_profile_preview,
       update_extension,
       update_extension_from_path,
       delete_extension,
@@ -3953,6 +4002,9 @@ pub fn run_with_builder(
       remove_mcp_from_agent,
       set_mcp_toolsets,
       local_storage::get_profile_local_storage_stats,
+      site_storage::get_profile_site_storage,
+      site_storage::repair_profile_site_storage,
+      site_storage::delete_profile_site_storage_backup,
       local_storage::export_profile_storage_state,
       local_storage::import_profile_storage_state,
       agent_schedules::list_agent_schedules,
@@ -3962,6 +4014,51 @@ pub fn run_with_builder(
       agent_schedules::run_agent_schedule_now,
       agent_schedules::list_agent_schedule_runs,
       agent_schedules::test_agent_schedule_notice,
+      agent_tasks::get_agent_credits,
+      agent_tasks::start_agent_batch,
+      agent_tasks::list_agent_batches,
+      agent_tasks::get_agent_task_steps,
+      agent_tasks::control_agent_task,
+      agent_tasks::answer_agent_approval,
+      agent_tasks::stop_agent_batch,
+      agent_tasks::retry_agent_batch,
+      agent_tasks::dismiss_agent_batch,
+      agent_tasks::list_agent_routines,
+      agent_tasks::create_agent_routine,
+      agent_tasks::update_agent_routine,
+      agent_tasks::delete_agent_routine,
+      agent_tasks::list_agent_routine_runs,
+      agent_tasks::run_agent_routine,
+      agent_tasks::chat::list_agent_chats,
+      agent_tasks::chat::get_agent_chat,
+      agent_tasks::chat::create_agent_chat,
+      agent_tasks::chat::send_agent_chat_message,
+      agent_tasks::chat::control_agent_chat,
+      agent_tasks::chat::answer_agent_chat_approval,
+      agent_tasks::chat::delete_agent_chat,
+      agent_tasks::chat_sync::get_agent_chat_sync,
+      agent_tasks::chat_sync::watch_agent_chats,
+      agent_tasks::chat_sync::erase_synced_agent_chats,
+      agent_tasks::host::answer_agent_chat_host_call,
+      agent_tasks::inbox::list_agent_inbox,
+      agent_tasks::memory::get_agent_profile_memory,
+      agent_tasks::memory::save_agent_memory_note,
+      agent_tasks::memory::delete_agent_memory_note,
+      agent_tasks::memory::set_agent_history_use,
+      agent_tasks::memory::get_agent_profile_sites,
+      agent_tasks::options::get_agent_action_usage,
+      agent_tasks::output::get_agent_routine_table,
+      agent_tasks::output::export_agent_routine_table,
+      agent_tasks::playbooks::list_agent_playbooks,
+      agent_tasks::playbooks::create_agent_playbook,
+      agent_tasks::playbooks::update_agent_playbook,
+      agent_tasks::playbooks::delete_agent_playbook,
+      agent_tasks::integrations::set_agent_routine_hook,
+      agent_tasks::integrations::delete_agent_routine_hook,
+      agent_tasks::integrations::list_agent_subscriptions,
+      agent_tasks::integrations::create_agent_subscription,
+      agent_tasks::integrations::test_agent_subscription,
+      agent_tasks::integrations::delete_agent_subscription,
       start_mcp_remote_bridge,
       stop_mcp_remote_bridge,
       get_mcp_remote_status,
@@ -3970,7 +4067,7 @@ pub fn run_with_builder(
       rotate_mcp_remote_credential,
       forget_mcp_remote_credential,
       refresh_mcp_agents,
-      profile_generation_limiter::get_profile_creation_allowance,
+      wayfern_manager::get_profile_creation_allowance,
       // VPN commands
       import_vpn_config,
       list_vpn_configs,
@@ -3978,6 +4075,7 @@ pub fn run_with_builder(
       delete_vpn_config,
       create_vpn_config_manual,
       update_vpn_config,
+      get_vpn_config_fields,
       check_vpn_validity,
       connect_vpn,
       disconnect_vpn,
@@ -3998,6 +4096,7 @@ pub fn run_with_builder(
       team_lock::get_team_locks,
       team_lock::get_team_lock_status,
       team_lock::release_team_lock,
+      sync::lease::take_over_profile_lease,
       // Synchronizer commands
       synchronizer::start_sync_session,
       synchronizer::stop_sync_session,
@@ -4089,7 +4188,11 @@ pub fn run_with_builder(
         for window in _app_handle.webview_windows().into_values() {
           let _ = window.hide();
         }
+        // Before the running profiles are remembered: it closes the hidden
+        // browsers of routines.
+        tauri::async_runtime::block_on(agent_tasks::shutdown());
         autostart::remember_running_profiles();
+        crate::profile::activity::close_all();
         remote_session::stop_session_events();
         // Same reasoning for the remote-control bridge, plus one of its own:
         // one account holds one bridge at a time, so an instance that exits
@@ -4097,6 +4200,7 @@ pub fn run_with_builder(
         mcp_remote::stop(None);
         tauri::async_runtime::block_on(discard_stale_ephemeral_dirs());
         ephemeral_dirs::detach_unused_ram_disk();
+        wayfern_manager::release_screen_helper_at_exit();
         log::info!("Donut exiting {}", process_report::summary());
         tauri::async_runtime::block_on(
           team_lock::PROFILE_LOCK.release_all_held_within(team_lock::SHUTDOWN_RELEASE_TIMEOUT),

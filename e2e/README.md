@@ -44,11 +44,14 @@ harness in `e2e/app`, then installs the `tauri-wd` CLI into the ignored `e2e/.dr
 version pinned by `e2e/app/Cargo.toml` is not already there. The harness enables Donut's `e2e`
 feature and injects the WebDriver plugin so the production crate never depends on it. Both the
 plugin and the CLI come from the same pinned crates.io release, so they cannot drift apart. Bump
-the pin in `e2e/app/Cargo.toml` to move to a newer driver. Every suite runs the Donut window
-headless (on macOS the window is transparent, click-through and never focused; elsewhere it is
-hidden), so a run never pops a window or steals focus. Set `DONUT_E2E_HEADED=1` to watch the
-window while debugging a failure; Wayfern browsers launched by a test are separate processes and
-show their own windows unless the test asks for a headless launch.
+the pin in `e2e/app/Cargo.toml` to move to a newer driver. Every suite keeps the Donut window off
+your screen, so a run never pops a window or steals focus: on macOS the window is transparent,
+click-through and never focused, and on Windows it is hidden. On Linux the runner starts a private
+Xvfb screen (install the `xvfb` package) and shows the window and every Wayfern window there,
+because GTK gives a hidden window no size and its page would have a 0x0 viewport. Set
+`DONUT_E2E_HEADED=1` to watch the window on your display while debugging a failure; Wayfern
+browsers launched by a test are separate processes and show their own windows unless the test
+asks for a headless launch.
 Add `--no-build` to
 `node e2e/run.mjs --suite=<name>` only when all four outputs are current.
 `DONUT_E2E_KEEP_ARTIFACTS=1` retains successful local runs; failed runs are always retained and
@@ -71,6 +74,7 @@ asserts their persisted settings and rendered CSS variables across rail navigati
 
 Each app session receives a unique root under the operating-system test temp directory. The
 runner redirects:
+
 - Donut data, cache, and logs with `DONUTBROWSER_DATA_ROOT`;
 - `HOME`, `USERPROFILE`, `CFFIXED_USER_HOME`, XDG paths, `APPDATA`, and `LOCALAPPDATA`;
 - `TMPDIR`, `TMP`, and `TEMP`;
@@ -81,9 +85,8 @@ runner redirects:
 
 The E2E feature suppresses automatic updater/download traffic, but explicit browser tests still
 exercise published Wayfern downloads whenever the cache fixture is missing or holds a different
-version than the published build. Entitlement fallback from
-`WAYFERN_TEST_TOKEN` exists only in the feature-gated test binary. Production builds never include
-the WebDriver plugin or this fallback.
+version than the published build. Only the E2E build reads `WAYFERN_TEST_TOKEN` and includes the
+WebDriver plugin.
 
 ## CI
 

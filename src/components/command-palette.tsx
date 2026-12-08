@@ -1,9 +1,8 @@
-"use client";
-
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  LuAppWindow,
   LuArrowLeft,
   LuBadgeInfo,
   LuBot,
@@ -17,10 +16,12 @@ import {
   LuKeyRound,
   LuLightbulb,
   LuMessageSquareHeart,
+  LuMessagesSquare,
   LuPlay,
   LuPlug,
   LuPlus,
   LuPuzzle,
+  LuScaling,
   LuSearch,
   LuSearchX,
   LuSettings,
@@ -28,6 +29,8 @@ import {
   LuUser,
   LuUsers,
   LuWifi,
+  LuZoomIn,
+  LuZoomOut,
 } from "react-icons/lu";
 
 import {
@@ -41,6 +44,7 @@ import {
 } from "@/components/ui/command";
 import { KbdGroup } from "@/components/ui/kbd";
 import { MatchText } from "@/components/ui/match-text";
+import { useTablePreferences } from "@/hooks/use-table-preferences";
 import { MOTION_EASE_OUT } from "@/lib/motion";
 import {
   paletteScore,
@@ -79,9 +83,13 @@ interface CommandPaletteProps {
   runningProfileIds: Set<string>;
   onLaunchProfile: (profile: BrowserProfile) => void;
   onKillProfile: (profile: BrowserProfile) => void;
+  /** Brings a running profile's browser window forward. */
+  onShowProfileWindow: (profile: BrowserProfile) => void;
   onShowProfileInfo: (profile: BrowserProfile) => void;
   onCreateProfile: () => void;
   onOpenAbout: () => void;
+  /** Opens a new chat with the agent; only with the agent. */
+  onNewAgentChat?: () => void;
 }
 
 type Icon = React.ComponentType<{ className?: string }>;
@@ -107,10 +115,13 @@ const ICONS: Record<ShortcutId, Icon> = {
   goAccount: LuCloud,
   goSettings: LuSettings,
   goTrash: LuTrash2,
+  zoomIn: LuZoomIn,
+  zoomOut: LuZoomOut,
+  zoomReset: LuScaling,
 };
 
 /** Lists the palette opens into, with a breadcrumb and their own search. */
-type PageId = "launch" | "stop" | "info" | "group";
+type PageId = "launch" | "stop" | "window" | "info" | "group";
 
 interface PaletteCommand {
   /** Stable across sessions: recent commands are stored by it. */
@@ -238,9 +249,11 @@ export function CommandPalette({
   runningProfileIds,
   onLaunchProfile,
   onKillProfile,
+  onShowProfileWindow,
   onShowProfileInfo,
   onCreateProfile,
   onOpenAbout,
+  onNewAgentChat,
 }: CommandPaletteProps) {
   const { t, i18n } = useTranslation();
   const reduceMotion = useReducedMotion();
@@ -251,6 +264,7 @@ export function CommandPalette({
   const [direction, setDirection] = useState(0);
   const [recents, setRecents] = useState<string[]>([]);
   const page = pages.at(-1)?.id ?? null;
+  const { pinned } = useTablePreferences("profiles");
 
   useEffect(() => {
     if (open) {
@@ -309,6 +323,24 @@ export function CommandPalette({
       sound: null,
     };
   };
+
+  const windowCommand = (
+    profile: BrowserProfile,
+    bare: boolean,
+  ): PaletteCommand => ({
+    id: `window:${profile.id}`,
+    label: bare
+      ? profile.name
+      : t("commandPalette.actions.showWindow", { name: profile.name }),
+    detail: profile.group_id ? groupName.get(profile.group_id) : undefined,
+    keywords: profileKeywords(profile),
+    icon: LuAppWindow,
+    run: () => {
+      onShowProfileWindow(profile);
+    },
+    sound: "open",
+    running: true,
+  });
 
   const infoCommand = (
     profile: BrowserProfile,
@@ -384,6 +416,17 @@ export function CommandPalette({
     sound: "open",
   };
 
+  const agentChatCommand: PaletteCommand | null = onNewAgentChat
+    ? {
+        id: "action:agentChat",
+        label: t("commandPalette.actions.agentChat"),
+        keywords: keywordsFor("agentChat", "commandPalette.actions.agentChat"),
+        icon: LuMessagesSquare,
+        run: onNewAgentChat,
+        sound: "open",
+      }
+    : null;
+
   const runningProfiles = profiles.filter((p) => runningProfileIds.has(p.id));
   const stoppedProfiles = profiles.filter((p) => !runningProfileIds.has(p.id));
 
@@ -400,6 +443,9 @@ export function CommandPalette({
       }
       case "action":
         if (id === createCommand.id) return createCommand;
+        if (agentChatCommand && id === agentChatCommand.id) {
+          return agentChatCommand;
+        }
         return id === aboutCommand.id ? aboutCommand : null;
       case "profile":
       case "info": {
@@ -408,6 +454,10 @@ export function CommandPalette({
         return kind === "info"
           ? infoCommand(profile, false)
           : toggleCommand(profile, false);
+      }
+      case "window": {
+        const profile = runningProfiles.find((p) => p.id === key);
+        return profile ? windowCommand(profile, false) : null;
       }
       case "group": {
         const index = groupTargets.findIndex((g) => g.id === key);
@@ -440,9 +490,11 @@ export function CommandPalette({
       ? stoppedProfiles.map((p) => toggleCommand(p, true))
       : id === "stop"
         ? runningProfiles.map((p) => toggleCommand(p, true))
-        : id === "info"
-          ? profiles.map((p) => infoCommand(p, true))
-          : groupTargets.map((target, index) => groupCommand(target, index));
+        : id === "window"
+          ? runningProfiles.map((p) => windowCommand(p, true))
+          : id === "info"
+            ? profiles.map((p) => infoCommand(p, true))
+            : groupTargets.map((target, index) => groupCommand(target, index));
 
   const openPage = (id: PageId) => {
     playUiSound("tap");
@@ -542,13 +594,29 @@ export function CommandPalette({
       ...(runningProfiles.length > 0
         ? [pageCommand("stop", LuCircleStop)]
         : []),
+      ...(runningProfiles.length > 0
+        ? [pageCommand("window", LuAppWindow)]
+        : []),
       ...(runningProfiles.length > 0 ? profileShortcut("stopAllRunning") : []),
       ...(profiles.length > 0 ? [pageCommand("info", LuInfo)] : []),
       pageCommand("group", LuUsers),
       ...(profiles.length > 0 ? profileShortcut("focusSearch") : []),
     ];
+    const pinnedProfiles = searching
+      ? []
+      : pinned.flatMap((id) => profiles.filter((p) => p.id === id));
     return (
       <>
+        {pinnedProfiles.length > 0 ? (
+          <CommandGroup
+            value="pinned"
+            heading={t("commandPalette.groups.pinned")}
+          >
+            {pinnedProfiles.map((p) =>
+              item(toggleCommand(p, false), `pinned:${p.id}`),
+            )}
+          </CommandGroup>
+        ) : null}
         {recentCommands.length > 0 ? (
           <CommandGroup
             value="recent"
@@ -568,6 +636,9 @@ export function CommandPalette({
           {searching
             ? profiles.flatMap((p) => [
                 item(toggleCommand(p, false)),
+                ...(runningProfileIds.has(p.id)
+                  ? [item(windowCommand(p, false))]
+                  : []),
                 item(infoCommand(p, false)),
               ])
             : null}
@@ -597,6 +668,7 @@ export function CommandPalette({
           {SHORTCUTS.filter(
             (s) => s.group === "actions" && s.id !== "openPalette" && listed(s),
           ).map((s) => item(shortcutCommand(s)))}
+          {agentChatCommand ? item(agentChatCommand) : null}
           {item(aboutCommand)}
         </CommandGroup>
       </>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -20,19 +20,35 @@ import {
   WAYFERN_DOWNLOAD_TIMEOUT_MS,
 } from "./limits.mjs";
 
-export const TEST_BROWSER_VERSION = "150.0.7871.100";
+/** A Wayfern version new enough for the app, for profiles that never launch. */
+export const TEST_BROWSER_VERSION = "158.0.7871.100";
+
+/**
+ * An identity for profiles that never launch. Creating a Wayfern profile
+ * without one starts the browser to make one, which needs a downloaded
+ * Wayfern and the network; browser.test.mjs covers that.
+ */
+export const TEST_IDENTITY_ID = "e2e-identity";
 
 export function defaultWayfernPath(projectRoot) {
   if (process.env.DONUT_E2E_WAYFERN_PATH) {
     return path.resolve(process.env.DONUT_E2E_WAYFERN_PATH);
   }
   const fixtureRoot = path.join(projectRoot, ".cache", "e2e-wayfern-fixture");
-  return process.platform === "darwin"
-    ? path.join(fixtureRoot, "Wayfern.app")
-    : path.join(
-        fixtureRoot,
-        process.platform === "win32" ? "Wayfern.exe" : "wayfern",
-      );
+  // Linux and Windows builds are a directory, as the portable archives unpack.
+  return path.join(
+    fixtureRoot,
+    process.platform === "darwin" ? "Wayfern.app" : "wayfern",
+  );
+}
+
+/** Executable names the app looks for in a Linux or Windows build. */
+const WAYFERN_EXECUTABLES = ["wayfern", "chromium", "chrome"].map((name) =>
+  process.platform === "win32" ? `${name}.exe` : name,
+);
+
+function isDirectory(file) {
+  return existsSync(file) && statSync(file).isDirectory();
 }
 
 /**
@@ -76,7 +92,18 @@ export function wayfernExecutable(bundlePath) {
   if (process.platform === "darwin") {
     return path.join(bundlePath, "Contents", "MacOS", "Wayfern");
   }
-  return bundlePath;
+  if (!isDirectory(bundlePath)) return bundlePath;
+  // The executable sits at the top of the build or in its one subdirectory.
+  const subdirectories = readdirSync(bundlePath)
+    .map((name) => path.join(bundlePath, name))
+    .filter(isDirectory);
+  for (const dir of [bundlePath, ...subdirectories]) {
+    for (const name of WAYFERN_EXECUTABLES) {
+      const candidate = path.join(dir, name);
+      if (existsSync(candidate) && !isDirectory(candidate)) return candidate;
+    }
+  }
+  return path.join(bundlePath, WAYFERN_EXECUTABLES[0]);
 }
 
 export function inspectWayfern(bundlePath) {
@@ -183,10 +210,7 @@ async function cacheDownloadedWayfern(app, projectRoot, version) {
   const source =
     process.platform === "darwin"
       ? path.join(installDir, "Wayfern.app")
-      : path.join(
-          installDir,
-          process.platform === "win32" ? "wayfern.exe" : "wayfern",
-        );
+      : installDir;
   const staging = `${destination}.tmp-${process.pid}`;
   const retired = `${destination}.stale-${process.pid}`;
   await rm(staging, { recursive: true, force: true });
@@ -196,8 +220,7 @@ async function cacheDownloadedWayfern(app, projectRoot, version) {
       await cloneAppBundle(source, staging);
     } else {
       await mkdir(path.dirname(staging), { recursive: true });
-      await copyFile(source, staging);
-      if (process.platform !== "win32") await chmod(staging, 0o755);
+      await cp(source, staging, { recursive: true, preserveTimestamps: true });
     }
     if (existsSync(destination)) await rename(destination, retired);
     await rename(staging, destination);
@@ -221,6 +244,56 @@ async function cacheDownloadedWayfern(app, projectRoot, version) {
   }
 }
 
+/**
+ * The script of a stand-in Wayfern that answers Donut's terms questions and
+ * nothing else: the terms are accepted when Wayfern's terms file is in the
+ * session's home, and accepting them writes it. A status query passes its
+ * document as the identity file, and the answer goes to the document's
+ * `resultFile`.
+ */
+const WAYFERN_STATUS_STUB = `#!/bin/sh
+if [ "$(uname)" = Darwin ]; then
+  terms_file="$HOME/Library/Application Support/Wayfern/license-accepted"
+else
+  terms_file="\${XDG_CONFIG_HOME:-$HOME/.config}/Wayfern/license-accepted"
+fi
+doc=
+for arg in "$@"; do
+  case "$arg" in
+    --accept-terms-and-conditions)
+      mkdir -p "$(dirname "$terms_file")" && date +%s > "$terms_file"
+      exit $? ;;
+    --wayfern-identity-file=*) doc="\${arg#--wayfern-identity-file=}" ;;
+  esac
+done
+[ -n "$doc" ] || exit 1
+result=$(sed -n 's/.*"resultFile":"\\([^"]*\\)".*/\\1/p' "$doc")
+terms=required
+[ -f "$terms_file" ] && terms=accepted
+printf '{"terms":"%s"}' "$terms" > "$result"
+`;
+
+/**
+ * Puts the stand-in Wayfern into `installDir`, for suites that never launch a
+ * browser but meet the terms gate, which asks the browser. Windows runs a real
+ * executable only, so there the cached Wayfern fixture stands in when present.
+ */
+export async function installWayfernStatusStub(installDir, projectRoot) {
+  if (process.platform === "win32") {
+    const fixture = defaultWayfernPath(projectRoot);
+    if (existsSync(fixture)) {
+      await cp(fixture, installDir, { recursive: true });
+    }
+    return;
+  }
+  const executable =
+    process.platform === "darwin"
+      ? path.join(installDir, "Wayfern.app", "Contents", "MacOS", "Wayfern")
+      : path.join(installDir, "wayfern");
+  await mkdir(path.dirname(executable), { recursive: true });
+  await writeFile(executable, WAYFERN_STATUS_STUB, { mode: 0o755 });
+}
+
 export async function seedWayfern(dataRoot, wayfern) {
   const installDir = path.join(
     dataRoot,
@@ -235,6 +308,11 @@ export async function seedWayfern(dataRoot, wayfern) {
       wayfern.bundlePath,
       path.join(installDir, "Wayfern.app"),
     );
+  } else if (isDirectory(wayfern.bundlePath)) {
+    await cp(wayfern.bundlePath, installDir, {
+      recursive: true,
+      preserveTimestamps: true,
+    });
   } else {
     const name = process.platform === "win32" ? "wayfern.exe" : "wayfern";
     const destination = path.join(installDir, name);
@@ -301,6 +379,9 @@ export async function prepareWayfern(app, projectRoot) {
     console.log(
       `[donut-e2e] Cached Wayfern fixture ${cachedVersion} is not the published ${version}; replacing it`,
     );
+    // The session's version list was to name the stale fixture; it names the
+    // version the app downloads now. Seeded when the app starts.
+    if (!app.session && app.seedVersionCache) app.seedVersionCache = version;
   }
 
   if (!app.session) await app.start();
@@ -816,6 +897,72 @@ export function mcpFormsPage() {
           if (day) daysGrid.dataset.picked = day.dataset.day;
         });
         window.__formsReady = true;
+      })();
+    </script>
+  </body>
+</html>`;
+}
+
+/**
+ * Native dialogs a site opens: an inline Save link that answers with a
+ * validation alert, a confirm, a prompt, and a field typed into later from a
+ * background tab. An Actions menu closes when the page loses focus, as many
+ * sites' menus do. `?alert-on-load` opens an alert while the page loads.
+ */
+export function mcpDialogsPage() {
+  return `<!doctype html>
+<html>
+  <head>
+    <title>Donut E2E MCP Dialogs</title>
+    <style>
+      body { font: 14px sans-serif; margin: 0; padding: 16px; }
+      .row { margin: 12px 0; }
+      input { width: 260px; height: 24px; }
+    </style>
+  </head>
+  <body>
+    <h1>MCP dialogs</h1>
+    <div class="row"><a href="#" id="save">Save</a></div>
+    <div class="row"><button id="delete" type="button">Delete</button></div>
+    <div class="row"><button id="rename" type="button">Rename</button></div>
+    <div class="row"><label for="later">Later</label> <input id="later" name="later"></div>
+    <div class="row">
+      <button id="actions" type="button" aria-haspopup="menu" aria-expanded="false">Actions</button>
+      <div id="actions-menu" role="menu" hidden><button id="edit" type="button" role="menuitem">Edit</button></div>
+    </div>
+    <script>
+      (() => {
+        document.getElementById("save").addEventListener("click", (event) => {
+          event.preventDefault();
+          alert("Validation error: name is required");
+          document.body.dataset.saved = "after-alert";
+        });
+        document.getElementById("delete").addEventListener("click", () => {
+          document.body.dataset.deleted = String(confirm("Delete it?"));
+        });
+        document.getElementById("rename").addEventListener("click", () => {
+          document.body.dataset.renamed = String(prompt("New name?", "Ann"));
+        });
+        const actions = document.getElementById("actions");
+        const menu = document.getElementById("actions-menu");
+        const setOpen = (open) => {
+          actions.setAttribute("aria-expanded", String(open));
+          menu.hidden = !open;
+        };
+        actions.addEventListener("click", () => {
+          setOpen(actions.getAttribute("aria-expanded") !== "true");
+        });
+        window.addEventListener("blur", () => setOpen(false));
+        document.getElementById("edit").addEventListener("click", () => {
+          document.body.dataset.menu = "edit";
+          setOpen(false);
+        });
+        const later = document.getElementById("later");
+        later.addEventListener("keydown", () => {
+          later.dataset.keys = String(Number(later.dataset.keys || 0) + 1);
+        });
+        window.__dialogsReady = true;
+        if (location.search.includes("alert-on-load")) alert("Hello on load");
       })();
     </script>
   </body>

@@ -31,6 +31,21 @@ pub struct AutoUpdater {
   profile_manager: &'static ProfileManager,
 }
 
+/// Drops the pending updates no running profile can take: each waits for a
+/// running profile on the version it updates from. Returns how many went.
+fn drop_untakeable_updates(
+  updates: &mut Vec<UpdateNotification>,
+  running: &[(String, String)],
+) -> usize {
+  let before = updates.len();
+  updates.retain(|update| {
+    running
+      .iter()
+      .any(|(browser, version)| *browser == update.browser && *version == update.current_version)
+  });
+  before - updates.len()
+}
+
 impl AutoUpdater {
   fn new() -> Self {
     Self {
@@ -309,7 +324,9 @@ impl AutoUpdater {
           // A pending entry is matched on the profile's current version alone,
           // so recording one for an older build would downgrade the profile the
           // moment it closes, and would pin that older binary against cleanup.
-          if !self.is_version_newer(new_version, &profile.version) {
+          if profile_update_step(true, &profile.version, new_version)
+            != ProfileUpdateStep::QueueUntilClosed
+          {
             log::debug!(
               "Pending browser update skipped: not newer profile={} from={} to={new_version}",
               profile.id,
@@ -349,7 +366,7 @@ impl AutoUpdater {
         }
 
         // Check if this is an update (newer version)
-        if self.is_version_newer(new_version, &profile.version) {
+        if profile_update_step(false, &profile.version, new_version) == ProfileUpdateStep::MoveNow {
           // Update the profile version
           match self.profile_manager.update_profile_version(
             app_handle,
@@ -454,20 +471,27 @@ impl AutoUpdater {
     Ok(())
   }
 
-  /// Get pending update versions for a specific browser
-  /// Returns a set of (browser, version) pairs that have pending updates
-  pub fn get_pending_update_versions(
+  /// The versions running profiles move to when they close. An update whose
+  /// profile no longer runs the version it updates from can never apply: that
+  /// profile closed by another path, moved on, or was deleted. Such updates
+  /// are dropped, so they never keep an old browser on disk.
+  pub fn pending_update_targets(
     &self,
-  ) -> Result<std::collections::HashSet<(String, String)>, Box<dyn std::error::Error + Send + Sync>>
-  {
-    let state = self.load_auto_update_state()?;
-    let mut pending_versions = std::collections::HashSet::new();
-
-    for update in &state.pending_updates {
-      pending_versions.insert((update.browser.clone(), update.new_version.clone()));
+    running: &[(String, String)],
+  ) -> Result<Vec<(String, String)>, Box<dyn std::error::Error + Send + Sync>> {
+    let mut state = self.load_auto_update_state()?;
+    let dropped = drop_untakeable_updates(&mut state.pending_updates, running);
+    if dropped > 0 {
+      self.save_auto_update_state(&state)?;
+      log::info!("Stale browser updates dropped count={dropped}");
     }
-
-    Ok(pending_versions)
+    Ok(
+      state
+        .pending_updates
+        .into_iter()
+        .map(|update| (update.browser, update.new_version))
+        .collect(),
+    )
   }
 
   /// Get pending update for a specific browser version if it exists
@@ -506,7 +530,9 @@ impl AutoUpdater {
   ) -> Option<crate::profile::BrowserProfile> {
     let latest = self.get_latest_installed_version(&profile.browser)?;
 
-    if !self.is_version_newer(&latest, &profile.version) {
+    if profile_update_step(profile.process_id.is_some(), &profile.version, &latest)
+      != ProfileUpdateStep::MoveNow
+    {
       return None;
     }
 
@@ -578,11 +604,12 @@ impl AutoUpdater {
       };
 
       for profile in profiles {
-        if profile.process_id.is_some() {
-          continue;
-        }
-
-        if !self.is_version_newer(&latest_version, &profile.version) {
+        if profile_update_step(
+          profile.process_id.is_some(),
+          &profile.version,
+          &latest_version,
+        ) != ProfileUpdateStep::MoveNow
+        {
           continue;
         }
 
@@ -660,9 +687,51 @@ static VERSION_FETCH_STREAK: crate::log_streak::Streak =
 /// Updates found by the previous check, so an unchanged result logs at debug.
 static BROWSER_UPDATE_LAST_SUMMARY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// What one profile does with an offered browser version. A profile never moves to an older or
+/// equal version. A running profile never moves under itself: it queues the update until it closes,
+/// so its install stays in use (and is kept by cleanup) until then. This holds for every version,
+/// also a rebuild of the same Chromium version ("155.0.8059.79-2").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProfileUpdateStep {
+  Keep,
+  QueueUntilClosed,
+  MoveNow,
+}
+
+pub(crate) fn profile_update_step(
+  running: bool,
+  current: &str,
+  offered: &str,
+) -> ProfileUpdateStep {
+  if !crate::api_client::is_version_newer(offered, current) {
+    ProfileUpdateStep::Keep
+  } else if running {
+    ProfileUpdateStep::QueueUntilClosed
+  } else {
+    ProfileUpdateStep::MoveNow
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_running_profile_never_moves_to_a_rebuild() {
+    use ProfileUpdateStep::*;
+    let (old, rebuilt) = ("155.0.8059.79", "155.0.8059.79-2");
+    // Running: the rebuild waits until the profile closes; the old install stays in use.
+    assert_eq!(profile_update_step(true, old, rebuilt), QueueUntilClosed);
+    // Closed: the profile moves at once (in practice at its next launch).
+    assert_eq!(profile_update_step(false, old, rebuilt), MoveNow);
+    // Never back to the first build, and nothing to do on the same build.
+    assert_eq!(profile_update_step(false, rebuilt, old), Keep);
+    assert_eq!(profile_update_step(true, rebuilt, old), Keep);
+    assert_eq!(profile_update_step(false, rebuilt, rebuilt), Keep);
+    assert_eq!(profile_update_step(false, old, old), Keep);
+    // A newer Chromium version still wins over a rebuild of the older one.
+    assert_eq!(profile_update_step(false, rebuilt, "156.0.7000.1"), MoveNow);
+  }
 
   fn create_test_profile(name: &str, browser: &str, version: &str) -> BrowserProfile {
     BrowserProfile {
@@ -954,6 +1023,29 @@ mod tests {
         .contains("testbrowser-1.1.0"),
       "testbrowser download should not be tracked anymore"
     );
+  }
+
+  #[test]
+  fn an_update_waits_only_while_its_profile_runs_the_old_version() {
+    let update = |from: &str, to: &str| UpdateNotification {
+      id: format!("wayfern_{from}_to_{to}"),
+      browser: "wayfern".to_string(),
+      current_version: from.to_string(),
+      new_version: to.to_string(),
+      affected_profiles: vec!["Profile".to_string()],
+      timestamp: 0,
+    };
+    let mut updates = vec![
+      update("156.0.8078.81", "156.0.8078.82"),
+      update("156.0.8078.84", "156.0.8078.85"),
+      update("156.0.8078.86", "158.0.8127.37"),
+    ];
+    let running = [("wayfern".to_string(), "156.0.8078.86".to_string())];
+    assert_eq!(super::drop_untakeable_updates(&mut updates, &running), 2);
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].new_version, "158.0.8127.37");
+    assert_eq!(super::drop_untakeable_updates(&mut updates, &[]), 1);
+    assert!(updates.is_empty());
   }
 
   #[test]

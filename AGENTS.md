@@ -9,7 +9,8 @@ upstream, give that commit its real parent locally so Git sees the shared ancest
 `git fetch upstream --tags && git replace --graft $(git rev-list --max-parents=0 HEAD) fork-base`.
 Files of upstream's that the fork does not use (CI and release workflows, Linux and Windows
 packaging, Nix, community docs, changelog, template images) are removed. Upstream was last
-merged at v0.35.5 (October 2026, 184 commits, its `d2b2f828`); upstream's Rust rewrite of
+merged at v0.37.1 (December 2026, 181 commits, its `6eb8310d`; the one before was v0.35.5,
+`d2b2f828`); upstream moved the frontend from Next.js to Vite there. Upstream's Rust rewrite of
 `donut-sync` was left out (see the Owl server below), and upstream files the fork deleted stay
 deleted on every merge. A merge commit keeps only the fork's parent, so pushing it does not
 publish upstream's history; graft the upstream parent back locally
@@ -372,9 +373,8 @@ Fork-specific rules:
   host-only), keeps the manifest path a Unix one and leaves out the test-binary manifest that
   lld-link refuses beside `/MANIFEST:NO`; `download-xray.mjs` unpacks with unzip off Windows;
   `copy-proxy-binary.mjs` follows `CARGO_TARGET_DIR`; `camoufox/bundled_fonts.rs` is macOS-only.
-  makensis 3.13 crashes (`std::bad_alloc`) under the C locale, so the script sets UTF-8. Next
-  16 refuses a build an agent runs while the installed Next has an advisory, and with the static
-  export (`distDir: dist` is wiped) its retry never passes: upgrade Next. Nothing of the fork
+  makensis 3.13 crashes (`std::bad_alloc`) under the C locale, so the script sets UTF-8.
+  Nothing of the fork
   has been run on Windows yet; the macOS-only layers (Dock clone, fonts) do not apply there.
 - The camera and microphone prompt at launch is offered once (`src/lib/permission-prompt.ts`);
   Settings requests them afterwards. An ad-hoc signed build is a new app to macOS after every
@@ -523,22 +523,24 @@ running dev app):
 
 ```
 donutbrowser/
-├── src/                              # Next.js frontend
-│   ├── app/                          # App router (page.tsx, layout.tsx)
+├── src/                              # React frontend, built with Vite (index.html, vite.config.ts)
+│   ├── main.tsx                      # Entry: providers, error boundaries, root render
+│   ├── app/                          # The app shell (page.tsx)
 │   ├── components/                   # 50+ React components (dialogs, tables, UI)
 │   │   ├── table-controls.tsx         # Shared filters, sort rules, column controls, and row selection
 │   │   ├── managed-data-table.tsx     # Shared management table and keyboard navigation
 │   │   ├── entity-page.tsx            # Proxy/VPN/group/extension page parts: page and row actions, kind badges, sync and check cells
 │   │   ├── entity-empty-state.tsx     # Empty states of those pages, with their scenes
 │   │   ├── profile-search-input.tsx   # Profile search with ghost-text completion and suggestions
-│   │   ├── profile-table/            # Profile table parts: launch control, traffic cell and snapshots, row menu, column fit
-│   │   ├── settings/                 # Settings page parts: rows, choice cards, theme previews, sounds, save bar
-│   │   ├── onboarding/               # Welcome step scenes
-│   │   └── tips/                     # Feature tips: scenes, icons and the day's coach mark
+│   │   ├── profile-table/            # Profile table parts: launch control, traffic cell and snapshots, row menu, column fit, Agent column and its activity store
+│   │   ├── settings/                 # Settings page parts: rows, choice cards, theme previews, sounds, autosave
+│   │   ├── feature-clip.tsx          # Recordings of the app (public/clips) for tips and onboarding
+│   │   ├── agent-chat/               # Agent page: chats, composer, sidebar, templates gallery (catalog in lib/agent-templates.ts)
+│   │   └── tips/                     # Feature tips: icons and the day's coach mark
 │   ├── hooks/                        # Event-driven React hooks, table preferences, filtering, and keyboard controls
-│   ├── i18n/locales/                 # Translations (de, en, es, fr, ja, ko, pt, ru, tr, vi, zh)
+│   ├── i18n/locales/                 # Translations (de, en, es, fr, ja, ko, pt, ru, tr, vi, zh); English is bundled, the rest load on demand
 │   ├── generated/                    # Build-generated third-party license inventory
-│   ├── lib/                          # Utilities (themes, toast, browser-utils, ui-sounds, schedules, team-activity, coach-mark placement, profile-list-store)
+│   ├── lib/                          # Utilities (themes, toast, browser-utils, ui-sounds, schedules, team-activity, coach-mark placement, profile-list-store, agent-templates)
 │   └── types.ts                      # Shared TypeScript interfaces
 ├── src-tauri/                        # Rust backend (Tauri)
 │   ├── src/
@@ -550,6 +552,7 @@ donutbrowser/
 │   │   ├── proxy_udp.rs             # SOCKS5 UDP ASSOCIATE probe (yes/no/unknown UDP verdict)
 │   │   ├── proxy_server.rs          # Local proxy binary (donut-proxy)
 │   │   ├── ssh_upstream.rs          # SSH proxies: shared session, direct-tcpip channels (fork)
+│   │   ├── bypass_rules.rs          # Per-profile proxy bypass rules: parse, validate, match (domain, IP, range, regex)
 │   │   ├── profile_dns.rs           # Per-profile DNS server: DoH/DoT/TCP resolver the worker runs through the profile's own route
 │   │   ├── proxy_storage.rs         # Proxy config persistence (JSON files)
 │   │   ├── proxy_generator/         # The team's proxy generator: signed client, sealed key, generate/release (fork)
@@ -557,20 +560,23 @@ donutbrowser/
 │   │   ├── api_server.rs            # REST API (utoipa + axum)
 │   │   ├── mcp_server.rs            # MCP tool engine, served over the remote bridge
 │   │   ├── mcp_toolsets.rs          # Optional MCP toolsets: which tools a client lists (core + opt-in sets)
-│   │   ├── mcp_views.rs             # Compact MCP views: profile summaries, filters, paging, size caps
+│   │   ├── mcp_views.rs             # Compact MCP views: profile summaries, downloads, filters, paging, size caps
+│   │   ├── cdp_target.rs            # CDP sockets to a local page or a cloud relay; agent commands to a page (a cloud session's: its pinned tab) share one pooled socket, since closing the socket that acted last makes Wayfern blur and hide the page
 │   │   ├── navigation_watch.rs      # Whether a CDP action navigated, so a click waits only for a load that comes
+│   │   ├── page_dialog.rs           # Native dialogs on agent-driven pages: a Page-enabled socket per local page, one relay socket per cloud session that pins the page its tools drive, DIALOG_OPEN fail fast, answers
 │   │   ├── network_capture.rs       # MCP network capture: one browser-level socket per profile, in memory, credentials redacted
 │   │   ├── agent_uploads.rs         # Files an agent sends to file_upload, kept until the browser stops
 │   │   ├── mcp_remote.rs            # Remote MCP bridge: outbound websocket to Donut cloud (Enterprise remote control)
 │   │   ├── mcp_integrations.rs      # 20-client MCP installer: remote endpoint with bearer, format-preserving JSONC/TOML edits
 │   │   ├── automation_rate_limiter.rs # Shared REST/MCP automation quota
 │   │   ├── agent_console.rs         # The person's side of connected MCP agents: activity, questions, notes, take-over, pause
+│   │   ├── agent_tasks/             # Agent tasks and routines (hidden unless the `agent` entitlement): Wayfern engine over CDP, multi-profile batches, agent token, cloud runs (reports.rs: in order, retried), schedule.rs: claims due routine fires while the app is open
 │   │   ├── recipes.rs               # Thin client for cloud recipes; storage and replay stay in the cloud
 │   │   ├── agent_schedules.rs       # Thin client for scheduled recipes (paid plans; the cloud checks the plan)
 │   │   ├── cloud_api.rs             # Signed-in JSON calls to Donut cloud, with token refresh and error codes
 │   │   ├── feedback.rs              # Feedback to the Donut team from the dialog and the send_feedback MCP tool, optional redacted logs
-│   │   ├── sync/                    # Cloud sync (engine, encryption, manifest, scheduler)
-│   │   ├── vpn/                     # WireGuard tunnels
+│   │   ├── sync/                    # Cloud sync (engine, encryption, manifest, scheduler, lease: one device at a time per profile)
+│   │   ├── vpn/                     # WireGuard and AmneziaWG tunnels (amnezia.rs: the obfuscation that gets past DPI)
 │   │   ├── ramfs/                   # Windows RAM volume for ephemeral profiles: in-memory file system on WinFsp, hosted by donut-proxy
 │   │   ├── xray/                    # Xray share links (VLESS, VMess, Trojan, Hysteria2): parse, export, client config
 │   │   ├── xray_worker_runner.rs    # Xray-core sidecar lifecycle
@@ -578,6 +584,7 @@ donutbrowser/
 │   │   ├── wayfern_manager.rs       # Wayfern (Chromium) browser management
 │   │   ├── downloader.rs           # Browser binary downloader
 │   │   ├── extraction.rs           # Archive extraction (zip, tar, dmg, msi)
+│   │   ├── portable_update.rs      # Portable Windows ZIP self-update: staged in .update/, files swapped at restart
 │   │   ├── settings_manager.rs     # App settings persistence (atomic writes), tips + paid-welcome state
 │   │   ├── system_proxy.rs         # The OS proxy Donut's own requests use; named in the error when it is unreachable
 │   │   ├── vault.rs                # Per-install key that seals local secrets; opens legacy build-password seals once
@@ -587,6 +594,7 @@ donutbrowser/
 │   │   ├── interface_language.rs   # Language of a profile browser's own menus, per engine (fork)
 │   │   ├── donut_cloud.rs          # What the backend still treats as available without Donut's cloud (fork)
 │   │   ├── local_storage.rs        # Local Storage LevelDB read/write, Playwright storageState import/export
+│   │   ├── site_storage.rs         # Oversized per-site storage: measure, notice after an early exit, move aside, delete backup
 │   │   ├── profile_importer.rs     # Bulk profile import (Chromium-family detection, ZIP, batch)
 │   │   ├── profile_templates.rs    # Synced profile templates and bulk create from a template
 │   │   ├── profile_statuses.rs     # Synced profile statuses (name + color) set on profiles
@@ -642,9 +650,12 @@ The native suites use the published `tauri-wd` driver (pinned in `e2e/app/Cargo.
 into the ignored `e2e/.driver` root) and launch an `e2e`-feature build.
 Every session gets its own temporary Donut data/cache/log root, home directory,
 WebView store, ports, and sync bucket. Never point a suite at production or development data.
-Every suite runs the Donut window headless (`DONUT_E2E_HEADLESS=1`, forwarded as the tauri-wd
-`headless` capability), so a run never pops a window or steals focus. `DONUT_E2E_HEADED=1` shows
-the window when a failure needs watching.
+A run never pops a window on the desktop or steals focus. On macOS and Windows every suite runs the
+Donut window headless (`DONUT_E2E_HEADLESS=1`, forwarded as the tauri-wd `headless` capability). On
+Linux `e2e/run.mjs` starts its own Xvfb display and shows the window there, because GTK never sizes
+a window it never shows and WebKitGTK then lays the page out at 0x0; Linux runs need Xvfb
+installed. `DONUT_E2E_HEADED=1` shows the window on the current display when a failure needs
+watching.
 
 `e2e/app/Cargo.lock` is generated, gitignored, and never edited by hand. `e2e/run.mjs` seeds it
 from `src-tauri/Cargo.lock` whenever that file is newer, so the harness always links the exact
@@ -820,12 +831,15 @@ Reference implementations: `proxy-management-dialog.tsx`, `extension-management-
 
 ## Feature tips and the paid welcome
 
-Tips are short feature walkthroughs: a looping SVG scene, a title, two or
-three lines of copy, and a button into the feature. The catalog is
+Tips are short feature walkthroughs: a short recording of the app with the
+feature in use, a title, two or three lines of copy, and a button into the
+feature. The catalog is
 `src/lib/tips.ts` (ids, sections, deep-link actions, the anchors a tip points
-at, the plan capability a tip needs, the `inUse` relevance check); scenes live
-in `src/components/tips/scenes-*.tsx` and are mapped in `scene-for.tsx`, icons
-in `tip-icon.tsx`; the catalog dialog is `src/components/tips-dialog.tsx`; the
+at, the plan capability a tip needs, the `inUse` relevance check); the
+recordings are `public/clips/<id>-<light|dark>.webp` with a `-still.webp`
+frame (agent tips name theirs in `clip`: `agent-<name>`, which the website
+shows too), shown by `src/components/feature-clip.tsx`; icons are
+in `src/components/tips/tip-icon.tsx`; the catalog dialog is `src/components/tips-dialog.tsx`; the
 day's tip on the Profiles page is `src/components/tips/tip-coach-mark.tsx`; the
 flow (what to show when) is `src/hooks/use-tips.ts`. State (`tips_auto_show`,
 `tips_seen`, `tips_used`, `tips_inline`, `tips_last_auto_shown_at`,
@@ -858,7 +872,9 @@ flow (what to show when) is `src/hooks/use-tips.ts`. State (`tips_auto_show`,
   while it shows; then the nearest element of the same id, the next anchor,
   or nothing (the mark hides until one comes back). Events schedule one
   measure per frame (`frame.read`). The card stays inside the anchor's scroll
-  container when it fits there. Placement and choice are the pure
+  container when it fits there. It takes a side no toast covers when one has
+  room, and its layer is above the toasts (`TOAST_LAYER`), so a toast never
+  hides its buttons. Placement and choice are the pure
   `placeCoachMark` and `pickAnchor` (tests in `src/lib/coach-mark.test.mjs`).
 - One new tip a day, only on the Profiles page with at least one profile,
   after a settled launch (onboarding done, terms accepted, never in the
@@ -897,28 +913,58 @@ flow (what to show when) is `src/hooks/use-tips.ts`. State (`tips_auto_show`,
   backend sees it turn paid (free -> paid, or a paid account first seen right
   after signing in); `paid_welcome_due` in `settings_manager.rs` is the rule.
 - Adding a tip: append to `TIPS` with a `section`, `anchors` and an `inUse`
-  check, write the scene, map an icon, add
-  `tips.items.<id>.{label,title,body,action}` to every locale, and run
-  `pnpm test:tips`, which checks every locale carries every tip and section
-  and every tip points somewhere.
-- Scenes are decorative and loop on their own clock (`useScene`); they show
-  their resting frame under reduced motion and never hide the copy. The
-  coach mark plays its scene for a few loops and then rests
-  (`ScenePlayback`), so the main page does not animate all day; a return to
-  the page shows the mark at rest (`settled`).
+  check, script its clip in `scripts/clips/clips.mjs` and record it, map an
+  icon, add `tips.items.<id>.{label,title,body,action}` to every locale, and
+  run `pnpm test:tips`, which checks every locale carries every tip and
+  section and every tip points somewhere.
+- `pnpm clips [ids] [--theme=dark|light]` records the clips again after a UI
+  change: a static build of the working tree (in the system temp folder, never
+  the checkout's `dist`) runs in Chrome with a mocked backend and invented
+  demo data (`scripts/clips/demo-data.js`; the agent's chats, runs, routines
+  and page pictures in `scripts/clips/agent-demo.js`, on for `agentPlan`),
+  slowed down so every frame is
+  captured, then encoded as near-lossless animated WebP (`img2webp`). Each
+  clip holds one frame (no camera moves: a pan rewrites every pixel of every
+  frame) and loops cleanly: it ends where it started, or crossfades back.
+  Animated WebP plays in WKWebView, WebKitGTK without GStreamer codecs, and
+  WebView2. Keep a clip near 250 KB.
+- A clip never shows the app smaller than life: the recorder refuses a take
+  whose zoom (the 800 px frame over the app pixels it holds) is under 1.
+  `pnpm clips --measure` prints the zoom of each clip and records nothing. A
+  page made for a wide window is recorded in a narrow one and framed on its
+  content (`agentPage` in `clips.mjs`), never shrunk to fit.
+- Clips are decorative and never hide the copy. Under reduced motion only the
+  still shows. The coach mark plays its clip for a few loops and then rests
+  on the still, so the main page does not animate all day; a return to the
+  page shows the mark at rest (`settled`).
 
 ## Onboarding
 
-A new install sees `src/components/welcome-dialog.tsx`: intro, the
-profile-isolation example, licensing, macOS permissions, and the browser
-setup, with `StepDots` (`ui/step-dots.tsx`) for progress and one drawing per
-step (`src/components/onboarding/scenes.tsx`; the setup drawing follows the
-real download). Steps move, they never fade in: text and controls are opaque
-from the first frame. A user with no profile then gets the tour,
-`src/components/onboarding-tour.tsx`: the same coach mark with `spotlight`
-(the page dims around the anchor, and the anchor still takes clicks), first on
-the New button until a profile exists, then on that profile's DNS control.
-Skip or Escape completes onboarding; Finish also opens the thank-you dialog.
+A new install sees `src/components/welcome-dialog.tsx`: intro (a recording
+of profiles launching, hidden on windows 540 px tall or less), licensing, and
+on macOS, while a permission is missing, the microphone and camera request,
+with `StepDots` (`ui/step-dots.tsx`) for progress. The primary button has the
+focus. Steps move, they never fade in: text and controls are opaque from the
+first frame. Finishing or skipping completes onboarding.
+
+Wayfern downloads in the background from startup; the download toasts
+(`use-browser-download.ts`) show its progress and offer Retry on a failure.
+With no profile yet, the welcome hands over to the create dialog, whose name
+starts as the next free "Profile N". Create pressed before the browser is on
+disk waits for the download and the Wayfern terms, then creates
+(`create-profile-wait.ts`). Once the first profile exists,
+`src/components/onboarding-tour.tsx` shows one coach mark with `spotlight` on
+its Launch button (`row-launch`). The dim takes no clicks. "Got it", Escape or
+a launch closes it.
+
+An account with the agent that has no chat or run on this device gets the
+agent's first task (`src/components/agent-first-task.tsx`), once the page
+is quiet and nothing modal is open: one coach mark on a profile's Agent cell
+(`agent-intro`) offers the "Proxy and fingerprint match" template, then shows
+the live window while it works, the answer, and an offer to save it as a
+routine. Every step can be skipped; skipping or starting it is remembered on
+this device (`localStorage` `donut.agentFirstTask`). It follows the "Show
+tips on the Profiles page" switch, and the day's tip waits behind it.
 
 ## Timelines (`OperationFlow`)
 
@@ -958,8 +1004,9 @@ The fork has its own look, Owl Graphite: blue-black graphite surfaces, one viole
 (`--primary`) for everything that acts, mint (`--success`) for what is running. It lives in the
 `.dark` block of `src/styles/globals.css` (the light counterpart is `:root`) and, with the same
 values, as the first entry of `THEMES`, so `pnpm test:themes` holds it to the same contrast
-rules as every preset. The faces are Onest and JetBrains Mono, both loaded with Cyrillic in
-`src/app/layout.tsx`; anything marked `tabular-nums` is set in the monospace face. The
+rules as every preset. The faces are Onest and JetBrains Mono, both bundled with Cyrillic from
+`@fontsource-variable` in `src/styles/owl-fonts.css` (imported by `src/main.tsx` in place of
+upstream's Geist `fonts.css`); anything marked `tabular-nums` is set in the monospace face. The
 navigation (`rail-nav.tsx`) is an icon rail below 1024px and a sidebar that names every
 destination above it, and the window opens at 1200x760.
 

@@ -1,5 +1,3 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -778,7 +776,7 @@ export function IntegrationsDialog({
         data-agent-id={agent.id}
         className={cn(
           "flex flex-col justify-center gap-2 rounded-xl px-3 py-2.5 transition-colors duration-200",
-          agent.connected ? "bg-foreground/5" : "bg-foreground/3",
+          agent.connected ? "bg-foreground/8" : "bg-foreground/5",
         )}
       >
         <div className="flex items-center gap-3">
@@ -1017,7 +1015,11 @@ export function IntegrationsDialog({
           </DialogHeader>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* The scrollbar sits in the page's gutter, not over the content:
+            WebKitGTK's overlay scrollbar takes the clicks in its strip even
+            while it is hidden, and the snippets' copy buttons are at the
+            content's right edge. */}
+        <div className="-me-3 min-h-0 flex-1 overflow-y-auto pe-3">
           <div className={cn(subPage && "mx-auto w-full max-w-4xl")}>
             <AnimatedTabs
               value={shownTab}
@@ -1087,7 +1089,7 @@ export function IntegrationsDialog({
 
                 <AnimatedDisclosureContent open={settings.api_enabled}>
                   <div className="flex flex-col gap-4 pt-3">
-                    <SettingsPanel className="divide-y divide-foreground/6 py-3">
+                    <SettingsPanel className="divide-y divide-foreground/8 py-3">
                       <SettingsRow
                         label={t("integrations.apiPortLabel")}
                         description={t("integrations.apiPortDescription")}
@@ -1322,7 +1324,7 @@ export function IntegrationsDialog({
                     }
                   >
                     <div className="flex flex-col gap-4 pt-3">
-                      <SettingsPanel className="divide-y divide-foreground/6 py-3">
+                      <SettingsPanel className="divide-y divide-foreground/8 py-3">
                         <SettingsRow
                           label={t("integrations.remote.credentialLabel")}
                           description={t("integrations.remote.credentialHint")}

@@ -27,8 +27,6 @@
       "export": "Xuất",
       "refresh": "Làm mới",
       "loading": "Đang tải...",
-      "saveSettings": "Lưu cài đặt",
-      "moreInfo": "Thêm thông tin",
       "downloading": "Đang tải xuống...",
       "minimize": "Thu nhỏ",
       "saving": "Đang lưu…",
@@ -122,13 +120,14 @@
     "appearance": {
       "title": "Giao diện",
       "theme": "Chủ đề",
-      "themeDescription": "Chọn chủ đề bạn muốn hoặc theo cài đặt hệ thống. Thay đổi chủ đề tùy chỉnh chỉ được áp dụng khi bạn lưu.",
+      "themeDescription": "Chọn một giao diện hoặc theo cài đặt hệ thống.",
       "themePreset": "Mẫu chủ đề",
       "customColors": "Tùy chỉnh màu sắc",
       "yourOwn": "Của riêng bạn",
       "light": "Sáng",
       "dark": "Tối",
-      "system": "Theo hệ thống"
+      "system": "Theo hệ thống",
+      "interfaceSize": "Cỡ giao diện"
     },
     "language": {
       "title": "Ngôn ngữ",
@@ -191,10 +190,10 @@
     "commercial": {
       "title": "Giấy phép thương mại",
       "trialActive": "Dùng thử: còn {{days}} ngày, {{hours}} giờ",
-      "trialActiveDescription": "Sử dụng thương mại miễn phí trong thời gian dùng thử. Khi hết hạn, tất cả tính năng vẫn hoạt động — sử dụng cá nhân miễn phí, chỉ sử dụng thương mại mới cần giấy phép.",
+      "trialActiveDescription": "Sử dụng thương mại miễn phí trong thời gian dùng thử. Khi hết hạn, tất cả tính năng vẫn hoạt động. Sử dụng cá nhân miễn phí, chỉ sử dụng thương mại mới cần giấy phép.",
       "trialExpired": "Đã hết hạn dùng thử",
       "trialExpiredDescription": "Sử dụng cá nhân vẫn miễn phí. Sử dụng thương mại cần giấy phép.",
-      "subscriptionActive": "Đã đăng ký — gói {{plan}}",
+      "subscriptionActive": "Gói {{plan}} đang hoạt động",
       "subscriptionActiveDescription": "Đăng ký Donut Browser của bạn đang hoạt động. Sử dụng thương mại được cấp phép trong thời hạn gói."
     },
     "advanced": {
@@ -222,41 +221,21 @@
       "requireRoute": "Chặn khởi chạy khi không có proxy hoặc VPN",
       "requireRouteDescription": "Khi bật tùy chọn này, hồ sơ không bao giờ khởi chạy từ địa chỉ IP của bạn: cả khi không có proxy hoặc VPN, lẫn khi proxy hoặc VPN biến mất hoặc không phản hồi. Proxy hoặc VPN đã cấu hình luôn được kiểm tra mỗi lần khởi chạy.",
       "recordSites": "Ghi lại trang đã truy cập",
-      "recordSitesDescription": "Thống kê lưu lượng liệt kê các trang mà mỗi hồ sơ đã truy cập. Khi tắt, chỉ lưu tổng dung lượng dữ liệu. Hồ sơ có mật khẩu và hồ sơ tạm thời không bao giờ ghi lại trang."
+      "recordSitesDescription": "Thống kê lưu lượng liệt kê các trang mà mỗi hồ sơ đã truy cập. Khi tắt, chỉ lưu tổng dung lượng dữ liệu. Hồ sơ có mật khẩu và hồ sơ tạm thời không bao giờ ghi lại trang.",
+      "askRoute": "Hỏi trước khi khởi chạy không có proxy hoặc VPN",
+      "askRouteDescription": "Mỗi lần bạn chọn: khởi chạy hoặc hủy."
     },
     "trashRetention": "Giữ hồ sơ đã xóa trong",
     "trashRetentionDescription": "Hồ sơ đã xóa được giữ trong thùng rác và có thể khôi phục cho đến lúc đó. Sau đó chúng sẽ bị xóa vĩnh viễn.",
     "trashRetentionDays_one": "{{count}} ngày",
     "trashRetentionDays_other": "{{count}} ngày",
     "dataRoot": {
-      "title": "Thư mục dữ liệu",
-      "current": "Vị trí hiện tại",
-      "usage": "{{size}} trong {{files}} tệp",
-      "description": "Hồ sơ, trình duyệt đã tải và cài đặt đều nằm ở đây. Hãy chuyển sang ổ khác khi ổ hệ thống sắp đầy.",
-      "choose": "Chọn thư mục",
-      "chooseTitle": "Chọn một thư mục cho thư mục dữ liệu",
-      "move": "Chuyển",
-      "willMoveTo": "Mọi thứ sẽ chuyển đến",
       "moved": "Đã chuyển thư mục dữ liệu. Khởi động lại Owl để dùng nó.",
-      "reading": "Đang đọc thư mục dữ liệu…",
-      "restartRequired": "Khởi động lại Owl để dùng vị trí mới. Đến lúc đó nó vẫn chạy từ vị trí cũ.",
-      "environmentOverride": "DONUTBROWSER_DATA_DIR đã được đặt, nên ứng dụng dùng vị trí đó dù bạn chọn gì ở đây.",
-      "missing": "Không thấy thư mục dữ liệu đã chọn. Nếu nó nằm trên ổ rời, hãy cắm lại và khởi động lại.",
-      "useDefault": "Dùng lại vị trí mặc định",
-      "usingDefault": "Lần khởi động tới sẽ dùng vị trí mặc định.",
-      "copiedCount": "{{copied}} trên {{total}} tệp",
-      "phase": {
-        "scanning": "Đang đo thư mục hiện tại",
-        "copying": "Đang sao chép",
-        "verifying": "Đang kiểm tra bản sao",
-        "cleaning": "Đang xoá thư mục cũ",
-        "done": "Xong"
-      }
+      "restartRequired": "Khởi động lại Owl để dùng vị trí mới. Đến lúc đó nó vẫn chạy từ vị trí cũ."
     },
     "trashRetentionOff": "Xóa ngay",
     "scrollSectionsLeft": "Cuộn các mục sang trái",
     "scrollSectionsRight": "Cuộn các mục sang phải",
-    "changed": "Đã thay đổi",
     "open": "Mở",
     "manage": "Quản lý",
     "clear": "Xóa",
@@ -311,7 +290,7 @@
       "notificationsDescription": "Khi Owl chạy nền, hệ điều hành báo cho bạn các sự kiện như khởi chạy thất bại hoặc câu hỏi từ một agent."
     },
     "launches": {
-      "title": "Khởi chạy hàng loạt",
+      "title": "Khởi chạy",
       "delay": "Khoảng nghỉ giữa các lần khởi chạy",
       "delayDescription": "Thời gian Owl chờ trước khi khởi chạy hồ sơ tiếp theo khi bạn khởi chạy nhiều hồ sơ.",
       "concurrency": "Số hồ sơ khởi chạy cùng lúc",
@@ -347,13 +326,15 @@
       "chart-3": "Biểu đồ 3",
       "chart-4": "Biểu đồ 4",
       "chart-5": "Biểu đồ 5"
+    },
+    "network": {
+      "title": "Mạng"
     }
   },
   "header": {
     "searchPlaceholder": "Tìm kiếm hồ sơ...",
     "clearSearch": "Xóa tìm kiếm",
     "moreActions": "Thêm thao tác",
-    "createProfile": "Tạo hồ sơ mới",
     "menu": {
       "settings": "Cài đặt",
       "proxies": "Proxy & VPN",
@@ -399,7 +380,8 @@
       "ephemeral": "Hồ sơ tạm thời",
       "created": "Ngày tạo",
       "launched": "Ngày khởi chạy gần nhất",
-      "state": "Trạng thái profile"
+      "state": "Trạng thái profile",
+      "country": "Quốc gia proxy"
     },
     "operators": {
       "negate": "Loại trừ những gì khớp",
@@ -476,7 +458,8 @@
       "emptyFilteredTitle": "Không tìm thấy hồ sơ",
       "emptyFilteredHint": "Không có hồ sơ nào khớp với nhóm hoặc tìm kiếm này. Hãy thử bộ lọc khác hoặc tạo mới.",
       "bot": "Bot",
-      "profileId": "ID"
+      "profileId": "ID",
+      "runningFor": "Đang chạy {{duration}}"
     },
     "actions": {
       "launch": "Khởi chạy",
@@ -485,16 +468,10 @@
       "delete": "Xóa",
       "copyCookies": "Sao chép Cookie",
       "configure": "Cấu hình",
-      "clone": "Nhân bản hồ sơ",
-      "viewNetwork": "Xem mạng",
       "syncSettings": "Cài đặt đồng bộ",
       "assignToGroup": "Gán vào nhóm",
       "changeFingerprint": "Đổi vân tay",
-      "copyCookiesToProfile": "Sao chép Cookie sang hồ sơ",
-      "launchHook": "URL Hook khởi chạy",
-      "setPassword": "Đặt mật khẩu",
-      "changePassword": "Đổi mật khẩu",
-      "removePassword": "Xóa mật khẩu"
+      "copyCookiesToProfile": "Sao chép Cookie sang hồ sơ"
     },
     "synchronizer": {
       "launchWithSync": "Khởi chạy với trình đồng bộ",
@@ -561,7 +538,8 @@
       "distributeProxies": "Phân bổ proxy",
       "runCount": "Chạy {{count}}",
       "stopCount": "Dừng {{count}}",
-      "enableSync": "Bật đồng bộ"
+      "enableSync": "Bật đồng bộ",
+      "runTask": "Chạy tác vụ của tác tử"
     },
     "passwordProtectedBadge": "Được bảo vệ bằng mật khẩu",
     "launchHook": {
@@ -611,7 +589,6 @@
     "lockedToast": "\"{{name}}\" đã khóa"
   },
   "createProfile": {
-    "title": "Tạo hồ sơ mới",
     "configureTitle": "Tạo hồ sơ {{browser}} mới",
     "antiDetect": {
       "title": "Trình duyệt chống phát hiện",
@@ -641,14 +618,14 @@
     },
     "version": {
       "fetching": "Đang lấy danh sách phiên bản...",
-      "fetchError": "Không thể lấy danh sách phiên bản trình duyệt. Vui lòng kiểm tra kết nối mạng và thử lại.",
+      "fetchError": "Không thể lấy danh sách phiên bản trình duyệt. Kiểm tra kết nối mạng và thử lại.",
       "needsDownload": "Phiên bản {{browser}} ({{version}}) cần được tải xuống",
       "available": "Phiên bản {{browser}} ({{version}}) đã sẵn sàng",
-      "downloading": "Đang tải xuống {{browser}} phiên bản ({{version}})...",
       "latestNeedsDownload": "Phiên bản mới nhất ({{version}}) cần được tải xuống",
       "latestAvailable": "Phiên bản mới nhất ({{version}}) đã sẵn sàng",
       "latestDownloading": "Đang tải xuống phiên bản ({{version}})...",
-      "upgradeAvailable": "Đã có phiên bản mới hơn ({{version}}) của {{browser}}."
+      "upgradeAvailable": "Đã có phiên bản mới hơn ({{version}}) của {{browser}}.",
+      "createWhenReady": "Hồ sơ sẽ được tạo khi {{browser}} tải xong."
     },
     "chromiumLabel": "Chromium",
     "chromiumSubtitle": "Dựa trên Wayfern",
@@ -662,8 +639,7 @@
     "advancedOptions": "Tùy chọn nâng cao",
     "moreOptions": "Tùy chọn khác",
     "hourlyLimit": {
-      "reached": "Gói của bạn cho phép tạo {{limit}} hồ sơ mới mỗi giờ. Bạn có thể tạo hồ sơ tiếp theo sau khoảng {{minutes}} phút.",
-      "warningTitle": "Bạn đang tạo hồ sơ quá nhanh",
+      "reached": "Bạn đã đạt giới hạn hồ sơ mới của gói. Bạn có thể tạo hồ sơ tiếp theo sau khoảng {{minutes}} phút.",
       "warning": "Vui lòng đợi một chút. Tạo quá nhiều hồ sơ trong một giờ sẽ dẫn đến việc bị chặn tạm thời từ 24 giờ trở lên, trong thời gian đó bạn không thể tạo danh tính mới. Nếu cần giới hạn mỗi giờ cao hơn, hãy cân nhắc ủng hộ Owl bằng một gói trả phí."
     },
     "engine": {
@@ -674,7 +650,16 @@
     "group": {
       "notFound": "Không tìm thấy nhóm."
     },
-    "extensionGroupWrongEngine": "không dùng cho {{engine}}"
+    "extensionGroupWrongEngine": "không dùng cho {{engine}}",
+    "defaultName": "Hồ sơ {{n}}",
+    "screen": {
+      "label": "Kích thước màn hình",
+      "any": "Bất kỳ",
+      "anyScreen": "Màn hình bất kỳ",
+      "size": "{{width}} × {{height}}",
+      "search": "Tìm kích thước màn hình...",
+      "notFound": "Không tìm thấy kích thước màn hình."
+    }
   },
   "deleteDialog": {
     "title": "Xóa hồ sơ",
@@ -832,12 +817,12 @@
       "title": "Nhập proxy",
       "descDropzone": "Nhập proxy từ file JSON hoặc TXT",
       "descPreview": "Xem lại các proxy sẽ nhập",
-      "descAmbiguous": "Một số proxy có định dạng không rõ ràng. Vui lòng chọn định dạng đúng.",
+      "descAmbiguous": "Một số proxy có định dạng không rõ ràng. Chọn định dạng đúng.",
       "descResult": "Nhập hoàn tất",
       "dropzonePrompt": "Thả file cấu hình proxy vào đây",
       "dropzoneFormats": "(.json, .txt)",
       "pasteHint": "Dán từ clipboard bằng {{modKey}}+V",
-      "wrongFileType": "Vui lòng thả file .json hoặc .txt",
+      "wrongFileType": "Thả file .json hoặc .txt",
       "fileReadError": "Đọc file thất bại",
       "fileProcessError": "Xử lý file thất bại",
       "noValidProxies": "Không tìm thấy proxy hợp lệ trong file",
@@ -846,7 +831,7 @@
       "namePrefixHint": "Các proxy sẽ được đặt tên \"{{prefix}} Proxy 1\", \"{{prefix}} Proxy 2\", v.v.",
       "proxiesToImport": "Proxy sẽ nhập ({{count}})",
       "invalidCount": "({{count}} không hợp lệ)",
-      "ambiguousIntro": "Các proxy sau có định dạng không rõ ràng. Vui lòng chọn cách diễn giải đúng cho từng proxy.",
+      "ambiguousIntro": "Các proxy sau có định dạng không rõ ràng. Chọn cách diễn giải đúng cho từng proxy.",
       "imported": "Đã nhập:",
       "skippedDuplicates": "Bỏ qua (trùng lặp):",
       "errors": "Lỗi",
@@ -859,9 +844,9 @@
     },
     "bulkDelete": {
       "proxiesTitle": "Xóa các proxy đã chọn",
-      "proxiesDescription": "Hành động này không thể hoàn tác. Thao tác này sẽ xóa vĩnh viễn {{count}} proxy: {{names}}.",
+      "proxiesDescription": "Hành động này không thể hoàn tác. Thao tác này sẽ xóa vĩnh viễn {{count}} proxy.",
       "vpnsTitle": "Xóa các VPN đã chọn",
-      "vpnsDescription": "Hành động này không thể hoàn tác. Thao tác này sẽ xóa vĩnh viễn {{count}} VPN: {{names}}.",
+      "vpnsDescription": "Hành động này không thể hoàn tác. Thao tác này sẽ xóa vĩnh viễn {{count}} VPN.",
       "confirmButton": "Xóa {{count}}",
       "skippedProxies_one": "Đã bỏ qua {{count}} proxy vẫn đang được hồ sơ sử dụng",
       "skippedProxies_other": "Đã bỏ qua {{count}} proxy vẫn đang được hồ sơ sử dụng",
@@ -995,8 +980,8 @@
       "disabledDescription": "Không đồng bộ profile này",
       "regularDescription": "Đồng bộ nhanh, không mã hóa",
       "encryptedDescription": "Mã hóa trước khi tải lên. Máy chủ không bao giờ thấy dữ liệu dạng văn bản thuần.",
-      "noPasswordWarning": "Chưa đặt mật khẩu E2E. Vui lòng đặt mật khẩu trong Cài đặt.",
-      "passwordRequired": "Chưa đặt mật khẩu E2E. Vui lòng đặt mật khẩu trong Cài đặt trước.",
+      "noPasswordWarning": "Chưa đặt mật khẩu E2E. Đặt mật khẩu trong Cài đặt.",
+      "passwordRequired": "Chưa đặt mật khẩu E2E. Đặt mật khẩu trong Cài đặt trước.",
       "enabledToast": "Đã bật đồng bộ",
       "disabledToast": "Đã tắt đồng bộ",
       "syncQueued": "Đã đưa đồng bộ vào hàng đợi",
@@ -1007,8 +992,8 @@
     },
     "title": "Tài khoản",
     "config": {
-      "serverUrlRequired": "Vui lòng nhập URL máy chủ",
-      "connectionSuccess": "Kết nối thành công!",
+      "serverUrlRequired": "Nhập URL máy chủ",
+      "connectionSuccess": "Kết nối thành công",
       "serverError": "Máy chủ trả về lỗi",
       "connectFailed": "Kết nối máy chủ thất bại",
       "storageEndpoint": "Bộ nhớ: {{endpoint}}",
@@ -1048,7 +1033,7 @@
       "manageAccount": "Quản lý tài khoản",
       "logout": "Đăng xuất",
       "logoutConfirm": "Bạn có chắc muốn đăng xuất? Đồng bộ đám mây sẽ dừng lại.",
-      "loginSuccess": "Đăng nhập thành công!",
+      "loginSuccess": "Đăng nhập thành công",
       "logoutSuccess": "Đăng xuất thành công.",
       "server": "Máy chủ"
     },
@@ -1062,7 +1047,7 @@
       "manageOnWeb": "Quản lý nhóm trên bảng điều khiển web",
       "profileLocked": "Đang được sử dụng bởi {{email}}",
       "profileLockedShort": "Đang sử dụng",
-      "cannotLaunchLocked": "Không thể khởi chạy — profile đang được sử dụng bởi {{email}}",
+      "cannotLaunchLocked": "Không thể khởi chạy: profile đang được sử dụng bởi {{email}}",
       "createdBy": "Được tạo bởi {{email}}",
       "roleLauncher": "Người khởi chạy"
     },
@@ -1249,7 +1234,7 @@
       "toggleFailed": "Không thể thay đổi điều khiển từ xa",
       "endpointLabel": "Điểm cuối MCP từ xa",
       "endpointCopied": "Đã sao chép điểm cuối",
-      "endpointDescription": "Trỏ một máy khách MCP tới đây và dùng thông tin xác thực ở trên làm bearer token. Một phiên bản cho mỗi tài khoản: ứng dụng kết nối đầu tiên giữ chỗ.",
+      "endpointDescription": "Trỏ một máy khách MCP tới đây. Máy khách có OAuth, như Claude hoặc ChatGPT, sẽ yêu cầu bạn đăng nhập; các máy khách khác gửi thông tin xác thực ở trên làm bearer token. Một phiên bản cho mỗi tài khoản: ứng dụng kết nối đầu tiên giữ chỗ.",
       "exampleRequest": "Yêu cầu ví dụ",
       "credentialLabel": "Thông tin xác thực",
       "credentialPrefix": "{{prefix}}…",
@@ -1546,7 +1531,7 @@
       "settingsSaved": "Lưu cài đặt thành công",
       "copied": "Đã sao chép vào clipboard",
       "permissionRequested": "Đã yêu cầu quyền truy cập {{permission}}",
-      "downloadComplete": "Đã tải xuống {{browser}} {{version}} thành công!",
+      "downloadComplete": "Đã tải xuống {{browser}} {{version}} thành công",
       "importSuccess": "Đã nhập thành công {{count}} mục",
       "exportSuccess": "Đã xuất thành công {{count}} mục",
       "syncSuccess": "Đồng bộ hoàn tất",
@@ -1586,24 +1571,25 @@
     "progress": {
       "remaining": "còn {{time}}",
       "filesProgress": "{{completed}}/{{total}} tệp",
-      "filesFailed": "{{count}} tệp thất bại"
+      "filesFailed": "{{count}} tệp thất bại",
+      "starting": "Đang bắt đầu…"
     },
     "region": "Thông báo"
   },
   "errors": {
     "required": "Trường này là bắt buộc",
-    "invalidUrl": "Vui lòng nhập URL hợp lệ",
-    "invalidPort": "Vui lòng nhập số cổng hợp lệ (1-65535)",
-    "invalidEmail": "Vui lòng nhập địa chỉ email hợp lệ",
+    "invalidUrl": "Nhập URL hợp lệ",
+    "invalidPort": "Nhập số cổng hợp lệ (1-65535)",
+    "invalidEmail": "Nhập địa chỉ email hợp lệ",
     "minLength": "Phải có ít nhất {{min}} ký tự",
     "maxLength": "Tối đa {{max}} ký tự",
-    "networkError": "Lỗi mạng. Vui lòng kiểm tra kết nối của bạn.",
-    "serverError": "Lỗi máy chủ. Vui lòng thử lại sau.",
-    "unknownError": "Đã xảy ra lỗi không xác định. Vui lòng thử lại.",
-    "noProfilesForUrl": "Không có profile nào. Vui lòng tạo profile trước khi mở URL.",
+    "networkError": "Lỗi mạng. Kiểm tra kết nối của bạn.",
+    "serverError": "Lỗi máy chủ. Thử lại sau.",
+    "unknownError": "Đã xảy ra lỗi không xác định. Thử lại.",
+    "noProfilesForUrl": "Không có profile nào. Tạo profile trước khi mở URL.",
     "createProfileFailed": "Tạo profile thất bại: {{error}}",
     "launchBrowserFailed": "Không thể khởi chạy {{name}}: {{error}}",
-    "cannotDeleteRunningProfile": "Không thể xóa profile khi trình duyệt đang chạy. Vui lòng dừng trình duyệt trước.",
+    "cannotDeleteRunningProfile": "Không thể xóa profile khi trình duyệt đang chạy. Dừng trình duyệt trước.",
     "deleteProfileFailed": "Xóa profile thất bại: {{error}}",
     "renameProfileFailed": "Đổi tên profile thất bại: {{error}}",
     "killBrowserFailed": "Dừng trình duyệt thất bại: {{error}}",
@@ -1628,8 +1614,6 @@
     "wayfern": "Wayfern"
   },
   "fingerprint": {
-    "crossOsWarning": "Giả mạo vân tay cho hệ điều hành khác kém tin cậy hơn vì không thể mô phỏng hoàn hảo tất cả thành phần nền tảng. Hãy sử dụng thận trọng.",
-    "crossOsLimitations": "Giả mạo vân tay xuyên hệ điều hành có giới hạn. Các API cấp hệ thống vẫn có thể phản ánh hệ điều hành thực tế của bạn, và một số tính năng có thể bị giảm hiệu suất.",
     "osLabel": "Vân tay hệ điều hành",
     "selectOSPlaceholder": "Chọn hệ điều hành",
     "generateRandomOnLaunch": "Tạo vân tay ngẫu nhiên mỗi lần khởi chạy",
@@ -1642,15 +1626,15 @@
       "tcp_only": "Chỉ đầu ra proxy",
       "block": "Chặn"
     },
-    "webrtcModeDescription": "Tự động cho phép trang web thấy địa chỉ đầu ra của proxy khi tuyến đường mang WebRTC, và ẩn mọi thứ khác. Chỉ đầu ra proxy luôn công bố một địa chỉ duy nhất: đầu ra của proxy. Chặn không cung cấp cho trang web bất kỳ địa chỉ WebRTC nào.",
+    "webrtcModeDescription": "Tự động cho trang web thấy địa chỉ đầu ra của proxy khi tuyến đường mang WebRTC, và không cho thấy địa chỉ nào trong trường hợp khác. Chỉ đầu ra proxy luôn cho trang web thấy địa chỉ đầu ra của proxy. Chặn không cho trang web thấy địa chỉ WebRTC nào.",
     "personaLabel": "Nhân dạng",
-    "personaDescription": "Người mà hồ sơ này dùng để điền biểu mẫu. Mọi giá trị đều sinh ra từ hạt giống của chính hồ sơ, nên giống nhau ở mỗi lần khởi động và khác nhau giữa các hồ sơ. Sửa một trường để cố định giá trị của bạn.",
+    "personaDescription": "Người mà hồ sơ này dùng để điền biểu mẫu. Người này giống nhau ở mỗi lần khởi động và khác nhau giữa các hồ sơ. Sửa một trường để cố định giá trị của bạn.",
     "personaReset": "Đặt lại về giá trị sinh ra",
     "cameraLabel": "Máy ảnh",
     "cameraChoose": "Chọn nguồn",
     "cameraFileFilter": "Ảnh hoặc video",
     "cameraCrop": "Cắt (x, y, rộng, cao theo pixel nguồn)",
-    "cameraDescription": "Nội dung máy ảnh khai báo hiển thị. Tệp PNG được giữ làm ảnh tĩnh, đoạn Y4M hoặc MJPEG phát lặp. Không có nguồn, máy ảnh trả về khung hình tối và không bao giờ mở máy ảnh thật.",
+    "cameraDescription": "Nội dung máy ảnh của hồ sơ hiển thị. Tệp PNG được giữ làm ảnh tĩnh, đoạn Y4M hoặc MJPEG phát lặp. Không có nguồn, máy ảnh trả về khung hình tối và không bao giờ mở máy ảnh thật.",
     "generateRandomDescriptionAuto": "Khi bật, vân tay mới sẽ được tạo mỗi khi khởi chạy trình duyệt. Vân tay tạo ra sẽ được lưu để tham khảo.",
     "autoLocationDescription": "Tự động cấu hình thông tin vị trí dựa trên cấu hình proxy hoặc kết nối của bạn nếu không có proxy",
     "editingDisabledRunning": "Chỉnh sửa vân tay bị tắt vì profile đang chạy. Dừng profile để thực hiện thay đổi.",
@@ -1718,7 +1702,7 @@
     "webgl2ShaderPrecisionFormats": "Độ chính xác shader WebGL2",
     "canvasFingerprint": "Vân tay Canvas",
     "canvasNoiseSeed": "Hạt giống nhiễu Canvas",
-    "canvasNoiseSeedDescription": "Hạt giống này được dùng để tạo vân tay canvas nhất quán nhưng độc đáo. Mỗi profile nên có hạt giống khác nhau.",
+    "canvasNoiseSeedDescription": "Mỗi profile nên có hạt giống khác nhau.",
     "fonts": "Phông chữ",
     "fontsJson": "Phông chữ (mảng JSON)",
     "battery": "Pin",
@@ -1754,7 +1738,9 @@
     "launchArgsDescription": "Nhập một tham số trên mỗi dòng, dạng --name hoặc --name=value. Chỉ chấp nhận các tham số được hỗ trợ, ví dụ --disable-gpu, --mute-audio hoặc --disable-features=Name. Owl quản lý các tham số hồ sơ, proxy, cửa sổ và gỡ lỗi.",
     "launchArgsSkipped": "Các tham số khởi chạy tùy chỉnh không được dùng cho {{profile}}. {{reason}}",
     "refreshFingerprint": "Làm mới vân tay",
-    "readingDevice": "Đang đọc vân tay của hồ sơ này…"
+    "readingDevice": "Đang đọc vân tay của hồ sơ này…",
+    "crossOsWarning": "Giả mạo vân tay cho hệ điều hành khác kém tin cậy hơn vì không thể mô phỏng hoàn hảo tất cả thành phần nền tảng. Hãy sử dụng thận trọng.",
+    "crossOsLimitations": "Giả mạo vân tay xuyên hệ điều hành có giới hạn. Các API cấp hệ thống vẫn có thể phản ánh hệ điều hành thực tế của bạn, và một số tính năng có thể bị giảm hiệu suất."
   },
   "warnings": {
     "windowResizeTitle": "Kích thước cửa sổ tùy chỉnh",
@@ -1811,12 +1797,13 @@
       "localDataTransfer": "Truyền dữ liệu cục bộ",
       "created": "Đã tạo",
       "windowColor": "Màu cửa sổ",
-      "dns": "DNS"
+      "dns": "DNS",
+      "runTime": "Thời gian chạy"
     },
     "values": {
       "none": "Không có",
       "never": "Chưa bao giờ",
-      "copied": "Đã sao chép!",
+      "copied": "Đã sao chép",
       "yes": "Có",
       "activeNow": "Đang hoạt động",
       "direct": "Trực tiếp",
@@ -1824,22 +1811,14 @@
       "unknown": "Không rõ"
     },
     "network": {
-      "bypassRules": "Quy tắc bỏ qua proxy",
       "bypassRulesTitle": "Quy tắc bỏ qua proxy",
-      "bypassRulesDescription": "Yêu cầu khớp với các quy tắc này sẽ kết nối trực tiếp, bỏ qua proxy.",
-      "addRule": "Thêm quy tắc",
-      "rulePlaceholder": "ví dụ: example.com, 192.168.1.*, .*\\.local",
-      "noRules": "Chưa cấu hình quy tắc bỏ qua nào.",
-      "ruleTypes": "Hỗ trợ tên máy chủ, địa chỉ IP và biểu thức chính quy.",
+      "bypassRulesDescription": "Các yêu cầu đến những máy chủ này kết nối trực tiếp, không qua proxy. Mỗi dòng một quy tắc: một tên miền (kèm các tên miền con), một địa chỉ IP, một dải như 10.0.0.0/8 hoặc một biểu thức chính quy cho toàn bộ tên máy chủ.",
+      "rulePlaceholder": "example.com\n10.0.0.0/8\n.*\\.local",
       "vpnLabel": "VPN: {{name}}",
-      "proxyLabel": "Proxy: {{name}}",
-      "removeRule": "Xóa {{rule}}"
+      "proxyLabel": "Proxy: {{name}}"
     },
     "launchHook": {
-      "title": "URL hook khởi chạy",
-      "label": "URL hook khởi chạy",
       "description": "Owl sẽ gửi yêu cầu GET đến URL này mỗi khi profile được khởi chạy.",
-      "placeholder": "https://example.com/hooks/profile-launch",
       "invalidUrlHint": "Nhập URL http:// hoặc https:// hợp lệ."
     },
     "actions": {
@@ -1858,7 +1837,6 @@
       "maxHint": "Tối đa {{max}} bản sao mỗi lần"
     },
     "duplicate": "Nhân bản",
-    "breadcrumbRoot": "Hồ sơ",
     "openDialog": "Mở cài đặt",
     "sections": {
       "overview": "Tổng quan",
@@ -1877,7 +1855,9 @@
       "twoFactor": "Mã 2FA",
       "requests": "Yêu cầu",
       "logs": "Nhật ký",
-      "tasks": "Công việc"
+      "tasks": "Công việc",
+      "launch": "Khởi chạy",
+      "data": "Dữ liệu"
     },
     "sectionDesc": {
       "fingerprint": "Cấu hình cách profile này hiển thị với các script vân tay.",
@@ -1909,14 +1889,15 @@
     "fingerprint": {
       "notSupported": "Chỉnh sửa vân tay chỉ khả dụng cho profile Wayfern.",
       "lockedTitle": "Xem và chỉnh sửa vân tay là tính năng Pro",
-      "lockedDescription": "Thông tin thiết bị của bạn được bảo vệ trong mọi profile. Việc xem và chỉnh sửa vân tay của profile yêu cầu gói trả phí đang hoạt động.",
+      "lockedDescription": "Việc xem và chỉnh sửa vân tay của profile yêu cầu gói trả phí đang hoạt động.",
       "customValuesKept": "Các giá trị vân tay tùy chỉnh của bạn được giữ lại. Chúng áp dụng khi tài khoản có gói Pro đang hoạt động."
     },
     "syncStatusValue": {
       "waiting": "Đang chờ",
       "syncing": "Đang đồng bộ",
       "synced": "Đã đồng bộ",
-      "error": "Lỗi"
+      "error": "Lỗi",
+      "disabled": "Tắt"
     },
     "ephemeral": {
       "cookiesUnavailable": "Hồ sơ tạm thời bị xoá khi đóng trình duyệt, nên ở đây không có cookie nào để quản lý.",
@@ -2085,7 +2066,17 @@
     "fetchSuccess": "Đã tải tiện ích. Hãy kiểm tra tên rồi thêm vào.",
     "fetchFailed": "Không tải được tiện ích",
     "searchExtensions": "Tìm tiện ích",
-    "membersSelected": "Đã chọn {{selected}}/{{total}}"
+    "membersSelected": "Đã chọn {{selected}}/{{total}}",
+    "updates": {
+      "check": "Kiểm tra cập nhật",
+      "none": "Tất cả tiện ích đã được cập nhật",
+      "found": "Bản cập nhật có sẵn: {{count}}",
+      "updateTo": "Cập nhật lên {{version}}",
+      "updated": "Đã cập nhật {{name}} lên {{version}}",
+      "consentTitle": "Cập nhật {{name}}?",
+      "consentBody": "Phiên bản mới yêu cầu thêm quyền: {{permissions}}",
+      "update": "Cập nhật"
+    }
   },
   "pro": {
     "badge": "PRO",
@@ -2093,7 +2084,8 @@
     "cookieCopyLocked": "Sao chép cookie là tính năng Pro",
     "cookieImportLocked": "Nhập cookie là tính năng Pro",
     "cookieExportLocked": "Xuất cookie là tính năng Pro",
-    "cookieManagementLocked": "Quản lý cookie là tính năng Pro"
+    "cookieManagementLocked": "Quản lý cookie là tính năng Pro",
+    "seePlans": "Tính năng Pro. Xem các gói"
   },
   "dnsBlocklist": {
     "title": "Danh sách chặn DNS",
@@ -2217,8 +2209,8 @@
     "fewer": "Bớt",
     "more": "Thêm",
     "namesHint": "Các profile được đặt tên {{name}} 1, {{name}} 2, v.v., tiếp sau các số đã dùng.",
-    "allowanceLeft_one": "Bạn có thể tạo thêm {{count}} trong giờ này.",
-    "allowanceLeft_other": "Bạn có thể tạo thêm {{count}} trong giờ này.",
+    "allowanceLeft_one": "Hiện bạn có thể tạo thêm {{count}}.",
+    "allowanceLeft_other": "Hiện bạn có thể tạo thêm {{count}}.",
     "progress": "Đang tạo {{done}} trên {{total}}",
     "stop": "Dừng",
     "created_one": "Đã tạo {{count}} profile",
@@ -2232,7 +2224,7 @@
     "form": {
       "titleEdit": "Chỉnh sửa VPN",
       "titleCreate": "Tạo VPN WireGuard",
-      "descEdit": "Cập nhật tên cấu hình VPN của bạn.",
+      "descEdit": "Thay đổi tên và các thiết lập WireGuard của cấu hình VPN.",
       "descCreate": "Nhập thông tin giao diện và peer WireGuard của bạn.",
       "name": "Tên",
       "namePlaceholder": "ví dụ: WireGuard nhà",
@@ -2268,14 +2260,14 @@
     },
     "import": {
       "title": "Nhập cấu hình VPN",
-      "descDropzone": "Nhập tệp cấu hình WireGuard (.conf)",
+      "descDropzone": "Nhập tệp cấu hình WireGuard/AmneziaWG (.conf)",
       "descPreview": "Xem lại cấu hình VPN để nhập",
       "descResult": "Nhập VPN hoàn tất",
-      "dropzonePrompt": "Kéo thả tệp WireGuard .conf vào đây hoặc nhấn để duyệt",
+      "dropzonePrompt": "Kéo thả tệp WireGuard/AmneziaWG .conf vào đây hoặc nhấn để duyệt",
       "pasteHint": "Dán từ clipboard bằng {{modKey}}+V",
       "invalidContent": "Nội dung không giống cấu hình VPN hợp lệ",
       "fileReadError": "Đọc tệp thất bại",
-      "wrongFileType": "Vui lòng thả tệp WireGuard .conf",
+      "wrongFileType": "Thả tệp WireGuard/AmneziaWG .conf",
       "configurationLabel": "Cấu hình {{type}}",
       "endpointLabel": "Điểm cuối: {{endpoint}}",
       "vpnNameLabel": "Tên VPN",
@@ -2392,7 +2384,8 @@
     "enable": "Bật đồng bộ",
     "disable": "Tắt đồng bộ",
     "lockedInUse": "Đồng bộ bị khóa khi đang được sử dụng bởi profile đã đồng bộ",
-    "bulkToggle": "Bật/tắt đồng bộ"
+    "bulkToggle": "Bật/tắt đồng bộ",
+    "column": "Bật: mục này được giữ giống nhau trên các thiết bị khác của bạn. Đèn cạnh công tắc cho biết lần đồng bộ đang chạy, đang chờ hoặc bị lỗi."
   },
   "groupManagement": {
     "description": "Quản lý nhóm profile của bạn",
@@ -2459,14 +2452,14 @@
     "selectButton": "Chọn",
     "launching": "Đang khởi chạy...",
     "openLink": "Mở liên kết",
-    "urlCopied": "Đã sao chép URL vào clipboard!",
-    "noneAvailableShort": "Không có profile nào. Vui lòng tạo profile trước.",
+    "urlCopied": "Đã sao chép URL vào clipboard",
+    "noneAvailableShort": "Không có profile nào. Tạo profile trước.",
     "noneAvailableLong": "Đóng hộp thoại này và tạo profile từ cửa sổ chính để bắt đầu.",
     "badgeRunning": "Đang chạy",
     "openButton": "Mở",
     "busy": {
-      "launching": "Profile này đang khởi chạy. Vui lòng chờ một chút.",
-      "stopping": "Profile này đang dừng. Vui lòng chờ một chút.",
+      "launching": "Profile này đang khởi chạy. Chờ một chút.",
+      "stopping": "Profile này đang dừng. Chờ một chút.",
       "singleInstance": "{{browser}} đang chạy ({{names}}). Chỉ chạy được một phiên bản cùng lúc.",
       "unavailable": "Profile này hiện không thể mở liên kết."
     }
@@ -2474,12 +2467,12 @@
   "wayfernTerms": {
     "title": "Điều khoản và điều kiện Wayfern",
     "description": "Trước khi sử dụng Owl, bạn phải đọc và đồng ý với Điều khoản và Điều kiện của Wayfern.",
-    "reviewLabel": "Vui lòng xem lại Điều khoản và Điều kiện tại:",
+    "reviewLabel": "Xem lại Điều khoản và Điều kiện tại:",
     "agreeNotice": "Bằng cách nhấn \"Tôi chấp nhận\", bạn đồng ý bị ràng buộc bởi các điều khoản này.",
     "acceptButton": "Tôi chấp nhận",
     "acceptSuccess": "Chấp nhận điều khoản thành công",
     "acceptFailed": "Chấp nhận điều khoản thất bại",
-    "tryAgain": "Vui lòng thử lại"
+    "tryAgain": "Thử lại"
   },
   "commercialTrial": {
     "title": "Thời gian dùng thử thương mại đã hết",
@@ -2487,7 +2480,7 @@
     "body": "Nếu bạn sử dụng Donut Browser cho mục đích thương mại, bạn cần mua giấy phép thương mại để tiếp tục. Bạn vẫn có thể sử dụng miễn phí cho mục đích cá nhân.",
     "understandButton": "Tôi hiểu",
     "failed": "Lưu xác nhận thất bại",
-    "tryAgain": "Vui lòng thử lại"
+    "tryAgain": "Thử lại"
   },
   "permissionDialog": {
     "titleMicrophone": "Yêu cầu quyền truy cập micro",
@@ -2622,7 +2615,8 @@
       "sync": "Đồng bộ của {{name}}: {{status}}",
       "launchError": "Lần khởi chạy gần nhất thất bại: {{error}}",
       "health": "Kết nối của {{name}}: {{status}}",
-      "traffic": "Chi tiết lưu lượng của {{name}}"
+      "traffic": "Chi tiết lưu lượng của {{name}}",
+      "cancelLaunch": "Hủy khởi chạy {{name}}"
     },
     "menu": {
       "openDetails": "Mở chi tiết",
@@ -2636,7 +2630,9 @@
       "unpin": "Bỏ ghim",
       "bulkLock": "Bảo vệ khỏi thao tác hàng loạt",
       "bulkUnlock": "Cho phép thao tác hàng loạt",
-      "copyProxy": "Sao chép proxy"
+      "copyProxy": "Sao chép proxy",
+      "askAgent": "Hỏi tác tử",
+      "showWindow": "Hiện cửa sổ"
     },
     "emptyGroupTitle": "Nhóm này đang trống",
     "emptyGroupHint": "Tạo một hồ sơ trong nhóm này hoặc chuyển các hồ sơ hiện có vào đây.",
@@ -2656,8 +2652,6 @@
     "pin": {
       "pin": "Ghim {{name}}",
       "unpin": "Bỏ ghim {{name}}",
-      "pinSelected": "Ghim mục đã chọn lên đầu",
-      "unpinSelected": "Bỏ ghim mục đã chọn",
       "filter": "Đã ghim",
       "filterPinned": "Đã ghim",
       "filterUnpinned": "Chưa ghim"
@@ -2672,6 +2666,16 @@
       "action": "Kiểm tra proxy của các hồ sơ đã chọn",
       "none": "Không hồ sơ nào được chọn có proxy để kiểm tra",
       "summary": "Đã kiểm tra proxy: {{ok}} hoạt động, {{failed}} thất bại"
+    },
+    "pinned": "Đã ghim",
+    "agent": {
+      "header": "Tác tử",
+      "ask": "Hỏi",
+      "aria": "Tác tử trong {{name}}: {{status}}",
+      "openChat": "Mở cuộc trò chuyện",
+      "openRun": "Mở lượt chạy",
+      "loadingRoutines": "Đang tải quy trình…",
+      "noRoutines": "Chưa có quy trình"
     }
   },
   "dataTableActionBar": {
@@ -2698,18 +2702,19 @@
   "browserDownload": {
     "toast": {
       "fetchVersionsFailed": "Tải phiên bản {{browser}} thất bại",
-      "foundNewVersions": "Tìm thấy {{count}} phiên bản {{browser}} mới!",
+      "foundNewVersions": "Tìm thấy {{count}} phiên bản {{browser}} mới",
       "totalAvailableVersions": "Tổng số phiên bản: {{count}}",
       "downloadFailed": "Tải xuống {{browser}} {{version}} thất bại",
       "calculating": "đang tính...",
       "extractionFailed": "{{browser}} {{version}}: giải nén thất bại",
       "extractionFailedDescription": "Tệp hỏng đã bị xóa. Sẽ được tải lại trong lần thử tiếp theo.",
-      "extracting": "Đang giải nén tệp trình duyệt... Vui lòng không đóng ứng dụng.",
+      "extracting": "Đang giải nén tệp trình duyệt... Không đóng ứng dụng.",
       "verifying": "Đang xác minh tệp trình duyệt...",
       "downloadingRolling": "Đang tải bản phát hành rolling...",
       "geoipDownloading": "Đang tải cơ sở dữ liệu GeoIP",
-      "geoipDownloaded": "Đã tải cơ sở dữ liệu GeoIP thành công!",
-      "downloadFailedDescription": "Không thể hoàn tất tải xuống. Hãy kiểm tra kết nối và thử lại."
+      "geoipDownloaded": "Đã tải cơ sở dữ liệu GeoIP thành công",
+      "downloadFailedDescription": "Không thể hoàn tất tải xuống. Hãy kiểm tra kết nối và thử lại.",
+      "geoipFailed": "Tải xuống cơ sở dữ liệu GeoIP thất bại"
     }
   },
   "versionUpdater": {
@@ -2737,25 +2742,10 @@
     }
   },
   "profilePassword": {
-    "set": {
-      "title": "Đặt mật khẩu profile",
-      "description": "Mã hóa dữ liệu trên đĩa cho {{name}}. Bạn sẽ cần mật khẩu này mỗi khi khởi chạy profile.",
-      "button": "Mã hóa profile"
-    },
     "unlock": {
       "title": "Mở khóa profile",
       "description": "Nhập mật khẩu để mở khóa {{name}}.",
       "button": "Mở khóa"
-    },
-    "change": {
-      "title": "Thay đổi mật khẩu profile",
-      "description": "Mã hóa lại {{name}} bằng mật khẩu mới.",
-      "button": "Thay đổi mật khẩu"
-    },
-    "remove": {
-      "title": "Xóa mật khẩu profile",
-      "description": "Giải mã dữ liệu trên đĩa cho {{name}}. Profile sẽ không còn được bảo vệ bằng mật khẩu.",
-      "button": "Xóa mật khẩu"
     },
     "fields": {
       "password": "Mật khẩu",
@@ -2765,7 +2755,6 @@
       "confirmPassword": "Xác nhận mật khẩu mới"
     },
     "errors": {
-      "oldPasswordRequired": "Mật khẩu hiện tại là bắt buộc",
       "passwordRequired": "Mật khẩu là bắt buộc",
       "tooShort": "Mật khẩu phải có ít nhất 8 ký tự",
       "mismatch": "Mật khẩu không khớp"
@@ -2776,7 +2765,6 @@
       "removed": "Đã xóa mật khẩu profile"
     },
     "warnings": {
-      "forgetWarningTitle": "Quan trọng: mật khẩu này không thể khôi phục",
       "forgetWarningBody": "Owl không thể đặt lại, khôi phục hoặc bỏ qua mật khẩu này. Nếu bạn quên, bạn sẽ mất quyền truy cập vĩnh viễn vào dữ liệu profile này."
     },
     "modes": {
@@ -2804,7 +2792,7 @@
     "profileNotProtected": "Profile không được bảo vệ bằng mật khẩu",
     "profileAlreadyProtected": "Profile đã được bảo vệ bằng mật khẩu",
     "profileRunning": "Không thể thực hiện hành động này khi profile đang chạy",
-    "profileEphemeral": "Profile tạm thời không thể đặt mật khẩu — dữ liệu sẽ bị xóa khi thoát.",
+    "profileEphemeral": "Profile tạm thời không thể đặt mật khẩu. Dữ liệu sẽ bị xóa khi thoát.",
     "profileMissingSalt": "Profile thiếu salt mã hóa",
     "profileLocked": "Profile đã bị khóa. Hãy nhập mật khẩu trước.",
     "invalidProfileId": "ID profile không hợp lệ",
@@ -2829,26 +2817,26 @@
     "syncNotConfigured": "Chưa cấu hình đồng bộ. Đăng nhập hoặc cấu hình máy chủ tự lưu trữ trước.",
     "internal": "Đã xảy ra lỗi: {{detail}}",
     "invalidLaunchHookUrl": "URL hook khởi chạy không hợp lệ. Sử dụng URL http:// hoặc https:// đầy đủ.",
-    "cookieDbLocked": "Không thể đọc cookie — cơ sở dữ liệu bị khóa. Đóng trình duyệt và thử lại.",
+    "cookieDbLocked": "Không thể đọc cookie: cơ sở dữ liệu bị khóa. Đóng trình duyệt và thử lại.",
     "droppedFileNotAllowed": "Chỉ đọc được tệp được thả vào cửa sổ. Hãy thả lại.",
     "droppedFileTooLarge": "Tệp quá lớn (trên 8 MB).",
     "droppedFileUnreadable": "Không đọc được tệp đã thả.",
     "droppedFileNotText": "Tệp đã thả không phải tệp văn bản.",
-    "cookieDbUnavailable": "Không thể đọc cookie — kho cookie không khả dụng.",
+    "cookieDbUnavailable": "Không thể đọc cookie: kho cookie không khả dụng.",
     "cookieImportBrowserRunning": "Không thể nhập cookie khi trình duyệt đang chạy. Hãy đóng trình duyệt và thử lại.",
     "cookieImportProfileProtected": "Không thể nhập cookie vào hồ sơ được bảo vệ bằng mật khẩu. Hãy gỡ mật khẩu trước.",
     "cookieImportRemoteSession": "Không thể nhập cookie khi một phiên từ xa đang giữ hồ sơ này. Hãy đợi quá trình đồng bộ hoàn tất.",
     "cookieImportNoCookies": "Không tìm thấy cookie nào trong nội dung bạn đã dán.",
     "selfHostedRequiresLogout": "Đăng xuất khỏi tài khoản Donut trước khi cấu hình máy chủ tự lưu trữ.",
-    "fingerprintRequiresPro": "Xem hoặc chỉnh sửa vân tay yêu cầu gói trả phí đang hoạt động. Tính năng bảo vệ được bao gồm trong mọi gói.",
+    "fingerprintRequiresPro": "Xem hoặc chỉnh sửa vân tay yêu cầu gói trả phí đang hoạt động.",
     "proxyNotWorking": "Proxy đã chọn không hoạt động, nên profile chưa được tạo.",
-    "proxyPaymentRequired": "Proxy đã chọn yêu cầu thanh toán (402) — gói đăng ký của nó có thể đã hết hạn — nên profile chưa được tạo.",
+    "proxyPaymentRequired": "Proxy đã chọn yêu cầu thanh toán (402). Gói đăng ký của nó có thể đã hết hạn. Profile chưa được tạo.",
     "vpnNotWorking": "VPN đã chọn không hoạt động, nên profile chưa được tạo.",
-    "camoufoxImportDeprecated": "Việc nhập loại hồ sơ này không còn được hỗ trợ. Vui lòng sử dụng Wayfern thay thế.",
+    "camoufoxImportDeprecated": "Việc nhập loại hồ sơ này không còn được hỗ trợ. Sử dụng Wayfern thay thế.",
     "updateChecksumsUnavailable": "Không thể xác minh bản cập nhật {{version}} vì không thể tải tệp checksum. Bản cập nhật chưa được cài đặt; sẽ thử lại sau.",
-    "updateChecksumMismatch": "Tệp cập nhật đã tải xuống {{file}} không vượt qua kiểm tra checksum và đã bị loại bỏ. Vui lòng thử lại.",
+    "updateChecksumMismatch": "Tệp cập nhật đã tải xuống {{file}} không vượt qua kiểm tra checksum và đã bị loại bỏ. Thử lại.",
     "browserChecksumUnavailable": "Không thể xác minh {{browser}} {{version}} vì không thể tải tệp checksum. Quá trình tải xuống đã dừng; sẽ thử lại sau.",
-    "browserChecksumMismatch": "Kho lưu trữ {{browser}} {{version}} đã tải xuống không vượt qua kiểm tra checksum và đã bị loại bỏ. Vui lòng thử lại.",
+    "browserChecksumMismatch": "Kho lưu trữ {{browser}} {{version}} đã tải xuống không vượt qua kiểm tra checksum và đã bị loại bỏ. Thử lại.",
     "nameCannotBeEmpty": "Tên không được để trống",
     "wayfernVersionNotAvailable": "Phiên bản Wayfern {{requested}} không có sẵn để tải xuống. Phiên bản hiện tại là {{current}}.",
     "profileNameExists": "Hồ sơ có tên \"{{name}}\" đã tồn tại",
@@ -2911,7 +2899,7 @@
     "cookieBotExitCheckFailed": "Lần kiểm tra gần nhất không kết nối được tới proxy hoặc VPN của hồ sơ này. Hãy kiểm tra rồi thử lại.",
     "cookieBotProxyKindUnsupported": "Hồ sơ này dùng proxy {{kind}}, vốn cần thành phần Xray mà máy chủ của chúng tôi không chạy. Cookie Bot chạy trên máy chủ của chúng tôi nên hãy gắn lối ra HTTP, HTTPS, SOCKS hoặc WireGuard.",
     "unknownCode": "Đã xảy ra lỗi: {{code}}",
-    "cookieBotTouchFingerprintUnsupported": "Hồ sơ này khai báo là thiết bị cảm ứng, bot không điều khiển được. Hãy dùng vân tay máy tính để bàn.",
+    "cookieBotTouchFingerprintUnsupported": "Hồ sơ này dùng vân tay của thiết bị cảm ứng, bot không điều khiển được. Hãy dùng vân tay máy tính để bàn.",
     "profileRunningRemotely": "Hồ sơ này đang chạy trên máy từ xa. Hãy dừng phiên từ xa trước.",
     "profileRemoteSyncPending": "Một phiên từ xa vừa kết thúc. Đang chờ tải các thay đổi về trước khi mở hồ sơ này tại đây.",
     "profileDataNotDownloaded": "Các tệp của hồ sơ này chưa được tải về máy tính này. Hãy kiểm tra kết nối đồng bộ rồi thử lại.",
@@ -2943,16 +2931,16 @@
     "importSourceBrowserRunning": "Hãy đóng {{browser}} trước, hoặc chọn vẫn nhập",
     "wayfernFingerprintApplyFailed": "Không thể áp dụng dấu vân tay của hồ sơ này nên trình duyệt chưa được khởi chạy. {{detail}}",
     "wayfernFingerprintGenerationFailed": "Không thể tạo dấu vân tay cho hồ sơ này. {{detail}}",
-    "wayfernGenerationLimitReached": "Đã đạt giới hạn tạm thời về tạo dấu vân tay. Vui lòng thử lại sau.",
+    "wayfernGenerationLimitReached": "Đã đạt giới hạn tạm thời về tạo dấu vân tay. Thử lại sau.",
     "wayfernCrossOsRequiresPlan": "Hồ sơ này chạy dưới dạng {{detail}}, còn máy tính này dùng hệ điều hành khác. Để mở hồ sơ ở đây, bạn cần gói Pro hoặc Team.",
-    "wayfernIdentityRefused": "Trình duyệt không khởi động với danh tính của hồ sơ này nên đã bị đóng. {{detail}}",
+    "wayfernIdentityRefused": "Trình duyệt không mở được hồ sơ này nên đã bị đóng. {{detail}}",
     "wayfernInstanceLimitReached": "Có quá nhiều trình duyệt đang mở so với gói của bạn. Hãy đóng một trình duyệt rồi thử lại.",
     "tooManyBrowsersRunning": "Hãy đóng một cửa sổ trình duyệt để tiếp tục.",
     "wayfernPlanCheckUnavailable": "Hiện không thể kiểm tra gói của bạn. Hãy thử lại sau giây lát.",
     "wayfernCustomFingerprintRequiresPlan": "Gói của bạn không bao gồm dấu vân tay tùy chỉnh.",
-    "wayfernGenerationUnavailable": "Hiện không thể tạo dấu vân tay. Vui lòng thử lại sau.",
-    "profileGenerationLimitReached": "Bạn đã tạo {{limit}} hồ sơ trong giờ qua, đây là giới hạn của gói hiện tại. Hãy đợi khoảng {{minutes}} phút trước khi tạo hồ sơ tiếp theo.",
-    "wayfernBrowserBusy": "Trình duyệt đang bận áp dụng dấu vân tay. Hãy thử lại.",
+    "wayfernGenerationUnavailable": "Hiện không thể tạo dấu vân tay. Thử lại sau.",
+    "profileGenerationLimitReached": "Bạn đã đạt giới hạn hồ sơ mới của gói hiện tại. Hãy đợi khoảng {{minutes}} phút trước khi tạo hồ sơ tiếp theo.",
+    "wayfernBrowserBusy": "Trình duyệt đang bận. Hãy thử lại.",
     "wayfernBrowserExited": "Trình duyệt đã đóng khi đang khởi động. {{detail}}",
     "profileExportFailed": "Không thể xuất hồ sơ này. {{detail}}",
     "profileExportTooLarge": "Hồ sơ này quá lớn để xuất. Hãy xóa bớt dữ liệu duyệt web rồi thử lại.",
@@ -2961,7 +2949,6 @@
     "profileImportUnsafeArchive": "Tệp này cố ghi ra ngoài thư mục hồ sơ nên đã bị từ chối.",
     "recordingAlreadyRunning": "Đã có một bản ghi đang chạy. Hãy dừng nó trước khi bắt đầu bản mới.",
     "profileNotRunning": "Trình duyệt của hồ sơ này chưa chạy. Hãy khởi động nó trước.",
-    "wayfern152Required": "Ghi lại cần Wayfern 152 trở lên. Hãy cập nhật trình duyệt cho hồ sơ này.",
     "recordingFailed": "Không thể bắt đầu ghi. {{detail}}",
     "mcpRemoteRequiresSignIn": "Đăng nhập tài khoản Donut trước khi bật điều khiển từ xa.",
     "mcpRemoteUnauthorized": "Donut cloud đã từ chối thông tin xác thực của thiết bị này. Hãy đăng xuất rồi đăng nhập lại.",
@@ -2975,11 +2962,11 @@
     "toolIsLocalOnly": "Thao tác này cần một tệp trên máy tính này nên không thể thực hiện từ xa.",
     "typingTooLong": "Văn bản đó sẽ mất khoảng {{seconds}} giây để gõ, trong khi mỗi yêu cầu chỉ được tối đa {{limit}} giây. Hãy gửi thành nhiều phần nhỏ hơn.",
     "proxyTlsHandshakeFailed": "Không thể thiết lập kết nối TLS tới {{proxy}}. Có thể proxy không kết thúc TLS ở cổng này, hoặc chứng chỉ không hợp lệ cho tên máy chủ này.",
-    "remoteNoCapacityPlatform": "Hiện không có máy {{platform}} nào rảnh. Vui lòng thử lại sau một phút.",
+    "remoteNoCapacityPlatform": "Hiện không có máy {{platform}} nào rảnh. Thử lại sau một phút.",
     "remoteNotConfigured": "Bản triển khai này chưa thiết lập thực thi từ xa.",
-    "remoteLaunchRefused": "Máy chủ từ xa đã từ chối bắt đầu phiên này. Vui lòng thử lại.",
+    "remoteLaunchRefused": "Máy chủ từ xa đã từ chối bắt đầu phiên này. Thử lại.",
     "remoteLaunchRefusedDetail": "Máy chủ từ xa đã từ chối bắt đầu phiên này: {{detail}}",
-    "remoteFleetUnreachable": "Cụm máy từ xa không phản hồi. Vui lòng thử lại sau một phút.",
+    "remoteFleetUnreachable": "Cụm máy từ xa không phản hồi. Thử lại sau một phút.",
     "remoteConcurrencyLimit": "Tài khoản này đã chạy {{live}} trong {{limit}} phiên từ xa. Hãy dừng một phiên và thử lại.",
     "remoteSessionNotDrivable": "Phiên từ xa này chưa sẵn sàng để điều khiển. Hãy đợi đến khi phiên hoạt động.",
     "remotePlatformUnsupported": "Phiên từ xa chỉ chạy trên máy chủ macOS, Windows hoặc Linux. Nền tảng của hồ sơ này là {{platform}}.",
@@ -3170,7 +3157,7 @@
     "proxyUpstreamUnreachable": "Không thể kết nối tới proxy.",
     "proxyUpstreamTimeout": "Proxy không phản hồi.",
     "proxyAuthFailed": "Proxy đã từ chối tên người dùng hoặc mật khẩu.",
-    "vpnUnreachable": "Máy chủ VPN không phản hồi.",
+    "vpnUnreachable": "Máy chủ VPN không phản hồi. Nếu mạng của bạn chặn WireGuard, hãy yêu cầu nhà cung cấp VPN cấu hình AmneziaWG.",
     "entityInUse": "Đang được {{count}} hồ sơ sử dụng. Hãy chuyển chúng sang proxy hoặc VPN khác trước.",
     "syncPasswordBlocksRemoteRun": "Mật khẩu mã hóa đồng bộ mã hóa các cài đặt đã đồng bộ của hồ sơ này, và máy chủ từ xa không thể giải mã chúng. Để chạy từ xa, hãy xóa mật khẩu trong cài đặt Mã hóa đồng bộ.",
     "templateEngineUnsupported": "Mẫu chỉ định một engine mà ứng dụng này không có.",
@@ -3181,7 +3168,7 @@
     "browserUpdateFailed": "Không thể hoàn tất cập nhật trình duyệt: {{detail}}",
     "browserVersionsUnavailable": "Không thể lấy danh sách phiên bản trình duyệt: {{detail}}",
     "browserVersionsRefreshFailed": "Không thể làm mới danh sách phiên bản trình duyệt: {{detail}}",
-    "browserDownloadFailed": "Không thể tải trình duyệt: {{detail}}",
+    "browserDownloadFailed": "Tải xuống thất bại. Hãy kiểm tra kết nối rồi thử lại.",
     "browserLaunchFailed": "Không thể khởi động trình duyệt: {{detail}}",
     "browserOpenUrlFailed": "Không thể mở liên kết trong trình duyệt: {{detail}}",
     "browserStopFailed": "Không thể dừng trình duyệt: {{detail}}",
@@ -3252,7 +3239,76 @@
     "proxyGeneratorPoolExhausted": "Trình tạo proxy đã hết cổng trống. Hãy báo quản trị viên của nó.",
     "proxyGeneratorRateLimited": "Quá nhiều yêu cầu tới trình tạo proxy. Hãy đợi một phút rồi thử lại.",
     "proxyGeneratorUnavailable": "Không kết nối được trình tạo proxy: {{detail}}",
-    "proxyGeneratorRejected": "Trình tạo proxy đã từ chối yêu cầu: {{detail}}"
+    "proxyGeneratorRejected": "Trình tạo proxy đã từ chối yêu cầu: {{detail}}",
+    "portableUpdateFailed": "Owl không thể thay thế các tệp trong thư mục di động và giữ phiên bản hiện tại. Hãy đóng các chương trình đang dùng tệp trong thư mục đó, rồi khởi động lại lần nữa.",
+    "cloudBrowserUpdating": "Trình duyệt đám mây đang cập nhật lên phiên bản Wayfern của bạn. Hãy thử lại sau vài phút.",
+    "cookieBotCustomDnsUnsupported": "Hồ sơ này dùng danh sách DNS tùy chỉnh, chỉ có trên máy tính này. Cookie Bot chạy trên máy chủ của chúng tôi, nên hãy chọn một mức danh sách chặn có sẵn hoặc không chặn.",
+    "wayfernCrossOsPrimaryDevice": "Hồ sơ này chạy dưới dạng {{detail}}. Hồ sơ cho hệ điều hành khác chỉ chạy trên thiết bị chính của bạn. Hãy đăng xuất Owl trên các máy tính khác, rồi thử lại.",
+    "wayfernScreenNotOffered": "Kích thước màn hình đó không khả dụng. Hãy chọn kích thước khác hoặc Bất kỳ.",
+    "wayfernScreenNotFound": "Không thể tạo hồ sơ với kích thước màn hình đó. Hãy thử lại hoặc chọn Bất kỳ.",
+    "wayfernScreenOptionsFailed": "Không thể đọc kích thước màn hình. {{detail}}",
+    "browserUpdateRequired": "Hãy cập nhật trình duyệt để khởi chạy hồ sơ này.",
+    "bypassRuleInvalid": "\"{{rule}}\" không phải là quy tắc bỏ qua hợp lệ. Hãy dùng một tên miền, một địa chỉ IP, một dải như 10.0.0.0/8 hoặc một biểu thức chính quy.",
+    "agentNotEntitled": "Tác tử không khả dụng cho tài khoản này.",
+    "noCredits": "Tác tử đã hết tín dụng.",
+    "agentPlanRequired": "Tín dụng tác tử đi kèm gói trả phí.",
+    "taskBudget": "Tác vụ đã chạm giới hạn tín dụng.",
+    "agentUnsupported": "Phiên bản trình duyệt này không chạy được tác tử. Hãy cập nhật Wayfern.",
+    "agentBusy": "Hồ sơ này đang chạy một tác vụ.",
+    "agentTokenRequired": "Tác tử không đăng nhập được. Hãy thử lại.",
+    "agentEngineFailed": "Tác tử không làm được việc đó.",
+    "agentTaskEnded": "Tác vụ này đã kết thúc.",
+    "agentEngineRestarted": "Tác tử đã dừng bất ngờ. Hãy gửi lại tin nhắn của bạn.",
+    "agentApprovalClosed": "Câu hỏi này không còn mở.",
+    "agentBrowserUnreachable": "Trình duyệt của hồ sơ không phản hồi.",
+    "agentBrowserClosed": "Trình duyệt đã đóng trước khi tác vụ xong.",
+    "agentTaskSilent": "Tác nhân không gửi gì trong 15 phút nên tác vụ đã kết thúc.",
+    "agentPromptEmpty": "Hãy viết một tác vụ trước.",
+    "agentStartUrlInvalid": "Trang bắt đầu phải là địa chỉ http hoặc https.",
+    "agentRoutineInvalid": "Quy trình không hợp lệ. Hãy kiểm tra các trường.",
+    "agentRoutineNotFound": "Quy trình đó không còn nữa.",
+    "agentNoProfiles": "Chọn ít nhất một hồ sơ.",
+    "agentTooManyProfiles": "Quá nhiều hồ sơ. Giới hạn là {{max}}.",
+    "agentTaskNotFound": "Tác vụ đó không còn chạy.",
+    "agentBatchNotFound": "Lần chạy đó không còn trong danh sách.",
+    "agentActionInvalid": "Tác tử không biết hành động đó.",
+    "siteStorageNotFound": "Dữ liệu trang này không còn trong hồ sơ.",
+    "siteStorageUnsafePath": "Dữ liệu trang này trỏ ra ngoài thư mục hồ sơ, nên Owl không thay đổi nó.",
+    "siteStorageIoFailed": "Owl không thể thay đổi dữ liệu trang: {{detail}}",
+    "agentChatNotFound": "Cuộc trò chuyện này không còn nữa.",
+    "profileLeaseHeld": "Hồ sơ này đang mở trên {{device}}. Hồ sơ sẽ trống lúc {{time}} hoặc khi thiết bị đó đóng nó.",
+    "profileStillSyncing": "Hồ sơ này vẫn đang đồng bộ. Hãy thử lại sau ít phút.",
+    "launchCancelled": "Đã hủy khởi chạy.",
+    "extensionUpdateCheckFailed": "Không thể kiểm tra cập nhật trên Chrome Web Store.",
+    "extensionNotFromStore": "Tiện ích này không đến từ Chrome Web Store.",
+    "extensionUpdateNeedsConsent": "Phiên bản mới yêu cầu thêm quyền: {{permissions}}",
+    "bookmarksFileInvalid": "Owl không đọc được dấu trang từ tệp này. Hãy dùng tệp Bookmarks của Chrome hoặc tệp HTML đã xuất.",
+    "previewsNotEntitled": "Xem trước trực tiếp cần gói Pro trở lên.",
+    "agentRoutineLimit": "Bạn đã có số quy trình tối đa. Xóa một quy trình để thêm quy trình mới.",
+    "agentScheduleTooOften": "Một quy trình chỉ có thể chạy tối đa 5 phút một lần.",
+    "desktopOffline": "Owl không mở vào thời điểm đã lên lịch.",
+    "desktopRefused": "Owl không thể bắt đầu lần chạy này.",
+    "runLost": "Donut đã ngừng báo cáo về lần chạy này.",
+    "agentColumnDuplicate": "Mỗi cột cần một tên riêng.",
+    "agentExportFailed": "Không lưu được tệp.",
+    "agentSettingsNotSaved": "Tác vụ chưa bắt đầu: không lưu được giới hạn của nó.",
+    "agentMemoryUnreadable": "Không đọc được ghi chú của tác tử cho hồ sơ này.",
+    "agentNoteNotFound": "Ghi chú đó không còn nữa.",
+    "agentPlaybookInvalid": "Kiểm tra tên, chỉ dẫn và các trang của hướng dẫn.",
+    "agentPlaybookReadOnly": "Chỉ tác giả hoặc quản trị viên nhóm mới sửa được hướng dẫn này.",
+    "agentPlaybookNotFound": "Hướng dẫn đó không còn nữa.",
+    "agentPlaybookLimit": "Bạn đã đạt số hướng dẫn tối đa.",
+    "agentPlaybookSiteInvalid": "Trang phải là một tên miền, như shop.example.com.",
+    "agentSubscriptionInvalid": "Kiểm tra địa chỉ và sự kiện.",
+    "agentSubscriptionUrlInvalid": "Dùng một địa chỉ https.",
+    "agentSubscriptionNotFound": "Nơi nhận đó không còn nữa.",
+    "agentSubscriptionLimit": "Bạn đã đạt số nơi nhận tối đa.",
+    "agentIntegrationsNotEntitled": "Webhook và gửi kết quả chưa bật cho tài khoản này.",
+    "agentFieldInvalid": "Có một trường không hợp lệ.",
+    "agentHookNotFound": "Quy trình này không có webhook.",
+    "agentHookBusy": "Có quá nhiều lệnh gọi webhook đang chờ quy trình này.",
+    "agentRoutineDisabled": "Quy trình đang tắt.",
+    "agentActionCap": "Đã đạt giới hạn thao tác hằng ngày."
   },
   "rail": {
     "profiles": "Profile",
@@ -3273,13 +3329,15 @@
       "tips": "Mẹo",
       "tipsHint": "Hướng dẫn tính năng",
       "feedback": "Gửi phản hồi",
-      "feedbackHint": "Báo lỗi hoặc chia sẻ ý tưởng"
+      "feedbackHint": "Báo lỗi hoặc chia sẻ ý tưởng",
+      "previews": "Xem trước trực tiếp",
+      "previewsHint": "Mọi profile đang chạy trong một màn hình"
     },
     "network": "Mạng",
     "integrations": "Tích hợp",
     "account": "Tài khoản",
     "cookieBot": "Cookie Bot",
-    "cookieBotRunning": "Cookie Bot — đang chạy",
+    "cookieBotRunning": "Cookie Bot: đang chạy",
     "agent": "Tác nhân",
     "agentWaiting": "Tác nhân, yêu cầu đang chờ: {{count}}",
     "brand": "Owl",
@@ -3300,11 +3358,12 @@
     "trash": "Thùng rác",
     "agent": "Tác nhân",
     "workspace": "Máy chủ Owl",
-    "cloudflare": "Cloudflare"
+    "cloudflare": "Cloudflare",
+    "previews": "Xem trước trực tiếp"
   },
   "encryption": {
     "required": {
-      "title": "Đồng bộ tạm dừng — cần mật khẩu",
+      "title": "Đồng bộ tạm dừng: cần mật khẩu",
       "description": "Dữ liệu mã hóa đã được tải xuống nhưng chưa đặt mật khẩu E2E trên thiết bị này. Mở Cài đặt → Mã hóa và nhập mật khẩu để tiếp tục đồng bộ.",
       "openSettings": "Mở cài đặt"
     },
@@ -3330,17 +3389,15 @@
     "loggedOut": "Đã đăng xuất",
     "signedOut": "Đã đăng xuất",
     "signedOutDescription": "Đăng nhập để bật đồng bộ đám mây, profile mã hóa và tính năng nhóm.",
-    "plan": "Gói: {{plan}} · {{period}}",
+    "plan": "Gói {{plan}} · {{period}}",
     "teamSeat": "Ghế {{role}} trong {{team}}",
     "teamSeatUnnamed": "Ghế {{role}} trong một nhóm",
     "refresh": "Làm mới",
     "logout": "Đăng xuất",
     "signIn": "Đăng nhập",
     "fields": {
-      "plan": "Gói",
       "status": "Trạng thái",
       "teamRole": "Vai trò nhóm",
-      "period": "Chu kỳ thanh toán",
       "device": "Thiết bị"
     },
     "tabs": {
@@ -3374,10 +3431,40 @@
       "removed": "Đã gỡ máy chủ đồng bộ.",
       "switched": "Đang đồng bộ với {{server}}.",
       "tokenServer": "{{host}} (token đồng bộ)"
+    },
+    "planOnly": "Gói {{plan}}",
+    "plans": {
+      "free": "Miễn phí",
+      "solo": "Solo",
+      "pro": "Pro",
+      "team": "Team",
+      "enterprise": "Enterprise"
+    },
+    "periods": {
+      "monthly": "Hằng tháng",
+      "yearly": "Hằng năm"
+    },
+    "statuses": {
+      "active": "Đang hoạt động",
+      "trialing": "Dùng thử",
+      "past_due": "Quá hạn thanh toán",
+      "unpaid": "Chưa thanh toán",
+      "canceled": "Đã hủy",
+      "incomplete": "Chưa hoàn tất",
+      "incomplete_expired": "Đã hết hạn",
+      "paused": "Tạm dừng"
+    },
+    "seePlans": "Xem các gói",
+    "manageSubscription": "Quản lý gói đăng ký",
+    "hoursLeftOf": "Còn {{left}} giờ trên {{total}} giờ",
+    "benefits": {
+      "sync": "Đồng bộ hồ sơ, proxy và nhóm giữa các thiết bị",
+      "backup": "Lưu bản sao mã hóa của hồ sơ trên đám mây",
+      "team": "Chia sẻ hồ sơ với nhóm",
+      "remote": "Chạy hồ sơ trên đám mây và giữ cookie bằng Cookie Bot"
     }
   },
   "shortcutsPage": {
-    "title": "Phím tắt",
     "description": "Tăng tốc quy trình làm việc với các phím tắt này.",
     "paletteHint": "Tìm mọi trang, profile và hành động.",
     "holdHint": "Giữ các phím này để xem phím tắt nào dùng chúng.",
@@ -3387,7 +3474,9 @@
       "run": "Chạy lệnh đã chọn",
       "back": "Quay lại khi ô tìm kiếm trống",
       "close": "Đóng bảng lệnh"
-    }
+    },
+    "reorderTab": "Di chuyển thẻ nhóm đang chọn",
+    "reorderRow": "Di chuyển hàng đang chọn"
   },
   "commandPalette": {
     "placeholder": "Nhập lệnh hoặc tìm kiếm...",
@@ -3396,14 +3485,17 @@
       "profiles": "Profile",
       "actions": "Hành động",
       "profileGroups": "Nhóm profile",
-      "recent": "Gần đây"
+      "recent": "Gần đây",
+      "pinned": "Đã ghim"
     },
     "actions": {
       "launchProfile": "Khởi chạy {{name}}",
       "stopProfile": "Dừng {{name}}",
-      "profileInfo": "Thông tin — {{name}}",
+      "profileInfo": "Thông tin: {{name}}",
       "createProfile": "Tạo hồ sơ",
-      "about": "Giới thiệu về Owl"
+      "about": "Giới thiệu về Owl",
+      "agentChat": "Trò chuyện mới với tác tử",
+      "showWindow": "Hiện cửa sổ của {{name}}"
     },
     "pages": {
       "launch": {
@@ -3429,6 +3521,12 @@
         "title": "Nhóm",
         "placeholder": "Tìm nhóm...",
         "empty": "Chưa có nhóm nào."
+      },
+      "window": {
+        "entry": "Hiện cửa sổ…",
+        "title": "Hiện cửa sổ",
+        "placeholder": "Tìm profile đang chạy...",
+        "empty": "Không có profile nào đang chạy."
       }
     },
     "emptyFor": "Không có kết quả cho “{{query}}”.",
@@ -3467,7 +3565,12 @@
       "newProfile": "mới thêm tạo profile trình duyệt",
       "stopAllRunning": "dừng tất cả đang chạy đóng thoát",
       "focusSearch": "tìm kiếm lọc",
-      "goBack": "quay lại escape trang chủ"
+      "goBack": "quay lại escape trang chủ",
+      "agentChat": "tác tử trò chuyện hỏi trợ lý ai hội thoại nhiệm vụ",
+      "window": "cửa sổ hiện chuyển lên trước",
+      "zoomIn": "phóng to lớn hơn cỡ thu phóng",
+      "zoomOut": "thu nhỏ nhỏ hơn cỡ thu phóng",
+      "zoomReset": "thu phóng đặt lại mặc định cỡ 100"
     },
     "listLabel": "Lệnh"
   },
@@ -3491,7 +3594,10 @@
     "newProfile": "Profile mới",
     "stopAllRunning": "Dừng tất cả profile đang chạy",
     "focusSearch": "Tìm profile",
-    "goBack": "Quay lại Profile"
+    "goBack": "Quay lại Profile",
+    "zoomIn": "Giao diện lớn hơn",
+    "zoomOut": "Giao diện nhỏ hơn",
+    "zoomReset": "Cỡ giao diện mặc định"
   },
   "closeConfirm": {
     "title": "Đóng Owl?",
@@ -3506,25 +3612,16 @@
   "onboarding": {
     "steps": {
       "createProfile": {
-        "title": "Tạo hồ sơ đầu tiên của bạn",
         "content": "Nhấn vào đây để tạo hồ sơ đầu tiên của bạn. Hồ sơ sẽ mở trong Camoufox, trình duyệt Firefox chống phát hiện đi kèm Owl."
-      },
-      "dnsBlocking": {
-        "title": "Chặn DNS",
-        "content": "Dùng menu thả xuống này để đặt mức danh sách chặn DNS cho hồ sơ — nó chặn quảng cáo, trình theo dõi và phần mềm độc hại ở cấp mạng. Mức cao hơn chặn nhiều hơn."
       }
     },
-    "buttons": {
-      "skip": "Bỏ qua",
-      "finish": "Hoàn tất"
-    },
     "thankYou": {
-      "title": "Cảm ơn bạn đã chọn Owl",
-      "body": "Hy vọng nó giúp việc duyệt web của bạn riêng tư hơn — mỗi danh tính được giữ riêng, và không có gì rời khỏi máy của bạn. Chúc bạn duyệt web vui vẻ.",
-      "cta": "Bắt đầu duyệt web"
+      "title": "Cảm ơn bạn đã chọn Owl"
     },
-    "stepOf": "Bước {{current}}/{{total}}",
-    "progress": "Tiến độ hướng dẫn"
+    "launch": {
+      "title": "Mở hồ sơ của bạn",
+      "content": "Khởi chạy sẽ mở hồ sơ này trong trình duyệt riêng của nó."
+    }
   },
   "welcome": {
     "title": "Chào mừng đến với Owl",
@@ -3534,40 +3631,11 @@
     "permissions": {
       "title": "Cho phép micro & camera",
       "desc": "Cấp quyền truy cập để các trang cần micro hoặc camera hoạt động bên trong các hồ sơ trình duyệt của bạn. macOS chỉ hỏi một lần; mỗi trang vẫn hỏi riêng bạn.",
-      "skip": "Để sau",
       "grant": "Cho phép truy cập",
       "requesting": "Đang yêu cầu…"
     },
     "ready": {
-      "title": "Đang thiết lập",
-      "descDownloading": "Đang tải trình duyệt đầu tiên của bạn (Camoufox). Quá trình thiết lập một lần này chạy ngầm — vui lòng chờ.",
-      "descReady": "Trình duyệt của bạn đã sẵn sàng. Hãy tạo hồ sơ đầu tiên của bạn.",
-      "cta": "Tạo hồ sơ đầu tiên của tôi",
-      "downloading": "Đang tải xuống…",
-      "extracting": "Đang giải nén…",
-      "stats": "{{downloaded}} trên {{total}}",
-      "speed": "{{speed}}/giây",
-      "timeLeft": "còn {{time}}",
-      "descExtracting": "Đang giải nén trình duyệt của bạn. Quá trình thiết lập một lần này chạy ngầm — vui lòng chờ.",
-      "almostFinished": "Sắp hoàn tất…",
-      "errorTitle": "Thiết lập thất bại",
-      "errorDownload": "Không thể tải {{browser}}. Kiểm tra kết nối và thử lại.",
-      "errorExtraction": "Không thể giải nén {{browser}}. Vui lòng thử lại.",
-      "errorGeneric": "Đã xảy ra lỗi khi thiết lập {{browser}}. Vui lòng thử lại.",
-      "retry": "Thử lại"
-    },
-    "features": {
-      "title": "Tính năng",
-      "items": {
-        "setDefault": "Đặt làm trình duyệt mặc định",
-        "proxy": "Hỗ trợ Proxy (HTTP/SOCKS5)",
-        "vpn": "Hỗ trợ VPN (WireGuard)",
-        "profiles": "Hồ sơ cục bộ không giới hạn",
-        "api": "API quản lý hồ sơ",
-        "openSource": "Mã nguồn mở",
-        "groups": "Nhóm hồ sơ",
-        "cookies": "Nhập & xuất cookie"
-      }
+      "descDownloading": "Đang tải trình duyệt đầu tiên của bạn (Camoufox). Quá trình thiết lập một lần này chạy ngầm — vui lòng chờ."
     },
     "license": {
       "title": "Cấp phép",
@@ -3576,24 +3644,23 @@
       "personalTitle": "Sử dụng cá nhân",
       "personalDesc": "Miễn phí vĩnh viễn.",
       "commercialTitle": "Sử dụng thương mại",
-      "trialBadge": "2 tuần miễn phí",
       "commercialDesc": "Miễn phí dùng thử 2 tuần. Sau đó, gói trả phí giúp dự án được duy trì và phát triển."
     },
     "progress": "Tiến độ thiết lập"
   },
   "wayfernBlocked": {
-    "title": "Tự động hóa trình duyệt đã tạm dừng",
-    "description": "Tự động hóa trình duyệt chỉ chạy trên một thiết bị tại một thời điểm và một thiết bị khác đang đăng nhập hiện đang sử dụng nó. Hãy đăng xuất trên thiết bị đó, rồi khởi chạy lại cấu hình."
+    "title": "Không phải thiết bị chính",
+    "description": "Tự động hóa trình duyệt và hồ sơ cho hệ điều hành khác chỉ chạy trên thiết bị chính của bạn. Hãy đăng xuất Owl trên các máy tính khác, rồi thử lại."
   },
   "profileGenerationLimit": {
-    "title": "Đã đạt giới hạn hồ sơ mỗi giờ",
-    "description": "Bạn đã đạt giới hạn hồ sơ mới mỗi giờ của gói hiện tại. Việc tạo sẽ tiếp tục khi thời gian trôi qua, tài khoản của bạn không bị khóa."
+    "title": "Đã đạt giới hạn hồ sơ",
+    "description": "Bạn đã đạt giới hạn hồ sơ mới của gói hiện tại. Bạn sẽ sớm tạo được hồ sơ trở lại. Tài khoản của bạn không bị khóa."
   },
   "wayfernConfigDialog": {
     "titleView": "Xem cài đặt vân tay - {{name}} ({{browser}})",
     "titleConfigure": "Cấu hình cài đặt vân tay - {{name}} ({{browser}})",
     "invalidFingerprint": "Cấu hình vân tay không hợp lệ",
-    "invalidFingerprintDescription": "Cấu hình vân tay chứa JSON không hợp lệ. Vui lòng kiểm tra cài đặt nâng cao.",
+    "invalidFingerprintDescription": "Cấu hình vân tay chứa JSON không hợp lệ. Kiểm tra cài đặt nâng cao.",
     "saveFailed": "Lưu cấu hình thất bại"
   },
   "cookieCopy": {
@@ -3632,9 +3699,6 @@
     },
     "diagnostics": {
       "title": "Chẩn đoán",
-      "version": "Phiên bản",
-      "channel": "Kênh",
-      "system": "Hệ thống",
       "yes": "Có",
       "no": "Không",
       "notInstalled": "Chưa cài đặt",
@@ -3666,7 +3730,7 @@
   "consistencyWarning": {
     "timezoneDetail": "Nút thoát nằm ở {{exit}} nhưng vân tay báo là {{fingerprint}}.",
     "languageDetail": "Quốc gia thoát là {{country}} nhưng ngôn ngữ của vân tay là {{fingerprint}}.",
-    "explainer": "Múi giờ hoặc ngôn ngữ không khớp với IP thoát là một tín hiệu chống bot rất mạnh, dù thiết bị thật của bạn không bao giờ bị lộ. Hãy căn chỉnh vân tay theo vị trí proxy để giảm bị đối xử khắt khe.",
+    "explainer": "Múi giờ hoặc ngôn ngữ không khớp với IP thoát là một tín hiệu chống bot rất mạnh. Hãy căn chỉnh vân tay theo vị trí proxy để giảm bị đối xử khắt khe.",
     "matchToProxy": "Khớp vân tay với proxy",
     "matching": "Đang khớp…",
     "matchSuccess": "Đã cập nhật vân tay để khớp với proxy. Khởi động lại hồ sơ để áp dụng.",
@@ -3986,7 +4050,8 @@
       "profileNotSynced": "Bản sao trên đám mây chưa đầy đủ, hãy đồng bộ xong hồ sơ từ máy tính",
       "profileOsMismatch": "Hồ sơ đến từ hệ điều hành khác với máy chủ đã chạy nó",
       "cancelledByUser": "Đã dừng thủ công",
-      "unknown": "Lý do không xác định ({{code}})"
+      "unknown": "Lý do không xác định ({{code}})",
+      "cloudBrowserUpdating": "Trình duyệt đám mây đang cập nhật lên phiên bản Wayfern của bạn"
     },
     "exitCheck": {
       "failed": "Lần kiểm tra gần nhất ({{time}}) không kết nối được tới proxy hoặc VPN. Hãy kiểm tra lại.",
@@ -4032,21 +4097,23 @@
     "dontWarnExtensions": "Không cảnh báo lại về các tiện ích này",
     "applyToRemaining": "Áp dụng lựa chọn này cho các hồ sơ còn lại",
     "cancelledSummary": "Đã hủy {{cancelled}} trên {{total}} lượt khởi chạy",
-    "vpnExtensionEntry": " {{version}} — {{capability}}, {{source}}",
-    "vpnExtensionEntryNoVersion": " — {{capability}}, {{source}}",
+    "vpnExtensionEntry": " {{version}}: {{capability}}, {{source}}",
+    "vpnExtensionEntryNoVersion": ": {{capability}}, {{source}}",
     "scanIncompleteMissing": "Hồ sơ này chưa từng được khởi chạy nên chỉ có thể kiểm tra các tiện ích do Owl quản lý.",
     "exitUnverifiedTimezone": "Vân tay của hồ sơ này không khai báo múi giờ nào nên việc kiểm tra điểm ra không thể xác minh. Khởi chạy không bị chặn, nhưng cũng không có gì được so sánh.",
     "exitUnverifiedLanguage": "Ngôn ngữ vân tay của hồ sơ này không thể so sánh với quốc gia thoát, nên kiểm tra đó là chưa xác minh chứ không phải đã đạt.",
     "routeProxyHeading": "Proxy không phản hồi",
     "routeVpnHeading": "VPN không phản hồi",
-    "routeExplainer": "Trang có thể không tải được. Hãy kiểm tra proxy hoặc VPN, hoặc vẫn khởi chạy."
+    "routeExplainer": "Trang có thể không tải được. Hãy kiểm tra proxy hoặc VPN, hoặc vẫn khởi chạy.",
+    "routeMissingHeading": "Không có proxy hoặc VPN",
+    "routeMissingBody": "Các trang web thấy địa chỉ IP thật của bạn."
   },
   "profileMotion": {
     "inspectorSections": "Các mục hồ sơ",
     "dragHandle": "Chuyển {{name}} vào nhóm",
-    "dragHint": "Kéo vào nhóm hoặc nhấp để chọn. Nhấn Escape để hủy.",
+    "dragHint": "Kéo vào nhóm hoặc giữa các hàng, hoặc nhấp để chọn nhóm. Nhấn Escape để hủy.",
     "dragSelection": "Hồ sơ đã chọn: {{count}}",
-    "dragPickedUp": "Đang chuyển lựa chọn ({{count}}). Thả vào nhóm hoặc nhấn Escape để hủy.",
+    "dragPickedUp": "Đang chuyển lựa chọn ({{count}}). Thả vào nhóm hoặc giữa các hàng, hoặc nhấn Escape để hủy.",
     "dragTarget": "Chuyển vào {{group}}",
     "dragUnavailable": "Hiện không thể chuyển các hồ sơ này.",
     "dragCancelled": "Đã hủy di chuyển.",
@@ -4073,35 +4140,10 @@
     "starting": "Đang khởi chạy hồ sơ và kết nối bộ đồng bộ…",
     "startError": "Không thể khởi động bộ đồng bộ. Lựa chọn của bạn vẫn được giữ. Hãy kiểm tra hồ sơ và thử lại."
   },
-  "isolationDemo": {
-    "title": "Một thay đổi. Một hồ sơ.",
-    "description": "Thử các hồ sơ mẫu này. Không thao tác nào ở đây thay đổi hồ sơ thật của bạn.",
-    "research": "Nghiên cứu",
-    "shopping": "Mua sắm",
-    "cookies": "Cookie phiên",
-    "noCookie": "Không có cookie phiên",
-    "savedCookie": "Đã lưu cookie phiên",
-    "route": "Tuyến",
-    "direct": "Trực tiếp",
-    "proxy": "Proxy mẫu",
-    "signIn": "Đăng nhập",
-    "signOut": "Đăng xuất",
-    "switchRoute": "Đổi tuyến",
-    "reset": "Đặt lại ví dụ",
-    "hint": "Chọn một hồ sơ rồi thay đổi cookie hoặc tuyến của hồ sơ đó.",
-    "changed": "{{name}} đã thay đổi. Hồ sơ còn lại vẫn giữ cookie và tuyến riêng.",
-    "resetDone": "Đã đặt lại cả hai ví dụ.",
-    "device": "Thiết bị",
-    "site": "Trang web"
-  },
   "appFeedback": {
     "saveFailed": "Không thể lưu cài đặt",
     "searchSettings": "Tìm cài đặt…",
-    "pendingChanges": "Thay đổi chưa lưu: {{count}}",
-    "reviewChanges": "Xem thay đổi",
-    "noChanges": "Không có thay đổi chưa lưu",
     "discardChanges": "Hủy thay đổi",
-    "appliesImmediately": "Các thao tác trong phần này có hiệu lực ngay.",
     "searchShortcuts": "Tìm phím tắt…",
     "requestedSchedule": "Các thanh thể hiện thời lượng tối đa đã yêu cầu theo múi giờ. Lịch trùng có chung ngày trong tuần; lần chạy thực tế có thể khác.",
     "overlappingBookings": "Lịch trùng: {{count}}",
@@ -4139,7 +4181,8 @@
       "starting": "Đang khởi động trình duyệt",
       "running": "Trình duyệt đang chạy",
       "failed": "Khởi chạy thất bại",
-      "stopped": "Lần khởi chạy trước đã hoàn tất; trình duyệt đã dừng"
+      "stopped": "Lần khởi chạy trước đã hoàn tất; trình duyệt đã dừng",
+      "cancelled": "Đã hủy khởi chạy"
     },
     "checking": "Đang kiểm tra…",
     "testConnection": "Kiểm tra kết nối",
@@ -4230,7 +4273,6 @@
     "deletedMany_other": "Đã xóa {{count}} mục"
   },
   "agent": {
-    "description": "Xem tác nhân AI của bạn làm gì trong Donut, trả lời câu hỏi của nó và can thiệp khi một trang cần đến bạn.",
     "tabs": {
       "conversation": "Hội thoại",
       "profiles": "Hồ sơ",
@@ -4248,7 +4290,6 @@
       "notePlaceholder": "Ví dụ: Tôi đang đổi proxy. Hãy chờ đến khi tôi tiếp tục.",
       "explain": "Khi tạm dừng, tác nhân vẫn có thể đọc ghi chú và đặt câu hỏi cho bạn.",
       "confirm": "Tạm dừng tác nhân",
-      "banner": "Tác nhân đã tạm dừng từ {{time}}.",
       "bannerNote": "Ghi chú của bạn: {{note}}",
       "resume": "Tiếp tục",
       "pausedToast": "Đã tạm dừng tác nhân",
@@ -4272,11 +4313,9 @@
       "starterCopied": "Đã sao chép hướng dẫn"
     },
     "request": {
-      "needsYou": "Cần bạn",
       "waitingCount": "Yêu cầu đang chờ bạn: {{count}}",
       "questionTitle": "{{agent}} hỏi",
       "helpTitle": "{{agent}} cần người thật",
-      "choices": "Câu trả lời gợi ý",
       "answerLabel": "Câu trả lời của bạn",
       "answerPlaceholder": "Nhập câu trả lời",
       "send": "Gửi"
@@ -4325,7 +4364,8 @@
       "joined": "{{agent}} đã tham gia",
       "left": "{{agent}} đã rời đi",
       "feedbackSent": "đã gửi phản hồi cho đội ngũ Donut",
-      "feedbackLogs": "Đã đính kèm nhật ký"
+      "feedbackLogs": "Đã đính kèm nhật ký",
+      "feedbackAnonymous": "Đã gửi ẩn danh nên đội ngũ Donut không thể trả lời. Để nhận câu trả lời, hãy gửi phản hồi từ menu Thêm."
     },
     "composer": {
       "label": "Ghi chú cho tác nhân",
@@ -4412,7 +4452,8 @@
         "scroll": "Cuộn",
         "sleep": "Chờ",
         "type": "Gõ",
-        "waitFor": "Chờ phần tử"
+        "waitFor": "Chờ phần tử",
+        "hold": "Nhấn giữ"
       },
       "fields": {
         "attribute": "Thuộc tính (tùy chọn)",
@@ -4507,6 +4548,522 @@
         "testFailed": "Thông báo thử thất bại (trạng thái webhook {{status}}).",
         "secretRotated": "Đã tạo khóa ký mới."
       }
+    },
+    "credits": {
+      "unlimited": "Tín dụng không giới hạn",
+      "detail": "Đã dùng {{used}} / {{total}} tín dụng trong kỳ này",
+      "left": "Còn {{n}} tín dụng",
+      "meter": "Tín dụng còn lại trong kỳ này"
+    },
+    "tasks": {
+      "status": {
+        "queued": "Đang chờ",
+        "launching": "Đang khởi động",
+        "running": "Đang làm",
+        "paused": "Tạm dừng",
+        "needs_approval": "Cần bạn",
+        "done": "Xong",
+        "failed": "Thất bại",
+        "stopped": "Đã dừng",
+        "no_credits": "Hết tín dụng",
+        "budget": "Đã chạm giới hạn tín dụng",
+        "missed": "Bị lỡ",
+        "unknown": "Không rõ",
+        "pending": "Đang chờ"
+      },
+      "chooseProfiles": "Chọn hồ sơ",
+      "searchProfiles": "Tìm hồ sơ",
+      "noProfileMatch": "Không có hồ sơ phù hợp",
+      "clearProfiles": "Bỏ chọn",
+      "allProfiles": "Chọn tất cả",
+      "promptPlaceholder": "Nói cho tác tử biết cần làm gì, bằng lời của bạn",
+      "startUrl": "Trang bắt đầu",
+      "options": "Tùy chọn tác vụ",
+      "autonomy": "Khi nào nó hành động",
+      "autonomyOptions": {
+        "ask": "Hỏi trước các bước quan trọng",
+        "auto": "Tự hành động"
+      },
+      "creditCap": "Giới hạn tín dụng",
+      "noCap": "Không giới hạn",
+      "concurrency": "Cùng lúc",
+      "concurrencyDefault": "Mặc định",
+      "stepKinds": {
+        "think": "Đang nghĩ",
+        "act": "Hành động",
+        "observe": "Đã thấy"
+      },
+      "approvalTitle": "Tác tử hỏi",
+      "decline": "Từ chối",
+      "approve": "Đồng ý",
+      "endedNoCredits": "Đã dừng: hết tín dụng.",
+      "endedBudget": "Đã dừng ở giới hạn tín dụng.",
+      "streamLabel": "Các bước trên {{name}}",
+      "credits": "{{n}} tín dụng",
+      "resume": "Tiếp tục",
+      "pause": "Tạm dừng",
+      "stop": "Dừng",
+      "launching": "Đang khởi động trình duyệt…",
+      "waitingFirstStep": "Đang chờ bước đầu tiên…",
+      "steerLabel": "Tin nhắn cho tác tử",
+      "steerPlaceholder": "Điều hướng tác tử, ví dụ: chỉ những thư chưa đọc",
+      "steerSend": "Gửi",
+      "needsYou": "Đang chờ câu trả lời của bạn",
+      "unknownProfile": "Hồ sơ đã xóa",
+      "progress": "Xong {{done}} / {{total}}",
+      "fromRoutine": "Quy trình",
+      "stopAll": "Dừng tất cả",
+      "retryFailed": "Thử lại các tác vụ lỗi",
+      "dismiss": "Xóa khỏi danh sách",
+      "runOn_one": "Chạy trên {{count}} hồ sơ",
+      "runOn_other": "Chạy trên {{count}} hồ sơ",
+      "profileCount_one": "{{count}} hồ sơ",
+      "profileCount_other": "{{count}} hồ sơ",
+      "stepCount_one": "{{count}} bước",
+      "stepCount_other": "{{count}} bước",
+      "filterLabel": "Hiện hồ sơ theo trạng thái",
+      "rowsLabel": "Các hồ sơ trong lần chạy này",
+      "allProfilesBack": "Quay lại tất cả hồ sơ"
+    },
+    "routines": {
+      "updated": "Đã lưu quy trình",
+      "created": "Đã tạo quy trình",
+      "name": "Tên",
+      "namePlaceholder": "Kiểm tra hộp thư buổi sáng",
+      "prompt": "Tác vụ",
+      "profiles": "Hồ sơ",
+      "creditCap": "Giới hạn tín dụng mỗi lần chạy",
+      "cron": "Biểu thức cron",
+      "noRuns": "Chưa có lần chạy nào",
+      "manual": "Chạy thủ công",
+      "new": "Quy trình mới",
+      "runAria": "Chạy {{name}}",
+      "run": "Chạy",
+      "history": "Lần chạy",
+      "deleteTitle": "Xóa {{name}}?",
+      "deleteDescription": "Quy trình và lịch của nó sẽ bị xóa.",
+      "menuAria": "Thêm cho {{name}}",
+      "every": {
+        "daily": "Hằng ngày lúc {{time}}",
+        "weekdays": "Các ngày trong tuần lúc {{time}}",
+        "weekends": "Cuối tuần lúc {{time}}",
+        "weekly": "Mỗi {{day}} lúc {{time}}",
+        "hourly": "Mỗi giờ vào phút {{minute}}",
+        "custom": "Theo lịch {{cron}}",
+        "minutes_one": "Mỗi phút",
+        "minutes_other": "Mỗi {{count}} phút"
+      },
+      "paused": "Đã tạm dừng",
+      "pausedPlan": "Lịch chạy đang tạm dừng. Lịch chạy cần gói trả phí.",
+      "pausedResume": "Lịch chạy đã tạm dừng khi gói của bạn không có lịch chạy."
+    },
+    "chat": {
+      "chooseProfile": "Chọn hồ sơ",
+      "newChat": "Cuộc trò chuyện mới",
+      "chats": "Cuộc trò chuyện",
+      "justNow": "Bây giờ",
+      "delete": "Xóa cuộc trò chuyện",
+      "confirmDelete": "Nhấn lần nữa để xóa",
+      "noProfiles": "Hãy tạo hồ sơ Wayfern trước. Tác tử làm việc trong trình duyệt của hồ sơ đó.",
+      "placeholderStart": "Nhờ tác tử làm một việc",
+      "placeholderFollowUp": "Viết tin nhắn tiếp theo",
+      "placeholderSteer": "Hướng dẫn tác tử khi đang làm việc",
+      "hint": "Enter để gửi, Shift+Enter để xuống dòng",
+      "send": "Gửi",
+      "steer": "Gửi trong khi làm việc",
+      "steps": "Các bước",
+      "replyLabel": "Trả lời tác tử",
+      "replyPlaceholder": "Trả lời (tùy chọn)",
+      "fresh": "Tác tử không thể tiếp tục nhiệm vụ trước và bắt đầu lại. Tác tử không thấy các tin nhắn trước.",
+      "noCreditsTitle": "Hết tín dụng",
+      "noCreditsBody": "Tác tử dừng đến kỳ tiếp theo hoặc đến khi bạn mua thêm tín dụng.",
+      "worked_one": "Đã làm {{count}} bước",
+      "worked_other": "Đã làm {{count}} bước",
+      "groups": "Nhóm",
+      "profiles": "Hồ sơ",
+      "routines": "Quy trình",
+      "placeholderRun": "Nhờ tác tử làm một việc trong mỗi hồ sơ",
+      "placeholderRoutine": "Quy trình nên làm gì?",
+      "saveRoutine": "Lưu quy trình",
+      "saveAsRoutine": "Lưu thành quy trình",
+      "routineOn": "Bật",
+      "routineOff": "Tắt",
+      "repeat": {
+        "label": "Lặp lại",
+        "once": "Không lặp lại",
+        "hourly": "Mỗi giờ",
+        "daily": "Mỗi ngày",
+        "weekdays": "Ngày trong tuần",
+        "weekly": "Mỗi tuần",
+        "custom": "Tùy chỉnh",
+        "day": "Ngày",
+        "at": "Giờ",
+        "needsPlan": "Lịch chạy cần gói trả phí"
+      },
+      "host": {
+        "save": "Quy trình mới",
+        "edit": "Đổi quy trình",
+        "run": "Chạy quy trình",
+        "delete": "Xóa quy trình",
+        "tasks": "Chạy trong hồ sơ khác",
+        "saved": "Đã lưu {{name}}",
+        "deleted": "Đã xóa {{name}}",
+        "started_one": "Đã bắt đầu trong {{count}} hồ sơ",
+        "started_other": "Đã bắt đầu trong {{count}} hồ sơ",
+        "declined": "Đã hủy"
+      },
+      "sync": {
+        "locked": "Mở Owl trên máy tính có các cuộc trò chuyện của bạn để đồng bộ chúng tại đây.",
+        "erase": "Xóa các cuộc trò chuyện đã đồng bộ",
+        "eraseTitle": "Xóa các cuộc trò chuyện đã đồng bộ?",
+        "eraseBody": "Chúng sẽ bị xóa khỏi mọi thiết bị. Các cuộc trò chuyện trên máy tính này vẫn giữ nguyên.",
+        "eraseConfirm": "Xóa"
+      },
+      "fillBlank": "Thay {{blank}} bằng nội dung của bạn. Tab chuyển đến chỗ trống tiếp theo."
+    },
+    "shell": {
+      "sidebar": "Trò chuyện, lượt chạy và quy trình",
+      "showSidebar": "Hiện thanh bên"
+    },
+    "sidebar": {
+      "live": "Đang chạy",
+      "noMatch": "Không có kết quả phù hợp.",
+      "nextRun": "Lần tới {{when}}"
+    },
+    "console": {
+      "title": "Tác tử đã kết nối",
+      "back": "Quay lại trò chuyện"
+    },
+    "home": {
+      "title": "Các hồ sơ của bạn nên làm gì?"
+    },
+    "live": {
+      "label": "Xem trực tiếp {{name}}"
+    },
+    "templates": {
+      "title": "Mẫu",
+      "all": "Tất cả mẫu",
+      "search": "Tìm mẫu",
+      "categoriesLabel": "Danh mục",
+      "allCategories": "Tất cả",
+      "noMatch": "Không có mẫu nào khớp",
+      "asksFirst": "Tác tử hỏi bạn trước khi đăng, gửi, thanh toán hoặc đổi cài đặt",
+      "scope": {
+        "one": "Một hồ sơ",
+        "each": "Từng hồ sơ"
+      },
+      "categories": {
+        "accounts": "Tài khoản",
+        "social": "Mạng xã hội",
+        "sellers": "Người bán",
+        "ads": "Quảng cáo và affiliate",
+        "research": "Nghiên cứu",
+        "monitoring": "Theo dõi",
+        "health": "Tình trạng hồ sơ"
+      },
+      "items": {
+        "accountStatus": {
+          "title": "Kiểm tra trạng thái tài khoản",
+          "description": "Đã đăng nhập, bị giới hạn hay bị khóa",
+          "prompt": "Mở [trang web] và kiểm tra tài khoản trong hồ sơ này. Báo cáo một dòng: tên tài khoản, có đang đăng nhập không, và mọi cảnh báo trên trang, như giới hạn, khóa, yêu cầu xác minh hoặc hóa đơn chưa thanh toán. Nếu đã đăng xuất và trình duyệt có lưu mật khẩu, hãy đăng nhập lại. Nếu trang yêu cầu mã hoặc captcha, hãy dừng lại và báo cho tôi. Không thay đổi cài đặt nào."
+        },
+        "warmUp": {
+          "title": "Làm nóng hồ sơ",
+          "description": "Duyệt web như một khách truy cập thật",
+          "prompt": "Làm nóng hồ sơ này trong khoảng 15 phút. Truy cập các trang tin tức, thời tiết, video và mua sắm phổ biến của quốc gia proxy của hồ sơ này. Chấp nhận thông báo cookie, cuộn trang, mở vài bài viết và trang sản phẩm, và xem một phần của một video. Tìm kiếm [chủ đề] và mở hai kết quả. Không đăng nhập, không đăng ký và không mua gì. Cuối cùng, liệt kê các trang đã truy cập."
+        },
+        "sessionCheck": {
+          "title": "Kiểm tra phiên và 2FA",
+          "description": "Thiết bị đang đăng nhập và xác minh hai bước",
+          "prompt": "Mở trang bảo mật của tài khoản của tôi trên [trang web]. Liệt kê từng phiên hoặc thiết bị đang đăng nhập kèm vị trí, loại thiết bị và hoạt động gần nhất, và cho tôi biết xác minh hai bước có bật không. Đánh dấu mỗi phiên không đến từ quốc gia proxy của hồ sơ này. Hỏi tôi trước khi đăng xuất một phiên hoặc đổi một cài đặt bảo mật."
+        },
+        "passwordAge": {
+          "title": "Nhắc đổi mật khẩu",
+          "description": "Tìm mật khẩu cũ hơn 90 ngày",
+          "prompt": "Mở cài đặt bảo mật của tài khoản của tôi trên [trang web] và tìm lần đổi mật khẩu gần nhất. Nếu đã hơn 90 ngày, hoặc trang không cho biết, hãy báo cho tôi. Hỏi tôi trước khi đổi mật khẩu, và chỉ dùng mật khẩu mới do tôi đưa."
+        },
+        "platformNotices": {
+          "title": "Đọc thông báo của nền tảng",
+          "description": "Cảnh báo và yêu cầu từ trang web",
+          "prompt": "Mở [trang web] trong tài khoản của hồ sơ này và đọc thông báo và tin nhắn trong 7 ngày qua từ chính nền tảng, không phải từ người dùng khác. Liệt kê từng thông báo cần hành động: ngày, tiêu đề, yêu cầu gì và hạn chót. Không trả lời, chấp nhận hay khiếu nại gì."
+        },
+        "postAcross": {
+          "title": "Đăng trên từng tài khoản",
+          "description": "Một bài đăng, viết riêng cho từng tài khoản",
+          "prompt": "Mở [trang web] trong tài khoản của hồ sơ này và đọc 5 bài đăng gần nhất. Viết một bài mới về [chủ đề] với cùng giọng văn và ngôn ngữ, dưới 280 ký tự. Cho tôi xem nội dung và hỏi tôi trước khi đăng. Sau khi đăng, gửi tôi đường dẫn."
+        },
+        "dailyPost": {
+          "title": "Đăng từ danh sách",
+          "description": "Lấy bài tiếp theo từ một tài liệu",
+          "prompt": "Mở tài liệu tại [đường dẫn] và tìm bài đầu tiên chưa được đánh dấu là xong. Đăng bài đó lên [trang web] từ tài khoản của hồ sơ này, kèm hình ảnh nếu có. Hỏi tôi trước khi đăng. Sau đó đánh dấu bài là xong trong tài liệu và gửi tôi đường dẫn đến bài đăng."
+        },
+        "replyComments": {
+          "title": "Trả lời bình luận",
+          "description": "Bản nháp trả lời cho bình luận mới",
+          "prompt": "Mở 3 bài đăng gần nhất của tài khoản hồ sơ này trên [trang web] và đọc bình luận trong 24 giờ qua. Viết một câu trả lời ngắn, thân thiện cho từng câu hỏi hoặc phàn nàn. Bỏ qua spam và bình luận mà tài khoản đã trả lời. Cho tôi xem tất cả câu trả lời trong một danh sách và hỏi tôi trước khi đăng."
+        },
+        "inboxDigest": {
+          "title": "Tóm tắt hộp thư",
+          "description": "Tin nhắn chưa đọc, việc gấp trước",
+          "prompt": "Mở hộp thư của tài khoản hồ sơ này trên [trang web]. Với mỗi cuộc trò chuyện chưa đọc, cho biết người gửi, tóm tắt một dòng, và cần trả lời hôm nay, để sau hay không cần. Xếp những cuộc cần trả lời hôm nay lên đầu. Không trả lời ai."
+        },
+        "followerStats": {
+          "title": "Thống kê người theo dõi",
+          "description": "Người theo dõi và lượt tiếp cận trong một bảng",
+          "prompt": "Mở trang hồ sơ và trang thống kê của tài khoản hồ sơ này trên [trang web]. Lập bảng với các cột: tài khoản, người theo dõi, đang theo dõi, bài đăng, thay đổi người theo dõi trong 7 ngày, lượt thích trung bình của 10 bài gần nhất. Ghi \"không có\" cho giá trị mà trang không hiển thị. Không theo dõi, thích hay đăng gì."
+        },
+        "newOrders": {
+          "title": "Đơn hàng mới",
+          "description": "Đơn hàng trong 24 giờ qua",
+          "prompt": "Mở bảng điều khiển người bán trên [sàn] cho cửa hàng của hồ sơ này. Liệt kê đơn hàng trong 24 giờ qua trong bảng với các cột: mã đơn, ngày, sản phẩm, số lượng, tổng tiền, quốc gia người mua, trạng thái. Bên dưới bảng, cho biết số đơn và tổng doanh số. Không xác nhận, hủy hay giao đơn nào."
+        },
+        "listingHealth": {
+          "title": "Tình trạng tin đăng",
+          "description": "Tin đăng không hoạt động, bị ẩn hoặc bị gắn cờ",
+          "prompt": "Mở trang tin đăng hoặc kho hàng trên [sàn] cho cửa hàng của hồ sơ này. Tìm các tin đăng không hoạt động, bị ẩn, hết hàng hoặc có cảnh báo chính sách. Lập bảng với các cột: tiêu đề tin đăng, SKU, vấn đề, trang hướng dẫn sửa thế nào. Không sửa hay xóa tin đăng."
+        },
+        "reviewReplies": {
+          "title": "Đánh giá cần trả lời",
+          "description": "Đánh giá mới, kèm bản nháp trả lời",
+          "prompt": "Mở trang đánh giá hoặc phản hồi trên [sàn] cho cửa hàng của hồ sơ này. Liệt kê các đánh giá trong 7 ngày qua chưa được trả lời: ngày, số sao, sản phẩm, nội dung đánh giá. Với mỗi đánh giá từ 3 sao trở xuống, viết một câu trả lời lịch sự đề nghị hỗ trợ. Hỏi tôi trước khi đăng bất kỳ câu trả lời nào."
+        },
+        "buyerMessages": {
+          "title": "Tin nhắn người mua",
+          "description": "Câu hỏi chưa trả lời, kèm bản nháp",
+          "prompt": "Mở tin nhắn người mua trên [sàn] cho cửa hàng của hồ sơ này. Với mỗi tin nhắn chưa trả lời, cho biết mã đơn, câu hỏi trong một dòng, và một câu trả lời ngắn dựa trên thông tin đơn hàng. Hỏi tôi trước khi gửi bất kỳ câu trả lời nào. Không hoàn tiền hay giảm giá."
+        },
+        "listingPrice": {
+          "title": "Giá và tồn kho theo sàn",
+          "description": "Ưu đãi của bạn bên cạnh các bên khác",
+          "prompt": "Mở tin đăng [sản phẩm] của tôi trên [sàn] trong tài khoản của hồ sơ này. Cho một dòng với các cột: sàn, giá của tôi, phí vận chuyển, tồn kho, số người bán, giá thấp nhất của người bán khác, ưu đãi tốt nhất là của tôi (có hoặc không). Không đổi giá hay tồn kho."
+        },
+        "adsByCountry": {
+          "title": "Quảng cáo tìm kiếm theo quốc gia",
+          "description": "Ai quảng cáo ở quốc gia của từng hồ sơ",
+          "prompt": "Tìm [từ khóa] trên Google trong hồ sơ này; proxy của hồ sơ quyết định quốc gia. Liệt kê quảng cáo trên trang đầu tiên trong bảng với các cột: vị trí, nhà quảng cáo, tiêu đề, URL hiển thị. Bên dưới bảng, ghi quốc gia và ngôn ngữ mà Google hiển thị ở cuối trang. Không nhấp vào quảng cáo nào."
+        },
+        "landingByCountry": {
+          "title": "Trang đích theo quốc gia",
+          "description": "Chuyển hướng, ngôn ngữ và chặn theo khu vực",
+          "prompt": "Mở [đường dẫn] trong hồ sơ này và đi theo mọi chuyển hướng. Báo cáo URL cuối cùng, từng bước trong chuỗi chuyển hướng, ngôn ngữ trang, đơn vị tiền tệ hiển thị và thời gian tải tính bằng giây. Cho tôi biết nếu trang bị chặn, hiện captcha hoặc yêu cầu đồng ý. Không điền biểu mẫu hay nhấp nút trên trang."
+        },
+        "offerLinks": {
+          "title": "Kiểm tra liên kết ưu đãi",
+          "description": "Liên kết affiliate hỏng hoặc hết hạn",
+          "prompt": "Mở lần lượt từng liên kết trong danh sách này: [liên kết]. Lập bảng với các cột: liên kết, URL cuối cùng sau chuyển hướng, lỗi nếu có, ưu đãi còn hoạt động (có hoặc không), quốc gia trang nhắm đến. Ưu đãi còn hoạt động khi trang hiển thị giá hoặc biểu mẫu đăng ký. Không điền biểu mẫu hay mua gì."
+        },
+        "competitorAds": {
+          "title": "Quảng cáo của đối thủ",
+          "description": "Quảng cáo đang chạy của một thương hiệu trong thư viện quảng cáo",
+          "prompt": "Mở thư viện quảng cáo công khai của [nền tảng] và tìm [thương hiệu]. Với mỗi quảng cáo đang chạy, ghi ngày bắt đầu, định dạng, tiêu đề, nội dung chính trong một dòng, lời kêu gọi hành động và tên miền trang đích. Đưa vào bảng, mới nhất trước, tối đa 20 dòng. Không đăng nhập."
+        },
+        "adSpend": {
+          "title": "Chi tiêu tài khoản quảng cáo",
+          "description": "Chi tiêu và cảnh báo của hôm qua",
+          "prompt": "Mở trình quản lý quảng cáo của [nền tảng] trong tài khoản của hồ sơ này. Với hôm qua, lập bảng mỗi chiến dịch một dòng với các cột: chiến dịch, trạng thái, chi tiêu, lượt hiển thị, lượt nhấp, kết quả, chi phí mỗi kết quả. Bên dưới bảng, liệt kê mọi cảnh báo hoặc quảng cáo bị từ chối của tài khoản. Không đổi ngân sách, giá thầu hay quảng cáo."
+        },
+        "pageToTable": {
+          "title": "Từ trang thành bảng",
+          "description": "Danh sách trên một trang, thành từng dòng",
+          "prompt": "Mở [đường dẫn] và thu thập từng mục trong danh sách chính vào bảng với các cột: tên, giá, điểm đánh giá, số lượt đánh giá, đường dẫn. Đi theo liên kết trang tiếp theo cho đến khi có 50 dòng hoặc hết trang. Không đăng nhập hay thêm gì vào giỏ hàng."
+        },
+        "serpByCountry": {
+          "title": "Kết quả tìm kiếm theo quốc gia",
+          "description": "Top 10 ở quốc gia của từng hồ sơ",
+          "prompt": "Tìm [từ khóa] trên Google trong hồ sơ này; proxy của hồ sơ quyết định quốc gia. Lập bảng 10 kết quả tự nhiên đầu tiên với các cột: vị trí, tiêu đề, tên miền, URL. Bỏ qua quảng cáo, bản đồ và video, nhưng bên dưới bảng ghi những mục đã xuất hiện. Không mở các kết quả."
+        },
+        "pricesByCountry": {
+          "title": "So sánh giá giữa các quốc gia",
+          "description": "Một sản phẩm, nhìn từ quốc gia của từng hồ sơ",
+          "prompt": "Mở [đường dẫn sản phẩm] trong hồ sơ này. Giữ quốc gia và đơn vị tiền tệ mà trang chọn. Cho một dòng với các cột: quốc gia, giá, đơn vị tiền tệ, phí vận chuyển, giảm giá. Không thêm gì vào giỏ hàng."
+        },
+        "enrichList": {
+          "title": "Bổ sung danh sách",
+          "description": "Trang web và liên hệ cho một danh sách tên",
+          "prompt": "Với mỗi công ty trong danh sách này, tìm trang web, quốc gia đặt trụ sở chính, trang LinkedIn và email liên hệ trên chính trang web của họ: [công ty]. Lập bảng với các cột: công ty, trang web, quốc gia, LinkedIn, email, trang nguồn. Ghi \"không tìm thấy\" cho giá trị thiếu; không đoán."
+        },
+        "reviewSummary": {
+          "title": "Tóm tắt đánh giá",
+          "description": "Người mua thích và không thích điều gì",
+          "prompt": "Mở [đường dẫn sản phẩm] và đọc các đánh giá: ít nhất 50 nếu có đủ, cả tốt lẫn xấu. Nêu 5 lời khen phổ biến nhất và 5 lời phàn nàn phổ biến nhất, mỗi mục kèm mức độ thường gặp và một trích dẫn ngắn. Kết thúc bằng điểm trung bình và số lượt đánh giá."
+        },
+        "priceDrop": {
+          "title": "Giảm giá",
+          "description": "Báo cho bạn khi giá giảm",
+          "prompt": "Mở [đường dẫn sản phẩm] và đọc giá hiện tại. Nếu giá bằng hoặc thấp hơn [giá mục tiêu], hãy bắt đầu câu trả lời bằng \"Giảm giá\" và cho biết giá, người bán và đường dẫn. Nếu không, trả lời giá trong một dòng. Không mua gì."
+        },
+        "pageWatch": {
+          "title": "Theo dõi từ trên một trang",
+          "description": "Báo cho bạn khi trang nhắc đến chúng",
+          "prompt": "Mở [đường dẫn] và tìm [từ] trên trang. Nếu có, hãy bắt đầu câu trả lời bằng \"Đã tìm thấy\", trích từng câu chứa chúng và cho đường dẫn. Nếu không, trả lời \"Không tìm thấy\" trong một dòng. Không nhấp vào gì trên trang."
+        },
+        "backInStock": {
+          "title": "Có hàng trở lại",
+          "description": "Kiểm tra mỗi giờ cho đến khi bạn mua được",
+          "prompt": "Mở [đường dẫn sản phẩm] và kiểm tra xem [kích cỡ hoặc phiên bản] có mua được ngay không. Nếu được, hãy bắt đầu câu trả lời bằng \"Còn hàng\" và cho biết giá và đường dẫn. Nếu không, trả lời \"Hết hàng\" trong một dòng. Không thêm vào giỏ hàng hay mua."
+        },
+        "rankByCountry": {
+          "title": "Thứ hạng theo quốc gia",
+          "description": "Trang của bạn xếp hạng ở đâu tại từng khu vực",
+          "prompt": "Tìm [từ khóa] trên Google trong hồ sơ này; proxy của hồ sơ quyết định quốc gia. Tìm kết quả đầu tiên từ [tên miền của bạn] trong 5 trang đầu. Cho một dòng với các cột: quốc gia, từ khóa, vị trí, URL xếp hạng. Nếu không có trong 50 kết quả đầu, ghi \"ngoài top 50\". Không nhấp vào kết quả."
+        },
+        "accountLimits": {
+          "title": "Giới hạn tài khoản",
+          "description": "Hạn mức và hạn chế của từng tài khoản",
+          "prompt": "Mở trang tình trạng, giới hạn hoặc chất lượng của tài khoản hồ sơ này trên [trang web]. Liệt kê mọi giới hạn mà trang hiển thị kèm mức đã dùng, ví dụ tin nhắn, chi tiêu, bài đăng hoặc tin đăng mỗi ngày. Đánh dấu mọi giới hạn trên 80% và mọi hạn chế mới. Không đổi cài đặt hay gửi kháng nghị."
+        },
+        "proxyMatch": {
+          "title": "Khớp proxy và vân tay",
+          "description": "Quốc gia IP, múi giờ và ngôn ngữ",
+          "prompt": "Mở https://ipinfo.io/json trong hồ sơ này và ghi địa chỉ IP, quốc gia, thành phố, múi giờ và tổ chức. Sau đó mở một trang hiển thị múi giờ và ngôn ngữ của trình duyệt. Cho một dòng với các cột: IP, quốc gia, múi giờ IP, múi giờ trình duyệt, ngôn ngữ trình duyệt, khớp (có hoặc không). Nếu không khớp, nói lý do."
+        },
+        "stillSignedIn": {
+          "title": "Vẫn đăng nhập",
+          "description": "Phiên trên các trang bạn dùng",
+          "prompt": "Mở từng trang sau trong hồ sơ này: [trang web]. Trên mỗi trang, kiểm tra xem có tài khoản đang đăng nhập không, mà không đăng nhập lại. Lập bảng với các cột: trang, đã đăng nhập (có hoặc không), tên tài khoản hiển thị, ghi chú như yêu cầu xác minh. Không đăng nhập, đăng xuất hay chấp nhận điều khoản mới."
+        },
+        "blockedPages": {
+          "title": "Chặn và captcha",
+          "description": "Các trang chặn hồ sơ này",
+          "prompt": "Mở từng trang sau trong hồ sơ này: [trang web]. Với mỗi trang, cho biết trang tải bình thường hay hiện captcha, trang từ chối truy cập hoặc lưu lượng bất thường, hay tường cookie. Lập bảng với các cột: trang, kết quả, tiêu đề trang, trang yêu cầu gì. Không giải captcha."
+        },
+        "leakCheck": {
+          "title": "Rò rỉ DNS và WebRTC",
+          "description": "Kiểm tra không có gì đi vòng qua proxy",
+          "prompt": "Mở một trang kiểm tra rò rỉ DNS trong hồ sơ này và chạy bài kiểm tra tiêu chuẩn. Ghi từng máy chủ DNS kèm quốc gia và chủ sở hữu. Sau đó mở một trang kiểm tra rò rỉ WebRTC và ghi mọi địa chỉ IP nó tìm thấy. Cho một dòng với các cột: IP proxy, quốc gia DNS, IP WebRTC, rò rỉ (có hoặc không). Rò rỉ là máy chủ DNS hoặc địa chỉ IP nằm ngoài quốc gia của proxy."
+        }
+      }
+    },
+    "options": {
+      "effort": "Mức công sức",
+      "efforts": {
+        "fast": "Nhanh",
+        "standard": "Tiêu chuẩn",
+        "thorough": "Kỹ lưỡng"
+      },
+      "humanPace": "Nhịp độ như người",
+      "capDay": "Thao tác mỗi ngày",
+      "capSite": "Mỗi trang mỗi ngày"
+    },
+    "output": {
+      "add": "Thêm cột",
+      "hint": "Mỗi lần chạy kết thúc bằng các giá trị này.",
+      "name": "Tên cột",
+      "namePlaceholder": "Cột",
+      "type": "Kiểu",
+      "types": {
+        "text": "Văn bản",
+        "number": "Số",
+        "bool": "Có hoặc không",
+        "url": "Liên kết"
+      },
+      "remove": "Xóa cột",
+      "copy": "Sao chép",
+      "copied": "Đã sao chép bảng",
+      "export": "CSV",
+      "exported_one": "Đã lưu {{count}} hàng",
+      "exported_other": "Đã lưu {{count}} hàng",
+      "profile": "Hồ sơ",
+      "result": "Kết quả",
+      "yes": "Có",
+      "no": "Không"
+    },
+    "playbooks": {
+      "title": "Hướng dẫn",
+      "new": "Hướng dẫn mới",
+      "pick": "Hướng dẫn",
+      "count_one": "{{count}} hướng dẫn",
+      "count_other": "{{count}} hướng dẫn",
+      "search": "Tìm hướng dẫn",
+      "none": "Chưa có hướng dẫn nào.",
+      "noMatch": "Không có hướng dẫn phù hợp.",
+      "bySite": "Hướng dẫn cho trang của quy trình được tự thêm vào.",
+      "saved": "Đã lưu hướng dẫn",
+      "name": "Tên",
+      "namePlaceholder": "Tên hướng dẫn",
+      "instructions": "Chỉ dẫn",
+      "instructionsPlaceholder": "Cách làm việc trên trang: thứ gì ở đâu, cần kiểm tra gì, cần tránh gì",
+      "sites": "Trang",
+      "shared": "Chia sẻ với nhóm",
+      "deleteTitle": "Xóa {{name}}?",
+      "deleteDescription": "Các tác vụ sẽ không nhận hướng dẫn này nữa.",
+      "empty": "Viết một lần cách làm việc trên một trang. Mọi tác vụ ở đó đều nhận được.",
+      "anySite": "Mọi trang",
+      "team": "Nhóm"
+    },
+    "triggers": {
+      "webhook": "Webhook",
+      "hookHint": "Một yêu cầu POST tới webhook sẽ chạy quy trình này với nội dung làm đầu vào.",
+      "hookCreate": "Tạo webhook",
+      "hookUse": "Một yêu cầu POST tới địa chỉ này sẽ chạy quy trình. Nội dung là đầu vào của nó.",
+      "hookRotate": "Địa chỉ mới",
+      "hookDelete": "Xóa webhook",
+      "copy": "Sao chép",
+      "copied": "Đã sao chép",
+      "sendTo": "Gửi kết quả tới",
+      "events": {
+        "run": {
+          "finished": "Lần chạy đã xong",
+          "needs_you": "Lần chạy cần bạn"
+        },
+        "batch": {
+          "finished": "Mọi lần chạy đã xong"
+        }
+      },
+      "slack": "Slack",
+      "failed": "Gửi thất bại",
+      "test": "Thử",
+      "testSent": "Đã gửi bản thử",
+      "testFailed": "Không gửi được bản thử: {{error}}",
+      "remove": "Xóa",
+      "url": "URL Slack hoặc webhook",
+      "urlPlaceholder": "https://hooks.slack.com/…",
+      "event": "Sự kiện",
+      "add": "Thêm",
+      "secret": "Khóa ký, chỉ hiện một lần:"
+    },
+    "inbox": {
+      "title": "Hộp thư",
+      "empty": "Không có gì đang chờ bạn.",
+      "notifyQuestion": "{{name}} cần bạn",
+      "notifyChange": "{{name}} muốn thay đổi ứng dụng",
+      "changes": {
+        "routines": {
+          "save": "Lưu quy trình {{name}}",
+          "run": "Chạy quy trình {{name}}",
+          "delete": "Xóa quy trình {{name}}"
+        },
+        "tasks": {
+          "run": "Chạy {{name}} trong các hồ sơ khác"
+        }
+      }
+    },
+    "memory": {
+      "title": "Bộ nhớ",
+      "choose": "Chọn một hồ sơ.",
+      "notes": "Những gì tác tử biết",
+      "note": "Ghi chú",
+      "notePlaceholder": "Thêm một thông tin cho các tác vụ sau",
+      "add": "Thêm",
+      "edit": "Sửa",
+      "delete": "Xóa ghi chú",
+      "empty": "Chưa có ghi chú. Các tác vụ sẽ thêm những gì chúng học được.",
+      "useHistory": "Dùng lịch sử của hồ sơ này",
+      "historyHint": "Các tác vụ thấy những trang hồ sơ này truy cập nhiều nhất trong 14 ngày qua. Thông tin này ở lại trên thiết bị này.",
+      "historySites": "Các tác vụ thấy: {{sites}}",
+      "actionsToday_one": "{{n}} thao tác hôm nay",
+      "actionsToday_other": "{{n}} thao tác hôm nay"
+    },
+    "alerts": {
+      "label": "Tác nhân cần bạn",
+      "help": "{{agent}} cần bạn trong {{profile}}",
+      "question": "{{agent}} hỏi về {{profile}}",
+      "helpHint": "Tác nhân không thể dùng hồ sơ này cho đến khi bạn trả lại hoặc đóng cửa sổ của nó.",
+      "held": "Bạn đang giữ {{profile}}",
+      "heldHint": "Tác nhân không thể dùng hồ sơ này cho đến khi bạn trả lại.",
+      "paused": "Tác nhân đã tạm dừng",
+      "showMore": "Hiện thêm {{count}}",
+      "showLess": "Thu gọn"
     }
   },
   "proxyDistribution": {
@@ -4546,7 +5103,12 @@
     "titlePlaceholder": "Bộ phận hỗ trợ",
     "urlPlaceholder": "https://vidu.com",
     "folderPlaceholder": "Tùy chọn",
-    "saved": "Đã lưu dấu trang của nhóm"
+    "saved": "Đã lưu dấu trang của nhóm",
+    "import": "Nhập từ tệp",
+    "imported": "Đã thêm dấu trang: {{count}}",
+    "everyProfileAction": "Dấu trang cho mọi profile",
+    "everyProfileTitle": "Dấu trang cho mọi profile",
+    "everyProfileDescription": "Mọi profile trên thiết bị này nhận các dấu trang này trong một thư mục do Owl quản lý. Các dấu trang khác giữ nguyên."
   },
   "tips": {
     "title": "Mẹo",
@@ -4709,7 +5271,7 @@
       "vpn": {
         "label": "VPN",
         "title": "Cho profile đi qua VPN",
-        "body": "Nhập tệp WireGuard hoặc liên kết VLESS, VMess, Trojan hay Hysteria2 trên trang Mạng. Sau đó chọn nó cho một profile: chỉ profile đó dùng đường hầm.",
+        "body": "Nhập tệp WireGuard/AmneziaWG hoặc liên kết VLESS, VMess, Trojan hay Hysteria2 trên trang Mạng. Sau đó chọn nó cho một profile: chỉ profile đó dùng đường hầm.",
         "action": "Mở VPN"
       },
       "requireRoute": {
@@ -4729,6 +5291,30 @@
         "title": "Điều khiển nhiều profile cùng lúc",
         "body": "Chọn Khởi chạy với trình đồng bộ trong menu của profile và chọn các profile theo sau. Mỗi cú nhấp và phím gõ ở profile dẫn đầu được lặp lại ở từng profile theo sau.",
         "action": "Mở Hồ sơ"
+      },
+      "agentChat": {
+        "label": "Trò chuyện trong hồ sơ",
+        "title": "Giao việc cho tác tử trong một hồ sơ",
+        "body": "Viết điều bạn cần bằng lời của bạn. Tác tử làm việc trong trình duyệt của hồ sơ, bạn xem trực tiếp, và tác tử hỏi trước các bước quan trọng.",
+        "action": "Mở Tác tử"
+      },
+      "agentRun": {
+        "label": "Một tác vụ, nhiều hồ sơ",
+        "title": "Chạy một tác vụ trên nhiều hồ sơ",
+        "body": "Chọn hồ sơ, rồi chọn Tác tử trên thanh bên dưới bảng. Mỗi hàng cho thấy tiến độ tác vụ trong cột Tác tử.",
+        "action": "Mở Hồ sơ"
+      },
+      "agentRoutine": {
+        "label": "Quy trình",
+        "title": "Lặp lại tác vụ bằng quy trình",
+        "body": "Lưu tác vụ thành quy trình, rồi chạy thủ công hoặc theo lịch. Mỗi lượt chạy giữ kết quả cho từng hồ sơ.",
+        "action": "Mở Tác tử"
+      },
+      "agentTemplates": {
+        "label": "Mẫu",
+        "title": "Bắt đầu từ một mẫu",
+        "body": "Tác vụ có sẵn cho tài khoản, cửa hàng, quảng cáo, nghiên cứu và tình trạng hồ sơ. Chọn một mẫu và điền vào chỗ trống.",
+        "action": "Xem mẫu"
       }
     },
     "sections": {
@@ -4736,7 +5322,8 @@
       "network": "Mạng",
       "privacy": "Quyền riêng tư và dữ liệu",
       "connect": "Kết nối",
-      "plan": "Có trong gói của bạn"
+      "plan": "Có trong gói của bạn",
+      "agent": "Tác tử"
     },
     "progress": "Đã đọc {{read}}/{{total}}",
     "unread": "Chưa đọc",
@@ -4766,7 +5353,6 @@
     "noOptions": "Không có lựa chọn phù hợp.",
     "removeFilter": "Xóa bộ lọc: {{filter}}",
     "clearFilters": "Xóa bộ lọc",
-    "results": "{{count}} trên {{total}} hàng",
     "sortSummary": "{{column}}: {{direction}}",
     "descending": "Giảm dần",
     "ascending": "Tăng dần",
@@ -4811,7 +5397,11 @@
     "moveColumnLeft": "Chuyển {{column}} sang trái",
     "moveColumnRight": "Chuyển {{column}} sang phải",
     "selectRowNamed": "Chọn {{name}}",
-    "rowAction": "{{action}}: {{name}}"
+    "rowAction": "{{action}}: {{name}}",
+    "results_one": "{{shown}} trên {{count}} hàng",
+    "results_other": "{{shown}} trên {{count}} hàng",
+    "invertSelection": "Đảo lựa chọn",
+    "dragToReorder": "Kéo để thay đổi thứ tự"
   },
   "camoufoxDialog": {
     "invalidFingerprint": "Cấu hình vân tay không hợp lệ",
@@ -4987,11 +5577,15 @@
     "included": "Cũng được gửi: Owl {{version}}, {{os}} {{arch}}",
     "send": "Gửi",
     "success": {
-      "title": "Cảm ơn bạn!",
+      "title": "Cảm ơn bạn",
       "body": "Phản hồi của bạn đã đến đội ngũ Donut.",
       "bodyWithLogs": "Phản hồi và nhật ký của bạn đã đến đội ngũ Donut.",
       "reply": "Nếu cần thêm chi tiết, chúng tôi sẽ viết thư tới {{email}}.",
       "done": "Xong"
+    },
+    "profile": {
+      "label": "Hồ sơ liên quan",
+      "idOnly": "Chỉ gửi ID của hồ sơ."
     }
   },
   "teamRoles": {
@@ -5152,6 +5746,18 @@
       "notChecked": "Chưa kiểm tra",
       "valid": "Hợp lệ",
       "invalid": "Không hợp lệ"
+    },
+    "filters": {
+      "country": "Quốc gia",
+      "city": "Thành phố",
+      "inUse": "Đang dùng",
+      "unused": "Không dùng"
+    },
+    "bulkCheck": {
+      "proxies": "Đang kiểm tra proxy: {{done}}/{{total}}",
+      "vpns": "Đang kiểm tra VPN: {{done}}/{{total}}",
+      "tally": "Đạt: {{passed}}. Lỗi: {{failed}}.",
+      "stopped": "Đã dừng kiểm tra. Đạt: {{passed}}. Lỗi: {{failed}}. Chưa kiểm tra: {{left}}."
     }
   },
   "leavePrompt": {
@@ -5489,5 +6095,101 @@
       "failed": "Lỗi"
     },
     "delete": "Xóa"
+  },
+  "siteStorage": {
+    "title": "Dữ liệu trang quá lớn",
+    "description": "Mỗi trang bên dưới lưu hơn {{size}}. Một trang lớn như vậy có thể làm trình duyệt thoát ngay sau khi mở. Sửa sẽ chuyển dữ liệu của trang sang một bên trong hồ sơ. Cookie, đăng nhập, tiện ích và các trang khác được giữ nguyên.",
+    "repair": "Sửa",
+    "stopFirst": "Hãy dừng trình duyệt để sửa.",
+    "repaired": "Đã chuyển dữ liệu của {{site}} sang một bên",
+    "deleted": "Đã xóa dữ liệu trang cũ",
+    "backupsTitle": "Dữ liệu trang đã chuyển sang một bên",
+    "backupMeta": "{{size}}, chuyển lúc {{date}}",
+    "deleteTitle": "Xóa dữ liệu cũ của {{site}}?",
+    "deleteDescription": "Thao tác này xóa vĩnh viễn {{size}} dữ liệu mà lần sửa đã chuyển sang một bên.",
+    "unknownSite": "Trang không xác định ({{folder}})",
+    "kinds": {
+      "indexed_db": "IndexedDB",
+      "cache_storage": "Cache Storage",
+      "file_system": "Hệ thống tệp",
+      "storage_bucket": "Bucket lưu trữ"
+    },
+    "notice": {
+      "title": "{{name}} đã đóng ngay sau khi khởi chạy: {{site}} lưu {{size}}",
+      "description": "Một trang lớn như vậy có thể làm trình duyệt thoát. Sửa sẽ chuyển dữ liệu của trang sang một bên trong hồ sơ. Cookie, đăng nhập và các trang khác được giữ nguyên."
+    }
+  },
+  "leaseTakeOver": {
+    "title": "Tiếp quản hồ sơ này?",
+    "description": "{{profile}} đang mở trên {{device}} đến {{time}}. Nếu bạn tiếp quản, thiết bị đó ngừng đồng bộ hồ sơ và các thay đổi từ khi mở sẽ bị mất.",
+    "confirm": "Tiếp quản",
+    "lost": "{{device}} đã tiếp quản {{profile}}. Các thay đổi ở đây sẽ không được đồng bộ."
+  },
+  "previews": {
+    "description": "Nhấp vào một bản xem trước để đưa cửa sổ lên trước.",
+    "locked": "Xem trước trực tiếp các profile đang chạy có trong gói Pro trở lên.",
+    "seePlans": "Xem các gói",
+    "empty": "Không có profile nào đang chạy",
+    "emptyBody": "Chạy một hồ sơ để xem cửa sổ của nó tại đây."
+  },
+  "whatsNew": {
+    "updated": "Đã cập nhật lên {{version}}",
+    "open": "Có gì mới",
+    "title": "Có gì mới trong {{version}}"
+  },
+  "errorBoundary": {
+    "title": "Đã xảy ra lỗi",
+    "description": "Phần này của Owl đã dừng do lỗi. Tải lại để tiếp tục. Lỗi đã được ghi vào nhật ký.",
+    "reload": "Tải lại",
+    "copyDetails": "Sao chép chi tiết"
+  },
+  "agentIntro": {
+    "notNow": "Để sau",
+    "hide": "Ẩn",
+    "done": "Xong",
+    "offer": {
+      "title": "Dùng thử tác tử",
+      "body": "Tác tử làm việc trong trình duyệt của hồ sơ này như một người dùng. Hãy chạy một tác vụ thật: kiểm tra proxy và vân tay có khớp nhau không.",
+      "start": "Chạy"
+    },
+    "working": {
+      "title": "Tác tử đang làm việc",
+      "body": "Đây là cửa sổ của tác tử, trực tiếp. Bạn có thể tiếp tục làm việc: cột Tác tử cho thấy tiến độ."
+    },
+    "result": {
+      "title": "Đây là kết quả",
+      "body": "Lưu thành quy trình để chạy lại trên bất kỳ hồ sơ nào, hoặc theo lịch."
+    },
+    "ended": {
+      "title": "Tác vụ chưa hoàn tất"
+    },
+    "saved": {
+      "title": "Đã lưu quy trình",
+      "body": "Chọn hồ sơ trong bảng và chạy từ menu Tác tử, hoặc đặt lịch trên trang Tác tử.",
+      "open": "Mở quy trình"
+    }
+  },
+  "create": {
+    "tooltip": "Tạo hồ sơ, nhóm, proxy hoặc VPN",
+    "kinds": {
+      "profile": "Hồ sơ",
+      "group": "Nhóm",
+      "proxy": "Proxy",
+      "vpn": "VPN"
+    },
+    "job": {
+      "title": "Đang tạo {{name}}",
+      "titleMany": "Đang tạo hồ sơ",
+      "waitTerms": "Hồ sơ sẽ được tạo khi bạn chấp nhận điều khoản của {{browser}}.",
+      "working": "Đang tạo hồ sơ và dấu vân tay của nó.",
+      "queued": "Đang chờ các hồ sơ trước.",
+      "stopping": "Đang dừng…",
+      "created": "Đã tạo {{name}}",
+      "stopped": "{{name}} chưa được tạo",
+      "stoppedLate": "{{name}} đã được tạo, nên đã chuyển vào Thùng rác",
+      "stoppedLateDeleted": "{{name}} đã được tạo, nên đã bị xóa",
+      "stoppedLateKept": "{{name}} đã được tạo và không thể xóa",
+      "downloadFailed": "Quá trình tải Wayfern đã dừng, nên {{name}} chưa được tạo"
+    }
   }
 }

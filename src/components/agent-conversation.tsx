@@ -1,10 +1,14 @@
-"use client";
-
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   LuActivity,
-  LuAppWindow,
   LuCheck,
   LuChevronsUpDown,
   LuHand,
@@ -12,13 +16,8 @@ import {
   LuMessageSquareHeart,
   LuPaperclip,
   LuSend,
-  LuUndo2,
 } from "react-icons/lu";
-import {
-  NoteAction,
-  ProgressBar,
-  useTimeFormat,
-} from "@/components/agent-console-parts";
+import { ProgressBar, useTimeFormat } from "@/components/agent-console-parts";
 import { StatusDot } from "@/components/cookie-bot-shared";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,7 +28,6 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Popover,
@@ -69,223 +67,10 @@ function useSessionNamer(sessions: readonly AgentSession[]): SessionNamer {
 
 function ProfileChip({ name }: { name: string }) {
   return (
-    <span className="max-w-48 truncate rounded-md bg-foreground/6 px-1.5 py-0.5 text-[11px] text-foreground">
-      {name}
+    <span className="flex max-w-48 items-center gap-x-1.5 truncate">
+      <span aria-hidden="true">·</span>
+      <span className="truncate text-foreground/80">{name}</span>
     </span>
-  );
-}
-
-function RequestCard({
-  item,
-  agentName,
-  profileName,
-  agentConsole,
-  now,
-}: {
-  item: AgentThreadItem;
-  agentName: string;
-  profileName: string | null;
-  agentConsole: AgentConsole;
-  now: number;
-}) {
-  const { t } = useTranslation();
-  const { relative } = useTimeFormat();
-  const [answer, setAnswer] = useState("");
-  const [busy, setBusy] = useState(false);
-  const baseId = useId();
-  const isHelp = item.kind === "help";
-
-  const send = async (text: string) => {
-    setBusy(true);
-    const ok = await agentConsole.answer(item.id, text);
-    setBusy(false);
-    if (ok) setAnswer("");
-  };
-
-  const dismissButton = (
-    <Button
-      type="button"
-      variant="subtle"
-      size="sm"
-      className="h-8 rounded-lg text-xs"
-      disabled={busy}
-      data-testid="agent-dismiss"
-      onClick={() => {
-        void agentConsole.dismiss(item.id);
-      }}
-    >
-      {t("agent.actions.dismiss")}
-    </Button>
-  );
-
-  return (
-    <article
-      data-testid={`agent-request-${item.id}`}
-      aria-labelledby={`${baseId}-title`}
-      className="flex flex-col gap-2 rounded-xl bg-warning/10 p-3"
-    >
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        {isHelp ? (
-          <LuHand className="size-3.5 text-warning-text" aria-hidden="true" />
-        ) : (
-          <LuMessageCircleQuestion
-            className="size-3.5 text-warning-text"
-            aria-hidden="true"
-          />
-        )}
-        <span id={`${baseId}-title`} className="font-medium text-foreground">
-          {t(
-            isHelp ? "agent.request.helpTitle" : "agent.request.questionTitle",
-            { agent: agentName },
-          )}
-        </span>
-        <time dateTime={new Date(item.at).toISOString()}>
-          {relative(item.at, now)}
-        </time>
-        {profileName && <ProfileChip name={profileName} />}
-      </header>
-      <p className="text-sm break-words whitespace-pre-wrap text-foreground">
-        {item.text}
-      </p>
-      {isHelp ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {item.profile_id && (
-            <Button
-              type="button"
-              variant="soft"
-              size="sm"
-              className="h-8 gap-1.5 rounded-lg text-xs"
-              data-testid="agent-show-window"
-              onClick={() => {
-                if (item.profile_id)
-                  void agentConsole.showWindow(item.profile_id);
-              }}
-            >
-              <LuAppWindow className="size-3.5" aria-hidden="true" />
-              {t("agent.actions.showWindow")}
-            </Button>
-          )}
-          <NoteAction
-            label={t("agent.actions.handBack")}
-            icon={<LuUndo2 className="size-3.5" aria-hidden="true" />}
-            placeholder={t("agent.actions.handBackPlaceholder")}
-            testId="agent-hand-back"
-            onConfirm={(note) => agentConsole.answer(item.id, note ?? "")}
-          />
-          {dismissButton}
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          {item.choices.length > 0 && (
-            <div
-              role="group"
-              aria-label={t("agent.request.choices")}
-              className="flex flex-wrap gap-2"
-            >
-              {item.choices.map((choice) => (
-                <Button
-                  key={choice}
-                  type="button"
-                  size="sm"
-                  variant="soft"
-                  className="h-8 rounded-lg text-xs"
-                  disabled={busy}
-                  data-testid="agent-choice"
-                  onClick={() => {
-                    void send(choice);
-                  }}
-                >
-                  {choice}
-                </Button>
-              ))}
-            </div>
-          )}
-          <form
-            className="flex min-w-48 flex-1 items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (answer.trim()) void send(answer.trim());
-            }}
-          >
-            <Label htmlFor={`${baseId}-answer`} className="sr-only">
-              {t("agent.request.answerLabel")}
-            </Label>
-            <Input
-              id={`${baseId}-answer`}
-              variant="soft"
-              value={answer}
-              maxLength={MAX_TEXT_CHARS}
-              placeholder={t("agent.request.answerPlaceholder")}
-              className="h-8 text-xs md:text-xs"
-              data-testid="agent-answer-input"
-              onChange={(event) => {
-                setAnswer(event.target.value);
-              }}
-            />
-            <Button
-              type="submit"
-              size="sm"
-              className="h-8 gap-1.5 rounded-lg text-xs"
-              disabled={busy || answer.trim().length === 0}
-              data-testid="agent-answer-send"
-            >
-              <LuSend className="size-3.5" aria-hidden="true" />
-              {t("agent.request.send")}
-            </Button>
-          </form>
-          {dismissButton}
-        </div>
-      )}
-    </article>
-  );
-}
-
-/** Open questions and help requests from every agent. */
-export function NeedsYouList({
-  agentConsole,
-  profileNames,
-  now,
-}: {
-  agentConsole: AgentConsole;
-  profileNames: Map<string, string>;
-  now: number;
-}) {
-  const { t } = useTranslation();
-  const nameOf = useSessionNamer(agentConsole.sessions);
-  const requests = agentConsole.openRequests;
-
-  return (
-    <section
-      data-testid="agent-needs-you"
-      aria-labelledby="agent-needs-you-title"
-      className="flex max-h-[40vh] shrink-0 flex-col gap-2 overflow-y-auto"
-    >
-      <h3
-        id="agent-needs-you-title"
-        className="flex items-center gap-2 text-xs font-semibold tracking-wide text-warning-text uppercase"
-      >
-        {t("agent.request.needsYou")}
-        <span className="tabular-nums">{requests.length}</span>
-      </h3>
-      <p className="sr-only" aria-live="polite">
-        {t("agent.request.waitingCount", { count: requests.length })}
-      </p>
-      {requests.map((item) => (
-        <RequestCard
-          key={item.id}
-          item={item}
-          agentName={nameOf(item.session_id)}
-          profileName={
-            item.profile_id
-              ? (profileNames.get(item.profile_id) ??
-                t("common.labels.unknownProfile"))
-              : null
-          }
-          agentConsole={agentConsole}
-          now={now}
-        />
-      ))}
-    </section>
   );
 }
 
@@ -318,7 +103,7 @@ function SessionButton({
       onClick={onSelect}
       className={cn(
         "flex w-full cursor-pointer flex-col gap-1 rounded-lg px-2 py-2 text-left transition-colors duration-100 hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        selected && "bg-foreground/7 hover:bg-foreground/7",
+        selected && "bg-foreground/8 hover:bg-foreground/8",
       )}
     >
       <span className="flex min-w-0 items-center gap-2">
@@ -413,7 +198,7 @@ function SessionList({
         }}
         className={cn(
           "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-medium transition-colors duration-100 hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          selectedSessionId === null && "bg-foreground/7 hover:bg-foreground/7",
+          selectedSessionId === null && "bg-foreground/8 hover:bg-foreground/8",
         )}
       >
         {t("agent.sessions.all")}
@@ -536,6 +321,9 @@ function ThreadEntry({
             )}
           </div>
         </div>
+        <p className="text-[11px] text-muted-foreground">
+          {t("agent.thread.feedbackAnonymous")}
+        </p>
       </div>
     );
   }
@@ -674,7 +462,7 @@ function ProfilePicker({
           aria-controls={listId}
           aria-label={t("agent.composer.profile")}
           data-testid="agent-composer-profile"
-          className="h-8 max-w-56 justify-between gap-2 rounded-lg text-xs font-normal"
+          className="h-8 max-w-56 shrink-0 justify-between gap-2 rounded-lg text-xs font-normal"
         >
           <span className="truncate">
             {selected ?? t("agent.composer.noProfile")}
@@ -785,7 +573,7 @@ function Composer({
 
   return (
     <form
-      className="flex shrink-0 flex-col gap-2 border-t border-foreground/6 p-3"
+      className="flex shrink-0 flex-col gap-2 p-2"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -797,7 +585,7 @@ function Composer({
       <Textarea
         ref={textareaRef}
         id={inputId}
-        rows={2}
+        rows={1}
         value={text}
         maxLength={MAX_TEXT_CHARS}
         aria-describedby={hintId}
@@ -807,7 +595,7 @@ function Composer({
             : t("agent.composer.placeholderAll")
         }
         variant="soft"
-        className="min-h-14 resize-none text-sm"
+        className="max-h-32 min-h-9 resize-none text-sm field-sizing-content"
         data-testid="agent-composer-input"
         onChange={(event) => {
           setText(event.target.value);
@@ -823,7 +611,7 @@ function Composer({
           }
         }}
       />
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         <ProfilePicker
           profiles={profiles}
           value={profileId}
@@ -832,14 +620,14 @@ function Composer({
         />
         <span
           id={hintId}
-          className="hidden text-[11px] text-muted-foreground @2xl:inline"
+          className="hidden min-w-0 truncate text-[11px] text-muted-foreground @2xl:inline"
         >
           {t("agent.composer.hint")}
         </span>
         <Button
           type="submit"
           size="sm"
-          className="ml-auto h-8 gap-1.5 rounded-lg text-xs"
+          className="ml-auto h-8 shrink-0 gap-1.5 rounded-lg text-xs"
           disabled={busy || text.trim().length === 0}
           data-testid="agent-composer-send"
         >
@@ -852,6 +640,7 @@ function Composer({
 }
 
 export function AgentConversation({
+  lead,
   agentConsole,
   profiles,
   profileNames,
@@ -864,6 +653,8 @@ export function AgentConversation({
   preferredProfileIds,
   now,
 }: {
+  /** Requests and notices above the conversation; they scroll with it. */
+  lead?: ReactNode;
   agentConsole: AgentConsole;
   profiles: BrowserProfile[];
   profileNames: Map<string, string>;
@@ -897,60 +688,73 @@ export function AgentConversation({
   }, [items]);
 
   return (
-    <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(12rem,1fr)] gap-3 @3xl:grid-cols-[16rem_minmax(0,1fr)] @3xl:grid-rows-[minmax(0,1fr)]">
-      <SessionList
-        sessions={agentConsole.sessions}
-        selectedSessionId={selectedSessionId}
-        onSelectSession={onSelectSession}
-        now={now}
-      />
-      <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-foreground/3">
-        <div
-          ref={threadRef}
-          role="log"
-          aria-label={t("agent.thread.label")}
-          data-testid="agent-thread"
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3"
-          onScroll={() => {
-            const element = threadRef.current;
-            if (!element) return;
-            stickToBottom.current =
-              element.scrollHeight - element.scrollTop - element.clientHeight <
-              48;
-          }}
-        >
-          {items.length === 0 ? (
-            <p className="m-auto max-w-sm text-center text-xs text-muted-foreground">
-              {t("agent.thread.empty")}
-            </p>
-          ) : (
-            items.map((item) => (
-              <ThreadEntry
-                key={item.id}
-                item={item}
-                nameOf={nameOf}
-                profileName={
-                  item.profile_id
-                    ? (profileNames.get(item.profile_id) ??
-                      t("common.labels.unknownProfile"))
-                    : null
-                }
-                now={now}
-              />
-            ))
-          )}
+    // The composer stays on screen under everything that scrolls; a short
+    // window scrolls the requests, the agents and the thread together.
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1">
+        {lead}
+        <div className="grid min-h-[14rem] flex-1 grid-rows-[auto_minmax(10rem,1fr)] gap-3 @3xl:grid-cols-[16rem_minmax(0,1fr)] @3xl:grid-rows-[minmax(0,1fr)]">
+          <SessionList
+            sessions={agentConsole.sessions}
+            selectedSessionId={selectedSessionId}
+            onSelectSession={onSelectSession}
+            now={now}
+          />
+          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-foreground/5">
+            <div
+              ref={threadRef}
+              role="log"
+              aria-label={t("agent.thread.label")}
+              data-testid="agent-thread"
+              className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3"
+              onScroll={() => {
+                const element = threadRef.current;
+                if (!element) return;
+                stickToBottom.current =
+                  element.scrollHeight -
+                    element.scrollTop -
+                    element.clientHeight <
+                  48;
+              }}
+            >
+              {items.length === 0 ? (
+                <p className="m-auto max-w-sm text-center text-xs text-muted-foreground">
+                  {t("agent.thread.empty")}
+                </p>
+              ) : (
+                items.map((item) => (
+                  <ThreadEntry
+                    key={item.id}
+                    item={item}
+                    nameOf={nameOf}
+                    profileName={
+                      item.profile_id
+                        ? (profileNames.get(item.profile_id) ??
+                          t("common.labels.unknownProfile"))
+                        : null
+                    }
+                    now={now}
+                  />
+                ))
+              )}
+            </div>
+          </div>
         </div>
-        <Composer
-          agentConsole={agentConsole}
-          sessionId={selectedSessionId}
-          sessionName={nameOf(selectedSessionId)}
-          profiles={profiles}
-          profileId={composerProfileId}
-          onProfileChange={onComposerProfileChange}
-          focusRequested={focusComposer}
-          onFocused={onComposerFocused}
-          preferredIds={preferredProfileIds}
-        />
+      </div>
+      <div className="grid shrink-0 gap-3 @3xl:grid-cols-[16rem_minmax(0,1fr)]">
+        <div className="rounded-xl bg-foreground/5 @3xl:col-start-2">
+          <Composer
+            agentConsole={agentConsole}
+            sessionId={selectedSessionId}
+            sessionName={nameOf(selectedSessionId)}
+            profiles={profiles}
+            profileId={composerProfileId}
+            onProfileChange={onComposerProfileChange}
+            focusRequested={focusComposer}
+            onFocused={onComposerFocused}
+            preferredIds={preferredProfileIds}
+          />
+        </div>
       </div>
     </div>
   );

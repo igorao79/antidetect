@@ -1,5 +1,3 @@
-"use client";
-
 import type { RowData } from "@tanstack/react-table";
 import type {
   LegacyColumn as Column,
@@ -272,7 +270,7 @@ export function TableFilterControls({
         role="status"
         className="px-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
       >
-        {t("tables.results", { count, total })}
+        {t("tables.results", { shown: count, count: total })}
       </span>
     </div>
   );
@@ -696,7 +694,7 @@ export function TableViewControls<T extends RowData>({
               </>
             )}
             {sorting.length > 1 && (
-              <span className="rounded-full bg-foreground/10 px-1.5 text-[10px] leading-4 tabular-nums">
+              <span className="rounded-full bg-foreground/12 px-1.5 text-[10px] leading-4 tabular-nums">
                 +{sorting.length - 1}
               </span>
             )}
@@ -849,7 +847,7 @@ export function TableViewControls<T extends RowData>({
                   data-column-id={label.id}
                   layout={motionAllowed ? "position" : false}
                   transition={MOTION_SPRING.position}
-                  className="flex min-h-8 items-center gap-0.5 rounded-md pr-0.5 transition-colors duration-100 hover:bg-foreground/6"
+                  className="flex min-h-8 items-center gap-0.5 rounded-md pr-0.5 transition-colors duration-100 hover:bg-foreground/8"
                 >
                   <label
                     htmlFor={`table-visible-${view.id}-${label.id}`}
@@ -1015,7 +1013,7 @@ export function TableSelectHeader<T extends RowData>({
   const selected = selectable.filter((row) => row.getIsSelected()).length;
   return (
     <TableCheckboxSlot>
-      <span data-slot="table-selection" className="flex items-center gap-1.5">
+      <span data-slot="table-selection" className="flex items-center gap-2.5">
         <Checkbox
           aria-label={t("common.aria.selectAll")}
           className="relative after:absolute after:-inset-2 after:content-['']"
@@ -1060,7 +1058,7 @@ export function TableRowCheckbox<T extends RowData>({
   const name = (row.original as { name?: unknown }).name;
   return (
     <TableCheckboxSlot>
-      <span data-slot="table-selection" className="flex items-center gap-1.5">
+      <span data-slot="table-selection" className="flex items-center gap-2.5">
         <Checkbox
           aria-label={
             typeof name === "string" && name
@@ -1090,10 +1088,7 @@ export function TableRowCheckbox<T extends RowData>({
           }}
         />
         {icon && selectColumnHoldsIcons(table) && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none flex size-4 shrink-0 items-center justify-center"
-          >
+          <span className="flex size-4 shrink-0 items-center justify-center">
             {icon}
           </span>
         )}

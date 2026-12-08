@@ -1,5 +1,3 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -67,7 +65,7 @@ export function ProxyExportDialog({ isOpen, onClose }: ProxyExportDialogProps) {
   }, [exportContent, t]);
 
   const handleDownload = useCallback(() => {
-    const filename = format === "json" ? "proxies.json" : "proxies.txt";
+    const filename = `proxies.${format}`;
     const mimeType = format === "json" ? "application/json" : "text/plain";
 
     const blob = new Blob([exportContent], { type: mimeType });

@@ -66,7 +66,7 @@ pnpm e2e:integrations
 
 ## Устройство
 
-- `src/` — интерфейс (Next.js, React).
+- `src/` — интерфейс (React, Vite).
 - `src-tauri/src/` — вся логика на Rust (Tauri): запуск браузеров, отпечатки, прокси, профили, API.
 - `e2e/` — нативные E2E-тесты.
 - `scripts/scenarios/` — проверки на реальных браузерах.

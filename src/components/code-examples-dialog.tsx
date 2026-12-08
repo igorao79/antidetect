@@ -1,5 +1,3 @@
-"use client";
-
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useId, useState } from "react";
@@ -130,7 +128,7 @@ export function CodeExamplesDialog({
                       "relative flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       active
                         ? "font-medium text-foreground"
-                        : "text-muted-foreground hover:bg-foreground/4 hover:text-foreground",
+                        : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
                     )}
                   >
                     {active && (
@@ -140,7 +138,7 @@ export function CodeExamplesDialog({
                         }
                         initial={false}
                         aria-hidden="true"
-                        className="absolute inset-0 -z-10 rounded-lg bg-foreground/7"
+                        className="absolute inset-0 -z-10 rounded-lg bg-foreground/8"
                         transition={
                           animate ? MOTION_SPRING.position : { duration: 0 }
                         }
@@ -168,7 +166,9 @@ export function CodeExamplesDialog({
                 <TabsPrimitive.Content
                   key={example.id}
                   value={example.id}
-                  className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto outline-none"
+                  // In the dialog's padding, the scrollbar stays off the
+                  // snippets' copy buttons (see integrations-dialog.tsx).
+                  className="-me-3 flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto pe-3 outline-none"
                 >
                   <motion.div
                     initial={animate ? { x: 6 } : false}

@@ -118,10 +118,10 @@ const CASES: Case[] = [
   },
   {
     method: "updateProfile",
-    args: ["p1", { status_id: "", start_urls: [] }],
+    args: ["p1", { status_id: "", start_urls: [], launch_args: ["--mute-audio"] }],
     verb: "PUT",
     path: "/v1/profiles/p1",
-    body: { status_id: "", start_urls: [] },
+    body: { status_id: "", start_urls: [], launch_args: ["--mute-audio"] },
     operation: "PUT /v1/profiles/{id}",
   },
   {
@@ -348,6 +348,30 @@ const CASES: Case[] = [
     path: "/v1/profiles/p1/agent/pick",
     body: { timeout_ms: 15000 },
     operation: "POST /v1/profiles/{id}/agent/pick",
+  },
+  {
+    method: "agentHold",
+    args: ["p1", { selector: "#press", duration_ms: 4000 }],
+    verb: "POST",
+    path: "/v1/profiles/p1/agent/hold",
+    body: { selector: "#press", duration_ms: 4000 },
+    operation: "POST /v1/profiles/{id}/agent/hold",
+  },
+  {
+    method: "agentDialog",
+    args: ["p1"],
+    verb: "GET",
+    path: "/v1/profiles/p1/agent/dialog",
+    body: null,
+    operation: "GET /v1/profiles/{id}/agent/dialog",
+  },
+  {
+    method: "agentHandleDialog",
+    args: ["p1", { accept: true, prompt_text: "Bob" }],
+    verb: "POST",
+    path: "/v1/profiles/p1/agent/handle-dialog",
+    body: { accept: true, prompt_text: "Bob" },
+    operation: "POST /v1/profiles/{id}/agent/handle-dialog",
   },
   // -- remote sessions -----------------------------------------------------
   {

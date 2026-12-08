@@ -18,6 +18,8 @@ import {
   CRX_EXTENSION_VERSION,
   extensionIconPngBase64,
   extensionZipBase64,
+  TEST_BROWSER_VERSION,
+  TEST_IDENTITY_ID,
   wireGuardFixture,
   writeChromiumCookies,
   writeChromiumHistory,
@@ -28,13 +30,13 @@ async function createProfile(app, name = "Entity Profile") {
   return app.invoke("create_browser_profile_new", {
     name,
     browserStr: "wayfern",
-    version: "150.0.7871.100",
+    version: TEST_BROWSER_VERSION,
     releaseType: "stable",
     proxyId: null,
     vpnId: null,
     // CRUD-focused suites use a deterministic stored fingerprint. The browser
     // suite separately exercises real Wayfern fingerprint generation.
-    wayfernConfig: { fingerprint: "{}" },
+    wayfernConfig: { identity_id: TEST_IDENTITY_ID },
     groupId: null,
     ephemeral: false,
     dnsBlocklist: null,
@@ -378,6 +380,11 @@ test("profile, group, proxy, tag, metadata, clone, and bulk-delete lifecycle", a
         launchHook: "file:///etc/passwd",
       });
       assert.match(invalidHook, /INVALID_LAUNCH_HOOK_URL/);
+      const invalidRule = await app.invokeError(
+        "update_profile_proxy_bypass_rules",
+        { profileId: profile.id, rules: ["localhost", "(unclosed"] },
+      );
+      assert.match(invalidRule, /BYPASS_RULE_INVALID/);
       await app.invoke("update_profile_proxy_bypass_rules", {
         profileId: profile.id,
         rules: ["localhost", "*.internal.example"],
@@ -626,7 +633,7 @@ test("profile, group, proxy, tag, metadata, clone, and bulk-delete lifecycle", a
         duplicateStrategy: "rename",
         // A stored fingerprint, as elsewhere in this suite: generating a real
         // one shells out to the Wayfern binary, which no CRUD suite installs.
-        wayfernConfig: { fingerprint: "{}" },
+        wayfernConfig: { identity_id: TEST_IDENTITY_ID },
       });
       assert.equal(
         importBatch.imported_count,
@@ -768,7 +775,7 @@ test("profile, group, proxy, tag, metadata, clone, and bulk-delete lifecycle", a
         ],
         groupId: null,
         duplicateStrategy: "rename",
-        wayfernConfig: { fingerprint: "{}" },
+        wayfernConfig: { identity_id: TEST_IDENTITY_ID },
       });
       assert.equal(geckoBatch.failed_count, 1);
       assert.match(
@@ -791,7 +798,7 @@ test("profile, group, proxy, tag, metadata, clone, and bulk-delete lifecycle", a
         ],
         groupId: null,
         duplicateStrategy: "rename",
-        wayfernConfig: { fingerprint: "{}" },
+        wayfernConfig: { identity_id: TEST_IDENTITY_ID },
         importId: "e2e-cancelled",
       });
       assert.equal(cancelledBatch.cancelled, true);
@@ -823,11 +830,11 @@ test("profile, group, proxy, tag, metadata, clone, and bulk-delete lifecycle", a
       const createDnsArgs = {
         name: "DNS Profile",
         browserStr: "wayfern",
-        version: "150.0.7871.100",
+        version: TEST_BROWSER_VERSION,
         releaseType: "stable",
         proxyId: null,
         vpnId: null,
-        wayfernConfig: { fingerprint: "{}" },
+        wayfernConfig: { identity_id: TEST_IDENTITY_ID },
         groupId: null,
         ephemeral: false,
         dnsBlocklist: null,
@@ -1157,6 +1164,32 @@ test("extensions, extension groups, VPN storage, DNS rules, and event-backed ass
       name: "Updated WireGuard",
     });
     assert.equal(updatedVpn.name, "Updated WireGuard");
+    const vpnFields = await app.invoke("get_vpn_config_fields", {
+      vpnId: vpn.id,
+    });
+    assert.ok(vpnFields.privateKey && vpnFields.peerEndpoint);
+    const editedFields = {
+      ...vpnFields,
+      peerEndpoint: "198.51.100.7:443",
+      dns: "1.1.1.1",
+    };
+    await app.invoke("update_vpn_config", {
+      vpnId: vpn.id,
+      name: "Updated WireGuard",
+      fields: editedFields,
+    });
+    assert.deepEqual(
+      await app.invoke("get_vpn_config_fields", { vpnId: vpn.id }),
+      editedFields,
+    );
+    assert.match(
+      await app.invokeError("update_vpn_config", {
+        vpnId: vpn.id,
+        name: "Updated WireGuard",
+        fields: { ...editedFields, privateKey: "short" },
+      }),
+      /PrivateKey is not valid base64/,
+    );
     assert.equal(
       (await app.invoke("get_vpn_status", { vpnId: vpn.id })).connected,
       false,
@@ -1402,6 +1435,51 @@ test("cookie import/copy/export, profile encryption, and traffic-stat read/clear
       false,
     );
 
+    assert.deepEqual(
+      await app.invoke("get_profile_activity", { profileId: source.id }),
+      { launches: 0, run_seconds: 0 },
+    );
+    const sharedBookmarks = [{ title: "Docs", url: "https://docs.example" }];
+    assert.deepEqual(await app.invoke("get_shared_bookmarks"), []);
+    assert.deepEqual(
+      await app.invoke("set_shared_bookmarks", { bookmarks: sharedBookmarks }),
+      sharedBookmarks,
+    );
+    assert.deepEqual(await app.invoke("get_shared_bookmarks"), sharedBookmarks);
+    await app.invoke("set_shared_bookmarks", { bookmarks: [] });
+    const bookmarksFile = path.join(app.dataRoot, "Bookmarks");
+    await writeFile(
+      bookmarksFile,
+      JSON.stringify({
+        roots: {
+          bookmark_bar: {
+            type: "folder",
+            name: "Bar",
+            children: [
+              { type: "url", name: "Docs", url: "https://docs.example" },
+            ],
+          },
+        },
+      }),
+    );
+    assert.deepEqual(
+      await app.invoke("read_bookmarks_file", { path: bookmarksFile }),
+      sharedBookmarks,
+    );
+    assert.match(
+      await app.invokeError("read_bookmarks_file", {
+        path: path.join(app.dataRoot, "missing"),
+      }),
+      /BOOKMARKS_FILE_INVALID/,
+    );
+    assert.deepEqual(await app.invoke("check_extension_updates"), []);
+    assert.match(
+      await app.invokeError("update_extension_from_store", {
+        extensionId: "missing",
+        acceptNewPermissions: false,
+      }),
+      /EXTENSION_NOT_FOUND/,
+    );
     assert.deepEqual(await app.invoke("get_all_traffic_snapshots"), []);
     assert.equal(
       await app.invoke("get_profile_traffic_snapshot", {
@@ -1555,11 +1633,11 @@ test("a storage state file moves cookies and Local Storage into a closed profile
     const ephemeral = await app.invoke("create_browser_profile_new", {
       name: "Storage Ephemeral",
       browserStr: "wayfern",
-      version: "150.0.7871.100",
+      version: TEST_BROWSER_VERSION,
       releaseType: "stable",
       proxyId: null,
       vpnId: null,
-      wayfernConfig: { fingerprint: "{}" },
+      wayfernConfig: { identity_id: TEST_IDENTITY_ID },
       groupId: null,
       ephemeral: true,
       dnsBlocklist: null,
@@ -1582,6 +1660,94 @@ test("a storage state file moves cookies and Local Storage into a closed profile
     } else {
       assert.deepEqual(storage, { in_memory: true, reason: null });
     }
+  });
+});
+
+test("oversized site data is found, moved aside without touching logins, and its backup deleted", async () => {
+  await withApp("entities-site-storage", async (app) => {
+    const profile = await createProfile(app, "Site Storage");
+    const dataDir = path.join(
+      app.dataRoot,
+      "data",
+      "profiles",
+      profile.id,
+      "profile",
+    );
+    const site = path.join(
+      dataDir,
+      "Default",
+      "IndexedDB",
+      "https_studio.example_0",
+    );
+    await mkdir(path.join(site, "1.indexeddb.blob"), { recursive: true });
+    // Sparse: 3 GiB to the size check, nothing on the disk.
+    const big = await open(path.join(site, "1.indexeddb.blob", "blob"), "w");
+    await big.truncate(3 * 1024 ** 3);
+    await big.close();
+    await mkdir(path.join(dataDir, "Default", "Network"), { recursive: true });
+    await writeFile(
+      path.join(dataDir, "Default", "Network", "Cookies"),
+      "cookie-db",
+    );
+    await writeFile(path.join(dataDir, "Default", "Login Data"), "logins");
+
+    const report = await app.invoke("get_profile_site_storage", {
+      profileId: profile.id,
+    });
+    assert.equal(report.threshold_bytes, 2 * 1024 ** 3);
+    assert.equal(report.oversized.length, 1);
+    const [oversized] = report.oversized;
+    assert.equal(oversized.origin, "https://studio.example");
+    assert.equal(oversized.kind, "indexed_db");
+    assert.equal(oversized.bytes, 3 * 1024 ** 3);
+
+    assert.match(
+      await app.invokeError("repair_profile_site_storage", {
+        profileId: profile.id,
+        storageIds: ["Default/IndexedDB/../../Local State"],
+      }),
+      /SITE_STORAGE_NOT_FOUND/,
+    );
+
+    const repaired = await app.invoke("repair_profile_site_storage", {
+      profileId: profile.id,
+      storageIds: [oversized.id],
+    });
+    assert.deepEqual(repaired.oversized, []);
+    assert.equal(repaired.backups.length, 1);
+    assert.equal(repaired.backups[0].origin, "https://studio.example");
+    assert.equal(existsSync(site), false);
+    const idb = await readdir(path.join(dataDir, "Default", "IndexedDB"));
+    assert.equal(idb.length, 1);
+    assert.match(idb[0], /^https_studio\.example_0\.donut-backup-\d{8}-\d{6}$/);
+    assert.equal(
+      await readFile(
+        path.join(dataDir, "Default", "Network", "Cookies"),
+        "utf8",
+      ),
+      "cookie-db",
+    );
+    assert.equal(
+      await readFile(path.join(dataDir, "Default", "Login Data"), "utf8"),
+      "logins",
+    );
+
+    const cleaned = await app.invoke("delete_profile_site_storage_backup", {
+      profileId: profile.id,
+      backupId: repaired.backups[0].id,
+    });
+    assert.deepEqual(cleaned.backups, []);
+    assert.deepEqual(
+      await readdir(path.join(dataDir, "Default", "IndexedDB")),
+      [],
+    );
+    assert.match(
+      await app.invokeError("delete_profile_site_storage_backup", {
+        profileId: profile.id,
+        backupId: repaired.backups[0].id,
+      }),
+      /SITE_STORAGE_NOT_FOUND/,
+    );
   });
 });
 
@@ -1755,8 +1921,8 @@ test("bulk edit changes only the ticked settings, checks every value first, and 
       assert.equal(profile.wayfern_config.block_images, true);
       assert.equal(profile.wayfern_config.webrtc_mode, "block");
       assert.equal(
-        profile.wayfern_config.fingerprint,
-        "{}",
+        profile.wayfern_config.identity_id,
+        TEST_IDENTITY_ID,
         "the device stays unless asked",
       );
     }
@@ -1793,7 +1959,7 @@ test("bulk edit changes only the ticked settings, checks every value first, and 
       assert.equal(profile.note ?? null, null);
       assert.equal(profile.group_id ?? null, null);
       assert.equal(profile.status_id, status.id, "left out means kept");
-      assert.equal(profile.wayfern_config.fingerprint ?? null, null);
+      assert.equal(profile.wayfern_config.identity_id ?? null, null);
       assert.equal(profile.wayfern_config.block_images, true);
     }
     assert.deepEqual((await app.invoke("get_all_tags")).sort(), ["bulk"]);
@@ -1875,7 +2041,7 @@ test("templates keep settings but never a device, and a batch stops at the hourl
           tags: ["mail", " mail "],
           ephemeral: true,
           clear_on_close: true,
-          wayfern_config: { fingerprint: "{}", os: "linux" },
+          wayfern_config: { identity_id: TEST_IDENTITY_ID, os: "linux" },
         },
       });
       assert.equal(mail.settings.name_prefix, "Mail");
@@ -1917,35 +2083,6 @@ test("templates keep settings but never a device, and a batch stops at the hourl
       // Nothing to stop: cancelling with no batch running is harmless.
       await app.invoke("cancel_bulk_create_profiles");
 
-      // The signed-out allowance is eight an hour. With eight used, one more
-      // manual profile would only warn, but a batch never goes past it. The
-      // window is read on its first use, and nothing above used it, so the
-      // file is read without a restart (a restart would also drop the seeded
-      // browser, which has no binary).
-      const now = Math.floor(Date.now() / 1000);
-      await writeFile(
-        path.join(app.dataRoot, "data", "settings", "profile_generations.json"),
-        JSON.stringify({
-          generations: {
-            local: Array.from({ length: 8 }, (_, i) => now - 600 + i),
-          },
-        }),
-      );
-      const before = (await app.invoke("list_browser_profiles")).length;
-      assert.match(
-        await app.invokeError("bulk_create_profiles", {
-          settings: saved.settings,
-          name: "Batch",
-          count: 3,
-        }),
-        /PROFILE_GENERATION_LIMIT_REACHED/,
-      );
-      assert.equal(
-        (await app.invoke("list_browser_profiles")).length,
-        before,
-        "a refused batch makes nothing",
-      );
-
       await app.invoke("delete_profile_template", { templateId: mail.id });
       assert.match(
         await app.invokeError("delete_profile_template", {
@@ -1972,12 +2109,11 @@ test("deleted profiles land in the trash and come back intact on restore", async
     const created = await app.invoke("create_browser_profile_new", {
       name: "Recoverable",
       browserStr: "wayfern",
-      version: "150.0.7871.100",
+      version: TEST_BROWSER_VERSION,
       releaseType: "stable",
       proxyId: null,
       vpnId: null,
       wayfernConfig: {
-        fingerprint: "{}",
         identity_id: "identity-e2e",
         identity_overrides: JSON.stringify({ userAgent: "Custom UA" }),
         location: JSON.stringify({
@@ -2021,7 +2157,7 @@ test("deleted profiles land in the trash and come back intact on restore", async
     assert.equal(trashed[0].id, created.id);
     assert.equal(trashed[0].name, "Recoverable");
     assert.equal(trashed[0].browser, "wayfern");
-    assert.equal(trashed[0].version, "150.0.7871.100");
+    assert.equal(trashed[0].version, TEST_BROWSER_VERSION);
     assert.equal(trashed[0].group_id, group.id);
     assert.equal(trashed[0].password_protected, false);
     assert.equal(trashed[0].sync_enabled, false);
@@ -2325,6 +2461,42 @@ test("proxies, VPNs, groups and templates go to the trash and come back as they 
     await app.invoke("trash_entity", { kind: "group", id: group.id });
     assert.equal(await app.invoke("empty_trash"), 1);
     assert.deepEqual(await app.invoke("list_trashed_entities"), []);
+
+    // A selection goes in one call. A used or missing id stays and says why;
+    // the rest still go, once each.
+    const batch = [];
+    for (const port of [11, 12])
+      batch.push(
+        await app.invoke("create_stored_proxy", {
+          name: `Batch Proxy ${port}`,
+          proxySettings: proxySettings(port),
+        }),
+      );
+    await app.invoke("update_profile_proxy", {
+      profileId: profile.id,
+      proxyId: batch[1].id,
+    });
+    const outcome = await app.invoke("trash_entities", {
+      kind: "proxy",
+      ids: [batch[0].id, batch[1].id, "missing", batch[0].id],
+    });
+    assert.equal(outcome.trashed, true);
+    assert.deepEqual(outcome.removed, [batch[0].id]);
+    assert.deepEqual(
+      outcome.failed.map((item) => item.id),
+      [batch[1].id, "missing"],
+    );
+    assert.match(outcome.failed[0].error, /ENTITY_IN_USE/);
+    assert.match(outcome.failed[1].error, /PROXY_NOT_FOUND/);
+    const left = (await app.invoke("get_stored_proxies")).map(
+      (item) => item.id,
+    );
+    assert.equal(left.includes(batch[0].id), false);
+    assert.equal(left.includes(batch[1].id), true);
+    assert.deepEqual(
+      (await app.invoke("list_trashed_entities")).map((item) => item.id),
+      [batch[0].id],
+    );
   });
 });
 
@@ -2711,7 +2883,10 @@ test("launch arguments and a custom fingerprint need no plan", async () => {
         browserStr: "wayfern",
         version: profile.version,
         releaseType: "stable",
-        wayfernConfig: { fingerprint: "{}", launch_args: ["--disable-gpu"] },
+        wayfernConfig: {
+          identity_id: TEST_IDENTITY_ID,
+          launch_args: ["--disable-gpu"],
+        },
       });
       assert.deepEqual(created.wayfern_config.launch_args, ["--disable-gpu"]);
 
@@ -2726,8 +2901,9 @@ test("launch arguments and a custom fingerprint need no plan", async () => {
       const cleared = (await app.invoke("list_browser_profiles")).find(
         (candidate) => candidate.id === profile.id,
       );
+      // The edit is accepted without a plan; upstream rebuilds the stored
+      // fingerprint from the profile's identity, so the raw value is not kept.
       assert.deepEqual(cleared.wayfern_config.launch_args ?? [], []);
-      assert.match(cleared.wayfern_config.fingerprint, /changed/);
     },
     { extraEnv: { WAYFERN_TEST_TOKEN: "" } },
   );
@@ -2846,6 +3022,39 @@ test("the fork's engine settings and Cookie Robot answer with their contract", a
   });
 });
 
+test("Cloudflare account generation keeps its settings and refuses to run unset", async () => {
+  await withApp("entities-cloudflare-contracts", async (app) => {
+    const settings = await app.invoke("cloudflare_settings");
+    assert.equal(settings.mailhubKey, "");
+    assert.equal(settings.hasSecret, false);
+    assert.deepEqual(await app.invoke("cloudflare_accounts"), []);
+
+    assert.match(
+      await app.invokeError("cloudflare_save_settings", {
+        mailhubKey: "",
+        mailhubSecret: "not-hex",
+      }),
+      /"code":"CLOUDFLARE_SECRET_INVALID"/,
+    );
+    const saved = await app.invoke("cloudflare_save_settings", {
+      mailhubKey: "",
+      country: " DE ",
+      ttlMinutes: 30,
+    });
+    assert.equal(saved.country, "de");
+    assert.equal(saved.ttlMinutes, 30);
+
+    assert.match(
+      await app.invokeError("cloudflare_generate"),
+      /"code":"CLOUDFLARE_MAILHUB_MISSING"/,
+    );
+    await app.invoke("cloudflare_delete_account", {
+      id: "00000000-0000-4000-8000-000000000000",
+    });
+    assert.deepEqual(await app.invoke("cloudflare_accounts"), []);
+  });
+});
+
 test("Pro launch arguments persist, clone, validate, and update the edit time", async () => {
   await withApp(
     "entities-launch-args-pro",
@@ -2926,68 +3135,10 @@ test("Pro launch arguments persist, clone, validate, and update the edit time", 
   );
 });
 
-test("the hourly profile allowance counts from a window that survives a restart", async () => {
+test("with no browser to ask, the profile creation allowance is unknown", async () => {
   await withApp("entities-generation-allowance", async (app) => {
-    // Signed out is the free plan: warned past its allowance, never refused,
-    // and with no profiles yet the allowance is eight an hour.
-    assert.deepEqual(await app.invoke("get_profile_creation_allowance"), {
-      enforcement: "soft",
-      per_hour: 8,
-      used: 0,
-      retry_after_secs: null,
-      remaining: 8,
-      close_a_browser: false,
-    });
-
-    // A generation that makes no fingerprint gives its slot back: this suite
-    // has no Wayfern binary, so the generation itself fails.
-    await app.invokeError("create_browser_profile_new", {
-      name: "Not generated",
-      browserStr: "wayfern",
-      version: "150.0.7871.100",
-      releaseType: "stable",
-      proxyId: null,
-      vpnId: null,
-      wayfernConfig: {},
-      groupId: null,
-      ephemeral: false,
-      dnsBlocklist: null,
-      launchHook: null,
-    });
-    assert.equal(
-      (await app.invoke("get_profile_creation_allowance")).used,
-      0,
-      "a failed generation is not counted",
-    );
-
-    const now = Math.floor(Date.now() / 1000);
-    await app.close();
-    await writeFile(
-      path.join(app.dataRoot, "data", "settings", "profile_generations.json"),
-      JSON.stringify({
-        generations: {
-          local: [
-            now - 4_000,
-            ...Array.from({ length: 8 }, (_, i) => now - 600 + i),
-          ],
-          // Another account's generations and ones older than an hour do
-          // not count against this device's signed-out allowance.
-          "someone-else": [now - 60],
-        },
-      }),
-    );
-    await app.start();
-
-    const full = await app.invoke("get_profile_creation_allowance");
-    assert.equal(full.enforcement, "soft");
-    assert.equal(full.per_hour, 8);
-    assert.equal(full.used, 8);
-    assert.equal(full.remaining, 0, "no batch fits past the allowance");
-    // The oldest of the eight leaves the window about 50 minutes from now.
-    assert.ok(
-      full.retry_after_secs > 2_900 && full.retry_after_secs <= 3_000,
-      `retry_after_secs ${full.retry_after_secs}`,
-    );
+    // The allowance is the browser's answer; this suite has no Wayfern binary.
+    assert.equal(await app.invoke("get_profile_creation_allowance"), null);
   });
 });
 

@@ -1,5 +1,3 @@
-"use client";
-
 import {
   flexRender,
   type RowData,
@@ -17,6 +15,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
+import type { TFunction } from "i18next";
 import { AnimatePresence, motion } from "motion/react";
 import type { Dispatch, SetStateAction } from "react";
 import * as React from "react";
@@ -41,6 +40,7 @@ import {
   LuPlus,
   LuPuzzle,
   LuRefreshCw,
+  LuShieldBan,
   LuShieldCheck,
   LuShuffle,
   LuSlidersHorizontal,
@@ -74,16 +74,18 @@ import {
   useProfileGroupDrag,
 } from "@/components/profile-group-drag";
 import { ProfileHandoffStatus } from "@/components/profile-handoff-status";
-import {
-  ProfileBypassRulesDialog,
-  ProfileDnsBlocklistDialog,
-  ProfileInfoDialog,
-  ProfileLaunchHookDialog,
-} from "@/components/profile-info-dialog";
+import { ProfileInfoDialog } from "@/components/profile-info-dialog";
 import {
   ProfileStatusChip,
   ProfileStatusesDialog,
 } from "@/components/profile-statuses-dialog";
+import type {
+  AgentActivityStore,
+  AgentSource,
+} from "@/components/profile-table/agent-activity";
+import { AgentCell } from "@/components/profile-table/agent-cell";
+import { AgentHoldMark } from "@/components/profile-table/agent-hold-mark";
+import { AgentTaskMenu } from "@/components/profile-table/agent-task-menu";
 import {
   type FitColumn,
   fitColumns,
@@ -104,8 +106,10 @@ import {
   useTrafficPolling,
 } from "@/components/profile-table/traffic-cell";
 import { TrafficSnapshotStore } from "@/components/profile-table/traffic-snapshots";
+import { WindowEye } from "@/components/profile-table/window-eye";
 import { ProfilesExportDialog } from "@/components/profiles-export-dialog";
 import { ProxyChoiceLabel } from "@/components/proxy-choice-label";
+import { reorderStep } from "@/components/row-reorder";
 import { SaveTemplateDialog } from "@/components/save-template-dialog";
 import {
   DATA_TABLE_CLASSES,
@@ -159,7 +163,6 @@ import { useBrowserState } from "@/hooks/use-browser-state";
 import { useCloudAuth } from "@/hooks/use-cloud-auth";
 import { cookieBotScopeFor, useCookieBot } from "@/hooks/use-cookie-bot";
 import { useMotionAllowed } from "@/hooks/use-motion-allowed";
-import { usePinnedProfiles } from "@/hooks/use-pinned-profiles";
 import { useProxyEvents } from "@/hooks/use-proxy-events";
 import { type ProxyHealth, useProxyHealth } from "@/hooks/use-proxy-health";
 import { useRemoteHandoff } from "@/hooks/use-remote-handoff";
@@ -171,6 +174,7 @@ import { useTeamLocks } from "@/hooks/use-team-locks";
 import { confirmLeave } from "@/hooks/use-unsaved-changes";
 import { useVpnEvents } from "@/hooks/use-vpn-events";
 import { useWorkspace } from "@/hooks/use-workspace";
+import { type AgentHold, showProfileWindow } from "@/lib/agent-console";
 import { parseBackendError, translateBackendError } from "@/lib/backend-errors";
 import {
   getBrowserDisplayName,
@@ -193,23 +197,34 @@ import {
   deleteCookieBotSchedule,
   runCookieBotNow,
 } from "@/lib/cookie-bot";
-import { DNS_BLOCKLIST_LEVELS } from "@/lib/dns-blocklist-levels";
+import {
+  DNS_BLOCKLIST_LEVELS,
+  dnsBlocklistLabelKey,
+} from "@/lib/dns-blocklist-levels";
 import { canUseCookieBot } from "@/lib/entitlements";
 import { formatRelativeTime } from "@/lib/flag-utils";
+import { lazyNamed } from "@/lib/lazy-named";
 import {
   MOTION_EASE_IN,
   MOTION_EASE_OUT,
   MOTION_SPRING,
   MOTION_SPRING_POSITION,
 } from "@/lib/motion";
-import { allPinned, pinnedFirst } from "@/lib/pinned-profiles";
+import { PINNED_PROFILES_KEY, parsePinned } from "@/lib/pinned-profiles";
 import { isMacOS } from "@/lib/platform";
 import { runProxyCheck } from "@/lib/proxy-check-store";
 import { orderProxyChoices } from "@/lib/proxy-choices";
 import { formatProxyUri } from "@/lib/proxy-uri";
+import { formatDuration, formatTimeAgo } from "@/lib/relative-time";
 import type { RemoteHandoffState } from "@/lib/remote-sessions";
 import { isKey } from "@/lib/shortcuts";
-import { resolveTableVisibility } from "@/lib/table-tools";
+import {
+  pinnedFirst,
+  resolveTableVisibility,
+  togglePins,
+} from "@/lib/table-tools";
+import { moveRows, orderRows, stepRows } from "@/lib/table-views";
+import { contentColumnWidth, textWidth } from "@/lib/text-width";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 import { cn } from "@/lib/utils";
 import type {
@@ -235,9 +250,13 @@ import { ProxyCheckButton } from "./proxy-check-button";
 import { ProxyExpiryMarker } from "./proxy-expiry";
 import { ProxyFormDialog } from "./proxy-form-dialog";
 import { ProxyGeneratorDialog } from "./proxy-generator-dialog";
-import { TrafficDetailsDialog } from "./traffic-details-dialog";
 import { Input } from "./ui/input";
 import { Skeleton } from "./ui/skeleton";
+
+const TrafficDetailsDialog = lazyNamed(
+  () => import("./traffic-details-dialog"),
+  "TrafficDetailsDialog",
+);
 
 declare module "@tanstack/table-core" {
   interface ColumnMeta<
@@ -255,23 +274,33 @@ declare module "@tanstack/table-core" {
 // Stable table meta type to pass volatile state/handlers into TanStack Table without
 // causing column definitions to be recreated on every render.
 interface TableMeta {
-  t: (key: string, options?: Record<string, unknown>) => string;
+  t: TFunction;
   /** Decorative motion may run (pointer user, no reduced motion). */
   motionAllowed: boolean;
   /** Profile id -> raw error of its last failed launch. */
   launchErrors: Record<string, string>;
   /** Measured route health of running profiles. */
   proxyHealth: Map<string, ProxyHealth>;
+  /** Profiles pinned above the rest on this device. */
+  pinned: ReadonlySet<string>;
   openDetails: (
     profile: BrowserProfile,
     method: "pointer" | "keyboard",
   ) => void;
   startRename: (profile: BrowserProfile) => void;
   launchRow: (profile: BrowserProfile) => void;
+  /** Stops a launch in progress before its browser opens. */
+  cancelRow: (profile: BrowserProfile) => void;
   stopRow: (profile: BrowserProfile) => void;
   selectedProfiles: string[];
   selectedDragProfiles: BrowserProfile[];
   canDragProfiles: (profiles: BrowserProfile[]) => boolean;
+  /** Puts profiles next to a row: the order they keep with no column sort. */
+  reorderProfiles: (
+    profileIds: string[],
+    targetId: string,
+    after: boolean,
+  ) => void;
   isClient: boolean;
   runningProfiles: Set<string>;
   launchingProfiles: Set<string>;
@@ -323,11 +352,8 @@ interface TableMeta {
   profileStatuses: ProfileStatus[];
   onManageStatuses: () => void;
 
-  // Click handlers for inline Ext / DNS cell editing
+  // Click handler for inline Ext cell editing
   onAssignExtensionGroup?: (profileIds: string[]) => void;
-  setDnsBlocklistProfile: React.Dispatch<
-    React.SetStateAction<BrowserProfile | null>
-  >;
 
   // Selection helpers
 
@@ -377,7 +403,6 @@ interface TableMeta {
   openProxyGeneratorFor: (profileId: string) => void;
 
   // Pins (this device only) and the bulk lock
-  pinned: ReadonlySet<string>;
   togglePin: (profileId: string) => void;
   toggleBulkLock: (profile: BrowserProfile) => void;
 
@@ -403,6 +428,15 @@ interface TableMeta {
       }
     | undefined;
   onLaunchWithSync: (profile: BrowserProfile) => void;
+
+  // Profiles the person holds against connected agents.
+  agentHolds: ReadonlyMap<string, AgentHold>;
+  onAgentHandBack: (profileId: string) => Promise<boolean>;
+
+  // Agent: set only when the account has the agent.
+  agentActivity: AgentActivityStore | null;
+  onAgentOpen: (source: AgentSource, profile: BrowserProfile) => void;
+  onAgentAsk: (profile: BrowserProfile) => void;
 
   // Cookie Bot
   cookieBotUnlocked: boolean;
@@ -479,6 +513,23 @@ function toggleRowRun(profile: BrowserProfile, meta: TableMeta) {
   else meta.launchRow(profile);
 }
 
+/** Whether the profile's browser window is on this device to bring forward. */
+function hasLocalWindow(profile: BrowserProfile, meta: TableMeta) {
+  const runtime = getRowRuntime(profile, meta);
+  return (
+    runtime.isRunning &&
+    !runtime.isRunningRemotely &&
+    !runtime.isLaunching &&
+    !runtime.isStopping
+  );
+}
+
+function showRowWindow(profile: BrowserProfile, meta: TableMeta) {
+  void showProfileWindow(profile.id).catch((error: unknown) => {
+    showErrorToast(translateBackendError(meta.t as never, error));
+  });
+}
+
 /** A backend error as the person reads it; a plain string gets `fallback`. */
 function readableError(
   t: TableMeta["t"],
@@ -498,31 +549,40 @@ function readableError(
  */
 const BOT_LABEL_WIDTH = 880;
 
-/** The name column keeps at least this much; other columns leave first. */
-const NAME_MIN_WIDTH = 220;
+/**
+ * The name column keeps at least this much, or its longest name when that
+ * is shorter; other columns leave first.
+ */
+const NAME_MIN_WIDTH = 180;
 
 /**
  * The columns that always show: select (wide enough to show the browser or
  * OS icon beside the checkbox), launch, sync and details.
  */
-const SELECT_COLUMN_WIDTH = 56;
+const SELECT_COLUMN_WIDTH = 60;
 const FIXED_COLUMNS_WIDTH = SELECT_COLUMN_WIDTH + 44 + 28 + 32;
+
+/** Columns sized to their content: padding of the cell and of its button. */
+const CONTENT_CHROME = 32;
 
 /**
  * Optional columns, most expendable first, with their floor and their share
- * of the container. The id, the note and the tags leave first: the details
- * panel and the search reach them. DNS and status stay longest: they are the
+ * of the container. Proxy, extensions, DNS and status take the width of
+ * their content instead (`contentWants`). The id, the note and the tags
+ * leave first: the details panel and the search reach them. DNS and status stay longest: they are the
  * controls the onboarding tour and the tips point at. The proxy column stays:
  * it is where a running row shows its traffic.
  */
 const FIT_COLUMNS: FitColumn[] = [
   { id: "profileId", floor: 100, pct: 0 },
+  { id: "launched", floor: 92, pct: 0.08 },
   { id: "note", floor: 80, pct: 0.1 },
   { id: "tags", floor: 100, pct: 0.12 },
   { id: "ext", floor: 95, pct: 0.11 },
   { id: "dns", floor: 95, pct: 0.11 },
   { id: "state", floor: 90, pct: 0.1 },
   { id: "bot", floor: 84, pct: 0.09 },
+  { id: "agent", floor: 140, pct: 0.24 },
   { id: "proxy", floor: 110, pct: 0.13, pinned: true },
 ];
 
@@ -570,7 +630,7 @@ function getProfileSyncStatusDot(
     | "error"
     | "disabled"
     | undefined,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
   errorMessage?: string,
 ): SyncStatusDot | null {
   const encrypted = profile.sync_mode === "Encrypted";
@@ -714,7 +774,7 @@ function ExtCell({
           type="button"
           disabled={isSaving}
           className={cn(
-            "flex h-6 w-full items-center rounded-md px-2 text-left text-sm transition-colors duration-100 hover:bg-foreground/6 disabled:opacity-50",
+            "flex h-6 w-full items-center rounded-md px-2 text-left text-sm transition-colors duration-100 hover:bg-foreground/8 disabled:opacity-50",
             FOCUS_RING,
           )}
         >
@@ -777,6 +837,7 @@ const COLUMN_ANCHORS: Partial<Record<string, CoachAnchorId>> = {
   proxy: "column-proxy",
   ext: "column-ext",
   dns: "column-dns",
+  agent: "column-agent",
 };
 
 function columnAnchor(columnId: string) {
@@ -824,12 +885,14 @@ function DnsCell({
           {...tipAnchor("row-dns")}
           disabled={isSaving}
           className={cn(
-            "flex h-6 w-full items-center rounded-md px-2 text-left text-sm transition-colors duration-100 hover:bg-foreground/6 disabled:opacity-50",
+            "flex h-6 w-full items-center rounded-md px-2 text-left text-sm transition-colors duration-100 hover:bg-foreground/8 disabled:opacity-50",
             FOCUS_RING,
           )}
           title={
-            level
-              ? meta.t("profiles.table.dnsLevel", { level })
+            currentLabel
+              ? meta.t("profiles.table.dnsLevel", {
+                  level: meta.t(currentLabel),
+                })
               : meta.t("dnsBlocklist.none")
           }
         >
@@ -837,7 +900,13 @@ function DnsCell({
             text={meta.t("profileTable.aria.dns", { name: profile.name })}
           />
           {currentLabel ? (
-            <span className="flex-1 truncate">{meta.t(currentLabel)}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <LuShieldBan
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground"
+              />
+              <span className="truncate">{meta.t(currentLabel)}</span>
+            </span>
           ) : (
             <EmptyCellValue label={meta.t("dnsBlocklist.none")} />
           )}
@@ -918,7 +987,7 @@ function StatusCell({
           data-slot="profile-status-cell"
           disabled={isSaving}
           className={cn(
-            "flex h-6 w-full min-w-0 items-center rounded-md px-2 text-left text-sm transition-colors duration-100 hover:bg-foreground/6 disabled:opacity-50",
+            "flex h-6 w-full min-w-0 items-center rounded-md px-2 text-left text-sm transition-colors duration-100 hover:bg-foreground/8 disabled:opacity-50",
             FOCUS_RING,
           )}
         >
@@ -1016,6 +1085,45 @@ function ProfileIdCell({
         successMessage={meta.t("toasts.success.copied")}
       />
     </div>
+  );
+}
+
+/** Unix seconds now, again each minute while mounted. */
+function useMinuteClock() {
+  const [now, setNow] = React.useState(() => Math.floor(Date.now() / 1000));
+  React.useEffect(() => {
+    const id = window.setInterval(() => {
+      setNow(Math.floor(Date.now() / 1000));
+    }, 60_000);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, []);
+  return now;
+}
+
+function LaunchedCell({ profile }: { profile: BrowserProfile }) {
+  const { t, i18n } = useTranslation();
+  const now = useMinuteClock();
+  return (
+    <span className="block truncate text-xs text-muted-foreground">
+      {profile.last_launch
+        ? formatTimeAgo(profile.last_launch, now, i18n.language)
+        : t("profileInfo.values.never")}
+    </span>
+  );
+}
+
+/** How long the browser has run, read when its tooltip opens. */
+function RunningFor({ since }: { since: number }) {
+  const { t, i18n } = useTranslation();
+  const [now] = React.useState(() => Math.floor(Date.now() / 1000));
+  return (
+    <span className="block">
+      {t("profiles.table.runningFor", {
+        duration: formatDuration(now - since, i18n.language),
+      })}
+    </span>
   );
 }
 
@@ -1195,7 +1303,7 @@ const TagsCell = React.memo<{
             FOCUS_RING,
             isDisabled
               ? "cursor-not-allowed opacity-60"
-              : "cursor-pointer hover:bg-foreground/6",
+              : "cursor-pointer hover:bg-foreground/8",
           )}
           onClick={() => {
             if (!isDisabled) setOpenTagsEditorFor(profile.id);
@@ -1396,10 +1504,6 @@ const OverflowTooltipText = React.memo<{
 
 OverflowTooltipText.displayName = "OverflowTooltipText";
 
-/**
- * A row's proxy and VPN list. Its own component so the list is built only
- * while the popover shows, not on every render of every row.
- */
 /** The pin of a row: always drawn once pinned, on row hover before that. */
 function PinToggle({
   pinned,
@@ -1441,6 +1545,10 @@ function PinToggle({
   );
 }
 
+/**
+ * A row's proxy and VPN list. Its own component so the list is built only
+ * while the popover shows, not on every render of every row.
+ */
 function ProxyPicker({
   profileId,
   meta,
@@ -1536,12 +1644,10 @@ function ProxyPicker({
                     vpnId === vpn.id ? "opacity-100" : "opacity-0",
                   )}
                 />
-                <Badge
-                  variant="soft"
-                  className="mr-1 px-1 py-0 text-[11px] leading-tight"
-                >
-                  WG
-                </Badge>
+                <LuShieldCheck
+                  aria-hidden="true"
+                  className="mr-1.5 size-3.5 shrink-0 text-muted-foreground"
+                />
                 {vpn.name}
               </CommandItem>
             ))}
@@ -1573,9 +1679,9 @@ const ProxyCellTrigger = React.memo<{
   profileName: string;
   displayName: string;
   hasAssignment: boolean;
-  vpnBadge: string | null;
+  isVpn: boolean;
   isDisabled: boolean;
-}>(({ profileName, displayName, hasAssignment, vpnBadge, isDisabled }) => {
+}>(({ profileName, displayName, hasAssignment, isVpn, isDisabled }) => {
   const { t } = useTranslation();
   const textRef = React.useRef<HTMLSpanElement | null>(null);
   const [isOverflowing, setIsOverflowing] = React.useState(false);
@@ -1602,16 +1708,14 @@ const ProxyCellTrigger = React.memo<{
               FOCUS_RING,
               isDisabled
                 ? "cursor-not-allowed opacity-60"
-                : "cursor-pointer hover:bg-foreground/6",
+                : "cursor-pointer hover:bg-foreground/8",
             )}
           >
-            {vpnBadge && (
-              <Badge
-                variant="soft"
-                className="shrink-0 px-1 py-0 text-[11px] leading-tight"
-              >
-                {vpnBadge}
-              </Badge>
+            {isVpn && (
+              <LuShieldCheck
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground"
+              />
             )}
             {hasAssignment ? (
               <span ref={textRef} className="min-w-0 truncate text-sm">
@@ -1753,7 +1857,7 @@ const NoteCell = React.memo<{
                   FOCUS_RING,
                   isDisabled
                     ? "cursor-not-allowed opacity-60"
-                    : "cursor-pointer hover:bg-foreground/6",
+                    : "cursor-pointer hover:bg-foreground/8",
                 )}
                 onClick={() => {
                   if (!isDisabled) {
@@ -1920,7 +2024,7 @@ const BotCell = React.memo<{
         <button
           type="button"
           aria-label={t("cookieBot.state.rowMenu", { name: profile.name })}
-          className="flex h-6 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md border-none bg-transparent px-2 text-left transition-colors duration-100 hover:bg-foreground/6"
+          className="flex h-6 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md border-none bg-transparent px-2 text-left transition-colors duration-100 hover:bg-foreground/8"
         >
           {tone ? (
             <StatusDot tone={tone} pulse={isPreparing} className="size-1.5" />
@@ -2136,7 +2240,11 @@ const ProfileTableRow = React.memo(function ProfileTableRow({
             );
             if (control && !control.hasAttribute("data-row-name")) return;
             window.getSelection()?.removeAllRanges();
-            toggleRowRun(row.original, meta);
+            if (hasLocalWindow(row.original, meta)) {
+              showRowWindow(row.original, meta);
+            } else {
+              toggleRowRun(row.original, meta);
+            }
           }}
         >
           {row.getVisibleCells().map((cell, columnIndex) => (
@@ -2216,6 +2324,8 @@ interface ProfilesDataTableProps {
   onBulkCookieRobot?: () => void;
   onBulkRun?: () => void;
   onBulkStop?: () => void;
+  /** Start an agent task on the selection. Set only when the agent is on. */
+  onRunAgentTask?: () => void;
   bulkActionsUnlocked?: boolean;
   onBulkExtensionGroupAssignment?: () => void;
   onAssignExtensionGroup?: (profileIds: string[]) => void;
@@ -2231,9 +2341,6 @@ interface ProfilesDataTableProps {
       }
     | undefined;
   onLaunchWithSync?: (profile: BrowserProfile) => void;
-  onSetPassword?: (profile: BrowserProfile) => void;
-  onChangePassword?: (profile: BrowserProfile) => void;
-  onRemovePassword?: (profile: BrowserProfile) => void;
   /**
    * When provided, the info dialog is controlled by the parent. Allows the
    * command palette in page.tsx to open the dialog directly without lifting
@@ -2259,7 +2366,23 @@ interface ProfilesDataTableProps {
   onDuplicateProfile?: (profile: BrowserProfile) => void;
   onLockProfile?: (profile: BrowserProfile) => void;
   onRunRemote?: (profile: BrowserProfile) => void;
+  /** Opens a chat with the agent on the profile; only with the agent. */
+  onAskAgent?: (profile: BrowserProfile) => void;
+  /**
+   * What the agent did in each profile, for the Agent column. Set only when
+   * the account has the agent; without it the column does not exist.
+   */
+  agentActivity?: AgentActivityStore;
+  /** Opens the chat or run a row's Agent cell names. */
+  onOpenAgentSource?: (source: AgentSource) => void;
+  /** Profiles the person holds against connected agents. */
+  agentHolds?: readonly AgentHold[];
+  onAgentHandBack?: (profileId: string) => Promise<boolean>;
 }
+
+/** Matches `TABLE_PIN_LIMIT` and the row-id check in `settings_manager.rs`. */
+const PIN_LIMIT = 500;
+const PIN_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 const EMPTY_LAUNCH_ERRORS: Record<string, string> = {};
 
@@ -2295,6 +2418,7 @@ export function ProfilesDataTable({
   onBulkCookieRobot,
   onBulkRun,
   onBulkStop,
+  onRunAgentTask,
   bulkActionsUnlocked = false,
   onBulkExtensionGroupAssignment,
   onAssignExtensionGroup,
@@ -2304,9 +2428,6 @@ export function ProfilesDataTable({
   syncUnlocked = false,
   getProfileSyncInfo,
   onLaunchWithSync,
-  onSetPassword,
-  onChangePassword,
-  onRemovePassword,
   infoDialogProfile,
   infoOpenMethod,
   onInfoOpenMethodChange,
@@ -2322,6 +2443,11 @@ export function ProfilesDataTable({
   onDuplicateProfile,
   onLockProfile,
   onRunRemote,
+  onAskAgent,
+  agentActivity,
+  onOpenAgentSource,
+  agentHolds,
+  onAgentHandBack,
   onDeleteSelectedProfiles,
   selectedGroupId,
 }: ProfilesDataTableProps) {
@@ -2333,7 +2459,68 @@ export function ProfilesDataTable({
     "pointer" | "keyboard"
   >("pointer");
   const view = useTablePreferences("profiles");
+  const pinned = React.useMemo(() => new Set(view.pinned), [view.pinned]);
+  const togglePinned = React.useCallback(
+    (ids: string[]) => {
+      if (ids.length > 0) view.setPinned(togglePins(view.pinned, ids));
+    },
+    [view.pinned, view.setPinned],
+  );
+  const togglePin = React.useCallback(
+    (profileId: string) => togglePinned([profileId]),
+    [togglePinned],
+  );
+  // The fork kept its pins in local storage; they join upstream's (the
+  // table's preferences, which the tray reads) once, and the key goes.
+  React.useEffect(() => {
+    if (!view.loaded) return;
+    let stored: string | null;
+    try {
+      stored = window.localStorage.getItem(PINNED_PROFILES_KEY);
+    } catch {
+      return;
+    }
+    if (stored === null) return;
+    const legacy = [...parsePinned(stored)].filter(
+      (id) => PIN_ID.test(id) && !view.pinned.includes(id),
+    );
+    if (legacy.length > 0) {
+      view.setPinned([...view.pinned, ...legacy].slice(0, PIN_LIMIT));
+    }
+    try {
+      window.localStorage.removeItem(PINNED_PROFILES_KEY);
+    } catch {
+      // Storage went away; the next start merges the same pins again.
+    }
+  }, [view.loaded, view.pinned, view.setPinned]);
   const sorting = view.preferences.sorting;
+  const rowOrder = view.rowOrder;
+  const orderedProfiles = React.useMemo(
+    () => orderRows(profiles, rowOrder),
+    [profiles, rowOrder],
+  );
+  // The rows in the table's own order (a column sort, else the dragged
+  // order) before pins lift theirs: the order a move rewrites.
+  const shownIdsRef = React.useRef<string[]>([]);
+  const reorderRef = React.useRef({ rowOrder, allProfiles });
+  reorderRef.current = { rowOrder, allProfiles };
+  const setRowOrder = view.setRowOrder;
+  const reorderProfiles = React.useCallback(
+    (profileIds: string[], targetId: string, after: boolean) => {
+      const { rowOrder: order, allProfiles: all } = reorderRef.current;
+      setRowOrder(
+        moveRows({
+          order,
+          all: all.map((profile) => profile.id),
+          shown: shownIdsRef.current,
+          moving: profileIds,
+          target: targetId,
+          after,
+        }),
+      );
+    },
+    [setRowOrder],
+  );
 
   const rowSelection = React.useMemo<RowSelectionState>(
     () => Object.fromEntries(selectedProfiles.map((id) => [id, true])),
@@ -2385,16 +2572,10 @@ export function ProfilesDataTable({
       setProfileForInfoDialog(null);
     }
   }, [allProfiles, profileForInfoDialog, setProfileForInfoDialog]);
-  const [bypassRulesProfile, setBypassRulesProfile] =
-    React.useState<BrowserProfile | null>(null);
   const [statusesDialogOpen, setStatusesDialogOpen] = React.useState(false);
   const [bulkEditOpen, setBulkEditOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [templateProfile, setTemplateProfile] =
-    React.useState<BrowserProfile | null>(null);
-  const [dnsBlocklistProfile, setDnsBlocklistProfile] =
-    React.useState<BrowserProfile | null>(null);
-  const [launchHookProfile, setLaunchHookProfile] =
     React.useState<BrowserProfile | null>(null);
   const [launchingProfiles, setLaunchingProfiles] = React.useState<Set<string>>(
     new Set(),
@@ -2404,11 +2585,6 @@ export function ProfilesDataTable({
   );
 
   const { storedProxies } = useProxyEvents();
-  const {
-    pinned,
-    toggle: togglePin,
-    toggleMany: togglePinMany,
-  } = usePinnedProfiles();
   const { vpnConfigs } = useVpnEvents();
   const { user } = useCloudAuth();
   // On a joined Owl server the locks name its members; this member's own
@@ -3150,8 +3326,34 @@ export function ProfilesDataTable({
   );
   // Callbacks in the meta that read props through a ref: a parent that
   // passes a new function on each render must not re-render every row.
-  const latestRef = React.useRef({ profiles, onLaunchWithSync });
-  latestRef.current = { profiles, onLaunchWithSync };
+  const latestRef = React.useRef({
+    profiles,
+    onLaunchWithSync,
+    onAskAgent,
+    onOpenAgentSource,
+  });
+  latestRef.current = {
+    profiles,
+    onLaunchWithSync,
+    onAskAgent,
+    onOpenAgentSource,
+  };
+  const agentOpen = React.useCallback((source: AgentSource) => {
+    latestRef.current.onOpenAgentSource?.(source);
+  }, []);
+  const agentAsk = React.useCallback((profile: BrowserProfile) => {
+    latestRef.current.onAskAgent?.(profile);
+  }, []);
+  const agentEnabled = Boolean(agentActivity);
+  const holdsById = React.useMemo(
+    () => new Map((agentHolds ?? []).map((hold) => [hold.profile_id, hold])),
+    [agentHolds],
+  );
+  const handBack = React.useCallback(
+    (profileId: string) =>
+      onAgentHandBack ? onAgentHandBack(profileId) : Promise.resolve(false),
+    [onAgentHandBack],
+  );
   const openTrafficDialog = React.useCallback((profileId: string) => {
     const profile = latestRef.current.profiles.find((p) => p.id === profileId);
     setTrafficDialogProfile({ id: profileId, name: profile?.name });
@@ -3167,10 +3369,14 @@ export function ProfilesDataTable({
       motionAllowed,
       launchErrors,
       proxyHealth,
+      pinned,
       openDetails,
       startRename,
       launchRow: (profile: BrowserProfile) => {
         void launchRow(profile);
+      },
+      cancelRow: (profile: BrowserProfile) => {
+        void invoke("cancel_profile_launch", { profileId: profile.id });
       },
       stopRow: (profile: BrowserProfile) => {
         void stopRow(profile);
@@ -3178,6 +3384,7 @@ export function ProfilesDataTable({
       selectedProfiles,
       selectedDragProfiles,
       canDragProfiles,
+      reorderProfiles,
       isClient: browserState.isClient,
       runningProfiles,
       launchingProfiles,
@@ -3215,7 +3422,6 @@ export function ProfilesDataTable({
       // Extension groups
       extensionGroups,
       onAssignExtensionGroup,
-      setDnsBlocklistProfile,
 
       profileStatuses,
       onManageStatuses: () => setStatusesDialogOpen(true),
@@ -3259,7 +3465,6 @@ export function ProfilesDataTable({
       handleCreateCountryProxy,
       openNewProxyFor: setNewProxyProfileId,
       openProxyGeneratorFor: setGeneratorProfileId,
-      pinned,
       togglePin,
       toggleBulkLock,
 
@@ -3280,6 +3485,12 @@ export function ProfilesDataTable({
       cookieBotCompact,
       getProfileBotState,
       botPendingProfiles,
+      agentHolds: holdsById,
+      onAgentHandBack: handBack,
+      agentActivity: agentActivity ?? null,
+      onAgentOpen: agentOpen,
+      onAgentAsk: agentAsk,
+
       syncPasswordSet,
       onBotEnrol: handleBotEnrol,
       onBotEdit: handleBotEdit,
@@ -3298,6 +3509,7 @@ export function ProfilesDataTable({
       motionAllowed,
       launchErrors,
       proxyHealth,
+      pinned,
       openDetails,
       startRename,
       launchRow,
@@ -3305,6 +3517,7 @@ export function ProfilesDataTable({
       selectedProfiles,
       selectedDragProfiles,
       canDragProfiles,
+      reorderProfiles,
       browserState.isClient,
       runningProfiles,
       launchingProfiles,
@@ -3347,7 +3560,6 @@ export function ProfilesDataTable({
       creatableCountries,
       loadCountries,
       handleCreateCountryProxy,
-      pinned,
       togglePin,
       toggleBulkLock,
       isProfileLocked,
@@ -3367,6 +3579,11 @@ export function ProfilesDataTable({
       handleBotViewActivity,
       botFixHandler,
       profileStatuses,
+      holdsById,
+      handBack,
+      agentActivity,
+      agentOpen,
+      agentAsk,
     ],
   );
 
@@ -3376,7 +3593,31 @@ export function ProfilesDataTable({
         id: "select",
         header: ({ table }) => <TableSelectHeader table={table} />,
         cell: ({ row, table }) => {
+          const meta = table.options.meta as TableMeta;
           const profile = row.original;
+          if (hasLocalWindow(profile, meta)) {
+            return (
+              <TableRowCheckbox
+                table={table}
+                row={row}
+                icon={
+                  <NonHoverableTooltip
+                    content={<p>{t("profileTable.menu.showWindow")}</p>}
+                  >
+                    <WindowEye
+                      label={t("commandPalette.actions.showWindow", {
+                        name: profile.name,
+                      })}
+                      seed={profile.id}
+                      onShow={() => {
+                        showRowWindow(profile, meta);
+                      }}
+                    />
+                  </NonHoverableTooltip>
+                }
+              />
+            );
+          }
           const crossOs = isCrossOsProfile(profile);
           const os = profile.host_os || profile.wayfern_config?.os || "";
           const Icon = crossOs ? getOSIcon(os) : getProfileIcon(profile);
@@ -3384,19 +3625,19 @@ export function ProfilesDataTable({
             ? t("crossOs.viewOnly", { os: getOSDisplayName(os) })
             : getBrowserDisplayName(profile.browser);
           return (
-            <NonHoverableTooltip
-              content={<p>{message}</p>}
-              sideOffset={4}
-              horizontalOffset={8}
-            >
-              <span className="block">
-                <TableRowCheckbox
-                  table={table}
-                  row={row}
-                  icon={Icon ? <Icon className="size-4" /> : undefined}
-                />
-              </span>
-            </NonHoverableTooltip>
+            <TableRowCheckbox
+              table={table}
+              row={row}
+              icon={
+                Icon ? (
+                  <NonHoverableTooltip content={<p>{message}</p>}>
+                    <span className="flex">
+                      <Icon className="size-4" aria-hidden="true" />
+                    </span>
+                  </NonHoverableTooltip>
+                ) : undefined
+              }
+            />
           );
         },
         enableSorting: false,
@@ -3424,13 +3665,22 @@ export function ProfilesDataTable({
           const isLeader = syncInfo?.isLeader === true;
           const isFollower = syncInfo?.isLeader === false;
           const isDesynced = isFollower && syncInfo.failedAtUrl != null;
-          const stopTooltip = isLeader
+          const stopLabel = isLeader
             ? meta.t("profiles.synchronizer.stopLeader")
             : isFollower
               ? meta.t("profiles.synchronizer.stopFollower", {
                   leaderName: syncInfo.session.leader_profile_name ?? "",
                 })
               : tooltipContent;
+          const stopTooltip =
+            hasLocalWindow(profile, meta) && profile.last_launch ? (
+              <>
+                {stopLabel && <span className="block">{stopLabel}</span>}
+                <RunningFor since={profile.last_launch} />
+              </>
+            ) : (
+              stopLabel
+            );
 
           return (
             <div className="flex items-center gap-2">
@@ -3459,6 +3709,7 @@ export function ProfilesDataTable({
                 tooltip={runtime.isRunning ? stopTooltip : tooltipContent}
                 onLaunch={() => meta.launchRow(profile)}
                 onStop={() => meta.stopRow(profile)}
+                onCancel={() => meta.cancelRow(profile)}
               />
             </div>
           );
@@ -3606,11 +3857,11 @@ export function ProfilesDataTable({
           }
 
           const lockedEmail = meta.getProfileLockEmail(profile.id);
+          const agentHold = meta.agentHolds.get(profile.id);
           const isLocked = meta.isProfileLockedByAnother(profile.id);
           const dragProfiles = meta.selectedProfiles.includes(profile.id)
             ? meta.selectedDragProfiles
             : [profile];
-          const canDrag = () => meta.canDragProfiles(dragProfiles);
           const launchError = meta.launchErrors[profile.id];
           const launchErrorText = launchError
             ? readableError(
@@ -3625,8 +3876,9 @@ export function ProfilesDataTable({
               <ProfileGroupDragHandle
                 profile={profile}
                 profiles={dragProfiles}
-                disabled={!canDrag()}
+                disabled={!meta.isClient}
                 canMove={meta.canDragProfiles}
+                onReorder={meta.reorderProfiles}
                 onChooseGroup={() =>
                   meta.onAssignProfilesToGroup?.(
                     dragProfiles.map((target) => target.id),
@@ -3637,7 +3889,7 @@ export function ProfilesDataTable({
                 type="button"
                 data-row-name
                 className={cn(
-                  "mr-auto flex h-6 max-w-full min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-md border-none bg-transparent px-2 py-1 text-left transition-colors duration-100 hover:bg-foreground/6",
+                  "mr-auto flex h-6 max-w-full min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-md border-none bg-transparent px-2 py-1 text-left transition-colors duration-100 hover:bg-foreground/8",
                   FOCUS_RING,
                 )}
                 onClick={(event) =>
@@ -3730,9 +3982,25 @@ export function ProfilesDataTable({
                   })}
                 />
               )}
+              {agentHold && (
+                <AgentHoldMark
+                  profileName={name}
+                  helping={agentHold.request_id !== null}
+                  onHandBack={() => meta.onAgentHandBack(profile.id)}
+                />
+              )}
             </div>
           );
         },
+      },
+      {
+        id: "launched",
+        size: 92,
+        header: ({ table }) => {
+          const meta = table.options.meta as TableMeta;
+          return meta.t("profileInfo.fields.lastLaunched");
+        },
+        cell: ({ row }) => <LaunchedCell profile={row.original} />,
       },
       {
         id: "profileId",
@@ -3854,7 +4122,6 @@ export function ProfilesDataTable({
             : effectiveProxy
               ? effectiveProxy.name
               : meta.t("profiles.table.none");
-          const vpnBadge = effectiveVpn ? "WG" : null;
           const isSelectorOpen = meta.openProxySelectorFor === profile.id;
           const selectedId = effectiveVpnId ?? effectiveProxyId ?? null;
           const expiryMarker =
@@ -3895,7 +4162,7 @@ export function ProfilesDataTable({
                   profileName={profile.name}
                   displayName={displayName}
                   hasAssignment={hasAssignment}
-                  vpnBadge={vpnBadge}
+                  isVpn={Boolean(effectiveVpn)}
                   isDisabled={isDisabled}
                 />
 
@@ -3963,6 +4230,34 @@ export function ProfilesDataTable({
         },
       },
       {
+        id: "agent",
+        size: 150,
+        enableSorting: false,
+        header: ({ table }) => {
+          const meta = table.options.meta as TableMeta;
+          return meta.t("profileTable.agent.header");
+        },
+        cell: ({ row, table }) => {
+          const meta = table.options.meta as TableMeta;
+          const profile = row.original;
+          if (
+            !meta.agentActivity ||
+            profile.browser !== "wayfern" ||
+            isCrossOsProfile(profile)
+          ) {
+            return null;
+          }
+          return (
+            <AgentCell
+              profile={profile}
+              store={meta.agentActivity}
+              onOpen={meta.onAgentOpen}
+              onAsk={meta.onAgentAsk}
+            />
+          );
+        },
+      },
+      {
         id: "sync",
         header: "",
         size: 28,
@@ -3998,7 +4293,7 @@ export function ProfilesDataTable({
                       status: dot.tooltip,
                     })}
                     className={cn(
-                      "grid size-6 cursor-pointer place-items-center rounded-md transition-colors duration-100 hover:bg-foreground/6",
+                      "grid size-6 cursor-pointer place-items-center rounded-md transition-colors duration-100 hover:bg-foreground/8",
                       FOCUS_RING,
                     )}
                     onClick={() => meta.onOpenProfileSyncDialog?.(profile)}
@@ -4067,11 +4362,78 @@ export function ProfilesDataTable({
   );
 
   // Optional columns leave the table, most expendable first, until the name
-  // keeps NAME_MIN_WIDTH; their data stays reachable in the details panel.
+  // keeps its minimum (`contentWants.name`); their data stays reachable in the details panel.
   // Visibility (not CSS hiding) so table-fixed reclaims the width. Before the
   // first measurement `bot` and `profileId` stay hidden: an unentitled account
   // must never see a paid column, and the id must not flash into a narrow
   // table, not even for one frame.
+  const contentWants = React.useMemo<Record<string, number>>(() => {
+    const header = (key: string) =>
+      Math.max(48, textWidth(t(key), 12, "sans", 500) + 20);
+    const proxyNames = new Map(storedProxies.map((p) => [p.id, p.name]));
+    const vpnNames = new Map(vpnConfigs.map((v) => [v.id, v.name]));
+    const groupNames = new Map(extensionGroups.map((g) => [g.id, g.name]));
+    const statusNames = new Map(profileStatuses.map((s) => [s.id, s.name]));
+    const routes: string[] = [];
+    const tunnels: string[] = [];
+    for (const profile of profiles) {
+      const vpn = profile.vpn_id ? vpnNames.get(profile.vpn_id) : undefined;
+      if (vpn) tunnels.push(vpn);
+      else if (profile.proxy_id)
+        routes.push(proxyNames.get(profile.proxy_id) ?? "");
+    }
+    const column = (texts: string[], labelKey: string, chrome: number) =>
+      contentColumnWidth(texts, {
+        chrome: CONTENT_CHROME + chrome,
+        min: header(labelKey),
+        max: 240,
+      });
+    return {
+      // Short names leave their room to the other columns.
+      name: Math.min(
+        NAME_MIN_WIDTH,
+        contentColumnWidth(
+          profiles.map((p) => p.name),
+          { chrome: CONTENT_CHROME, min: 120, max: NAME_MIN_WIDTH },
+        ),
+      ),
+      // A proxy has its check button beside it; a VPN its shield.
+      proxy: Math.max(
+        column(routes, "profiles.table.proxy", 36),
+        column(tunnels, "profiles.table.proxy", 20),
+      ),
+      ext: column(
+        profiles.map((p) =>
+          p.extension_group_id
+            ? (groupNames.get(p.extension_group_id) ?? "")
+            : "",
+        ),
+        "profiles.table.ext",
+        0,
+      ),
+      dns: column(
+        profiles.map((p) =>
+          p.dns_blocklist ? t(dnsBlocklistLabelKey(p.dns_blocklist)) : "",
+        ),
+        "profiles.table.dns",
+        20,
+      ),
+      state: column(
+        profiles.map((p) =>
+          p.status_id ? (statusNames.get(p.status_id) ?? "") : "",
+        ),
+        "profileStatuses.column",
+        14,
+      ),
+    };
+  }, [
+    t,
+    profiles,
+    storedProxies,
+    vpnConfigs,
+    extensionGroups,
+    profileStatuses,
+  ]);
   const columnFit = React.useMemo(() => {
     if (containerWidth <= 0) return null;
     const choices = view.preferences.visibility;
@@ -4080,6 +4442,7 @@ export function ProfilesDataTable({
     const candidates: FitColumn[] = [];
     for (const column of FIT_COLUMNS) {
       if (column.id === "bot" && !cookieBotUnlocked) continue;
+      if (column.id === "agent" && !agentEnabled) continue;
       if (choices[column.id] === false) continue;
       // The bot column has two shapes: a labelled state at full width, a
       // bare 28px mark when the table is narrow.
@@ -4088,9 +4451,13 @@ export function ProfilesDataTable({
           ? { ...column, floor: 28, pct: 0 }
           : column;
       const resized = sizing[column.id];
+      const want = contentWants[column.id];
       candidates.push({
         ...shaped,
-        ...(resized ? { floor: resized, pct: 0 } : {}),
+        ...(want === undefined
+          ? {}
+          : { floor: Math.min(shaped.floor, want), want }),
+        ...(resized ? { floor: resized, pct: 0, want: undefined } : {}),
         pinned: shaped.pinned || choices[column.id] === true,
       });
     }
@@ -4098,18 +4465,22 @@ export function ProfilesDataTable({
       containerWidth,
       FIXED_COLUMNS_WIDTH,
       candidates,
-      NAME_MIN_WIDTH,
+      contentWants.name,
     );
   }, [
     containerWidth,
     cookieBotUnlocked,
+    agentEnabled,
+    contentWants,
     view.preferences.visibility,
     view.preferences.sizing,
   ]);
   const columnVisibility = React.useMemo<VisibilityState>(
     () => ({
       created_at: false,
-      ...(columnFit ? columnFit.visible : { bot: false, profileId: false }),
+      ...(columnFit
+        ? columnFit.visible
+        : { bot: false, agent: false, profileId: false }),
     }),
     [columnFit],
   );
@@ -4119,6 +4490,7 @@ export function ProfilesDataTable({
       { id: "name", label: t("common.labels.name"), hideable: false },
       { id: "created_at", label: t("search.fields.created"), hideable: false },
       { id: "profileId", label: t("profiles.table.profileId") },
+      { id: "launched", label: t("profileInfo.fields.lastLaunched") },
       { id: "state", label: t("profileStatuses.column") },
       { id: "tags", label: t("profileTable.tagsHeader") },
       { id: "note", label: t("profileTable.noteHeader") },
@@ -4128,8 +4500,11 @@ export function ProfilesDataTable({
       ...(cookieBotUnlocked
         ? [{ id: "bot", label: t("profiles.table.bot") }]
         : []),
+      ...(agentEnabled
+        ? [{ id: "agent", label: t("profileTable.agent.header") }]
+        : []),
     ],
-    [t, cookieBotUnlocked],
+    [t, cookieBotUnlocked, agentEnabled],
   );
   const configuredColumns = React.useMemo<ColumnDef<BrowserProfile>[]>(
     () =>
@@ -4156,6 +4531,7 @@ export function ProfilesDataTable({
               )?.name ?? ""
             );
           if (id === "dns") return row.dns_blocklist ?? "";
+          if (id === "launched") return row.last_launch ?? 0;
           if (id === "state")
             return (
               profileStatuses.find((status) => status.id === row.status_id)
@@ -4183,14 +4559,20 @@ export function ProfilesDataTable({
                 enableSorting: true,
                 sortingFn: "alphanumeric" as const,
               }
-            : {}),
+            : id === "launched"
+              ? {
+                  accessorFn: accessor,
+                  enableSorting: true,
+                  sortingFn: "basic" as const,
+                }
+              : {}),
         };
       }),
     [columns, storedProxies, vpnConfigs, extensionGroups, profileStatuses],
   );
 
   const table = useReactTable({
-    data: profiles,
+    data: orderedProfiles,
     columns: configuredColumns,
     state: {
       sorting,
@@ -4202,6 +4584,7 @@ export function ProfilesDataTable({
         [
           "created_at",
           ...(cookieBotUnlocked ? [] : ["bot"]),
+          ...(agentEnabled ? [] : ["agent"]),
           ...(DONUT_CLOUD || workspace ? [] : CLOUD_ONLY_COLUMNS),
         ],
       ),
@@ -4262,8 +4645,9 @@ export function ProfilesDataTable({
     [columnFit, view.preferences.sizing],
   );
   const modelRows = table.getRowModel().rows;
+  shownIdsRef.current = modelRows.map((row) => row.id);
   const sortedRows = React.useMemo(
-    () => pinnedFirst(modelRows, (row) => pinned.has(row.id)),
+    () => pinnedFirst(modelRows, pinned),
     [modelRows, pinned],
   );
   const exportSelection = React.useMemo(() => {
@@ -4395,6 +4779,22 @@ export function ProfilesDataTable({
     const editable = target.matches(
       'input, textarea, select, [contenteditable="true"]',
     );
+    const step = editable ? null : reorderStep(event, "y");
+    if (step) {
+      const rowId =
+        target.closest<HTMLElement>("[data-table-row]")?.dataset.tableRow;
+      if (!rowId) return;
+      event.preventDefault();
+      const shown = sortedRows.map((row) => row.id);
+      const moving = selectedProfiles.includes(rowId)
+        ? shown.filter((id) => selectedProfiles.includes(id))
+        : [rowId];
+      const place = stepRows(shown, moving, step);
+      if (!place) return;
+      reorderProfiles(moving, place.target, place.after);
+      requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
+      return;
+    }
     if (editable || event.altKey) {
       keyboard.onKeyDown(event);
       return;
@@ -4506,6 +4906,9 @@ export function ProfilesDataTable({
       canRename: !runtime.isRuntimeLocked && !crossOs,
       canTrash: !runtime.isRuntimeLocked && !runtime.isRunningRemotely,
       onToggleRun: () => toggleRowRun(menuProfile, tableMeta),
+      onShowWindow: hasLocalWindow(menuProfile, tableMeta)
+        ? () => showRowWindow(menuProfile, tableMeta)
+        : undefined,
       onOpenDetails: () =>
         openDetails(
           menuProfile,
@@ -4521,11 +4924,12 @@ export function ProfilesDataTable({
       onMoveToGroup: onAssignProfilesToGroup
         ? () => onAssignProfilesToGroup([menuProfile.id])
         : undefined,
+      isPinned: pinned.has(menuProfile.id),
+      onTogglePin: () => togglePinned([menuProfile.id]),
       onRunRemote: onRunRemote ? () => onRunRemote(menuProfile) : undefined,
+      onAskAgent: onAskAgent ? () => onAskAgent(menuProfile) : undefined,
       onLockNow: onLockProfile ? () => onLockProfile(menuProfile) : undefined,
       onTrash: () => trashProfiles(menuProfile, true),
-      isPinned: pinned.has(menuProfile.id),
-      onTogglePin: () => togglePin(menuProfile.id),
       isBulkLocked: Boolean(menuProfile.bulk_locked),
       onToggleBulkLock: () => toggleBulkLock(menuProfile),
       onCopyProxy: menuProxy ? () => void copyProxy(menuProxy) : undefined,
@@ -4536,6 +4940,9 @@ export function ProfilesDataTable({
     Boolean(selectedGroupId) &&
     selectedGroupId !== "__all__" &&
     !allProfiles.some((profile) => profile.group_id === selectedGroupId);
+  // With no profile at all the page shows only the invitation: no toolbar,
+  // no header row. The table stays mounted, so its measurements stay live.
+  const noProfiles = showOnboardingEmptyState && !isLoading;
   const emptyKind: ProfilesEmptyKind = showOnboardingEmptyState
     ? "onboarding"
     : groupIsEmpty
@@ -4661,12 +5068,25 @@ export function ProfilesDataTable({
 
   return (
     <>
-      <div className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-2">
+      {noProfiles && (
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-10">
+          <ProfilesEmptyState
+            kind="onboarding"
+            onCreateProfile={onCreateProfile}
+            onImportProfiles={onImportProfiles}
+          />
+        </div>
+      )}
+      <div
+        hidden={noProfiles}
+        className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-2"
+      >
         {filterControls}
         <TableViewControls table={table} view={view} labels={columnLabels} />
       </div>
       <div
         ref={workspaceRef}
+        hidden={noProfiles}
         data-slot="profile-workspace"
         className="relative flex min-h-0 min-w-0 flex-1 gap-3"
       >
@@ -4802,7 +5222,7 @@ export function ProfilesDataTable({
                           </TableCell>
                         </TableRow>
                       ))
-                    ) : (
+                    ) : noProfiles ? null : (
                       <TableRow className={DATA_TABLE_CLASSES.row}>
                         <TableCell
                           colSpan={table.getVisibleLeafColumns().length}
@@ -4985,13 +5405,6 @@ export function ProfilesDataTable({
                     profile={infoProfile}
                     storedProxies={storedProxies}
                     vpnConfigs={vpnConfigs}
-                    onOpenTrafficDialog={(profileId) => {
-                      const profile = profiles.find((p) => p.id === profileId);
-                      setTrafficDialogProfile({
-                        id: profileId,
-                        name: profile?.name,
-                      });
-                    }}
                     onOpenProfileSyncDialog={onOpenProfileSyncDialog}
                     onAssignProfilesToGroup={onAssignProfilesToGroup}
                     onConfigureWayfern={onConfigureWayfern}
@@ -4999,21 +5412,9 @@ export function ProfilesDataTable({
                     onCopyCookiesFromProfile={onCopyCookiesFromProfile}
                     onOpenCookieManagement={onOpenCookieManagement}
                     onAssignExtensionGroup={onAssignExtensionGroup}
-                    onOpenBypassRules={(profile) => {
-                      setBypassRulesProfile(profile);
-                    }}
-                    onOpenDnsBlocklist={(profile) => {
-                      setDnsBlocklistProfile(profile);
-                    }}
-                    onOpenLaunchHook={(profile) => {
-                      setLaunchHookProfile(profile);
-                    }}
                     onCloneProfile={onCloneProfile}
                     onSaveAsTemplate={setTemplateProfile}
                     onLaunchWithSync={onLaunchWithSync}
-                    onSetPassword={onSetPassword}
-                    onChangePassword={onChangePassword}
-                    onRemovePassword={onRemovePassword}
                     onDeleteProfile={(profile) => {
                       setProfileForInfoDialog(null);
                       if (profile.ephemeral) setProfileToDelete(profile);
@@ -5084,12 +5485,35 @@ export function ProfilesDataTable({
             )}
           </span>
         )}
+        {onRunAgentTask && (
+          <AgentTaskMenu
+            profileIds={selectedProfiles}
+            onNewTask={onRunAgentTask}
+            onOpen={onOpenAgentSource}
+          />
+        )}
         <DataTableActionBarAction
           size="icon"
           tooltip={t("bulkEdit.action")}
           onClick={() => setBulkEditOpen(true)}
         >
           <LuSlidersHorizontal />
+        </DataTableActionBarAction>
+        <DataTableActionBarAction
+          size="icon"
+          data-bulk-action="pin"
+          tooltip={
+            selectedProfiles.every((id) => pinned.has(id))
+              ? t("profileTable.menu.unpin")
+              : t("profileTable.menu.pin")
+          }
+          onClick={() => togglePinned(selectedProfiles)}
+        >
+          {selectedProfiles.every((id) => pinned.has(id)) ? (
+            <LuPinOff />
+          ) : (
+            <LuPin />
+          )}
         </DataTableActionBarAction>
         {onBulkGroupAssignment && (
           <DataTableActionBarAction
@@ -5116,17 +5540,6 @@ export function ProfilesDataTable({
           onClick={() => void checkSelectedProxies()}
         >
           <LuShieldCheck />
-        </DataTableActionBarAction>
-        <DataTableActionBarAction
-          size="icon"
-          tooltip={
-            allPinned(pinned, selectedProfiles)
-              ? t("profileTable.pin.unpinSelected")
-              : t("profileTable.pin.pinSelected")
-          }
-          onClick={() => togglePinMany(selectedProfiles)}
-        >
-          {allPinned(pinned, selectedProfiles) ? <LuPinOff /> : <LuPin />}
         </DataTableActionBarAction>
         <DataTableActionBarAction
           tooltip={t("profileTable.bulkLock.toggleSelected")}
@@ -5245,23 +5658,17 @@ export function ProfilesDataTable({
         }}
       />
       {trafficDialogProfile && (
-        <TrafficDetailsDialog
-          isOpen={trafficDialogProfile !== null}
-          onClose={() => {
-            setTrafficDialogProfile(null);
-          }}
-          profileId={trafficDialogProfile.id}
-          profileName={trafficDialogProfile.name}
-        />
+        <React.Suspense fallback={null}>
+          <TrafficDetailsDialog
+            isOpen={trafficDialogProfile !== null}
+            onClose={() => {
+              setTrafficDialogProfile(null);
+            }}
+            profileId={trafficDialogProfile.id}
+            profileName={trafficDialogProfile.name}
+          />
+        </React.Suspense>
       )}
-      <ProfileBypassRulesDialog
-        isOpen={bypassRulesProfile !== null}
-        onClose={() => {
-          setBypassRulesProfile(null);
-        }}
-        profileId={bypassRulesProfile?.id ?? null}
-        initialRules={bypassRulesProfile?.proxy_bypass_rules ?? []}
-      />
       <SaveTemplateDialog
         profile={templateProfile}
         onClose={() => setTemplateProfile(null)}
@@ -5285,22 +5692,6 @@ export function ProfilesDataTable({
         onClose={() => setStatusesDialogOpen(false)}
         statuses={profileStatuses}
         profiles={allProfiles}
-      />
-      <ProfileDnsBlocklistDialog
-        isOpen={dnsBlocklistProfile !== null}
-        onClose={() => {
-          setDnsBlocklistProfile(null);
-        }}
-        profileId={dnsBlocklistProfile?.id ?? null}
-        currentLevel={dnsBlocklistProfile?.dns_blocklist ?? null}
-      />
-      <ProfileLaunchHookDialog
-        isOpen={launchHookProfile !== null}
-        onClose={() => {
-          setLaunchHookProfile(null);
-        }}
-        profileId={launchHookProfile?.id ?? null}
-        currentLaunchHook={launchHookProfile?.launch_hook ?? null}
       />
       {botScheduleDialog && (
         <CookieBotEnrolDialog

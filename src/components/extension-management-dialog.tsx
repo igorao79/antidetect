@@ -1,5 +1,3 @@
-"use client";
-
 import { type RowSelectionState } from "@tanstack/react-table";
 import {
   type LegacyColumnDef as ColumnDef,
@@ -23,7 +21,9 @@ import { useTranslation } from "react-i18next";
 import { FaFirefox } from "react-icons/fa";
 import {
   LuArchive,
+  LuBlocks,
   LuChrome,
+  LuCircleArrowUp,
   LuExternalLink,
   LuFolder,
   LuFolderOpen,
@@ -44,15 +44,13 @@ import {
   DataTableActionBarAction,
   DataTableActionBarSelection,
 } from "@/components/data-table-action-bar";
-import {
-  EntityEmptyState,
-  ExtensionDropScene,
-} from "@/components/entity-empty-state";
+import { EntityEmptyState } from "@/components/entity-empty-state";
 import {
   PageAction,
   RowAction,
   RowActions,
   SyncCell,
+  SyncColumnHeader,
   type SyncStatus,
   TickingCount,
 } from "@/components/entity-page";
@@ -63,7 +61,6 @@ import {
 } from "@/components/managed-data-table";
 import { ProfileUsageButton } from "@/components/profile-usage-button";
 import { SortableColumnHeader } from "@/components/table-controls";
-import { ExtensionsScene } from "@/components/tips/scenes-essentials";
 import {
   AnimatedTabs,
   AnimatedTabsContent,
@@ -96,14 +93,27 @@ import { parseBackendError, translateBackendError } from "@/lib/backend-errors";
 import { DONUT_CLOUD } from "@/lib/cloud-only-pages";
 import { MOTION_DURATION, MOTION_EASE_OUT } from "@/lib/motion";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
+import { cn } from "@/lib/utils";
 import type { Extension, ExtensionGroup, FetchedExtension } from "@/types";
 import { DeleteConfirmationDialog } from "./delete-confirmation-dialog";
 import { RippleButton } from "./ui/ripple";
 
 /** A payload staged in the UI, before it is handed to the backend. */
 type PendingSource =
-  | { kind: "archive"; fileName: string; data: number[] }
+  | {
+      kind: "archive";
+      fileName: string;
+      data: number[];
+      /** Set when it came from the Chrome Web Store, so it can update. */
+      webStoreId?: string | null;
+    }
   | { kind: "folder"; path: string };
+
+interface ExtensionUpdate {
+  extension_id: string;
+  version: string;
+  available: string;
+}
 
 const ARCHIVE_EXTENSIONS = [".crx", ".zip", ".xpi"];
 
@@ -131,7 +141,7 @@ function StagePanel({ slot, children }: { slot: string; children: ReactNode }) {
       }
       animate={{ opacity: 1, transform: "translateY(0px)" }}
       transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE_OUT }}
-      className="shrink-0 space-y-3 rounded-xl bg-foreground/3 p-3"
+      className="shrink-0 space-y-3 rounded-xl bg-foreground/5 p-3"
     >
       {children}
     </motion.div>
@@ -179,6 +189,15 @@ export function ExtensionManagementDialog({
     name: string;
     version: string | null;
     source: string;
+  } | null>(null);
+
+  // Web Store updates found by the last check, by extension id.
+  const [updates, setUpdates] = useState<Record<string, ExtensionUpdate>>({});
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [consent, setConsent] = useState<{
+    extension: Extension;
+    permissions: string;
   } | null>(null);
 
   // Group state
@@ -560,6 +579,7 @@ export function ExtensionManagementDialog({
         kind: "archive",
         fileName: fetched.file_name,
         data: fetched.file_data,
+        webStoreId: fetched.web_store_id,
       });
       setExtensionName(
         identity || fetched.file_name.replace(/\.(zip|xpi)$/i, ""),
@@ -580,6 +600,61 @@ export function ExtensionManagementDialog({
     }
   }, [urlInput, isFetchingUrl, showActionError, t]);
 
+  const checkUpdates = useCallback(async () => {
+    setCheckingUpdates(true);
+    try {
+      const found = await invoke<ExtensionUpdate[]>("check_extension_updates");
+      setUpdates(
+        Object.fromEntries(
+          found.map((update) => [update.extension_id, update]),
+        ),
+      );
+      showSuccessToast(
+        found.length > 0
+          ? t("extensions.updates.found", { count: found.length })
+          : t("extensions.updates.none"),
+      );
+    } catch (err) {
+      showErrorToast(translateBackendError(t, err));
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, [t]);
+
+  const updateFromStore = useCallback(
+    async (extension: Extension, acceptNewPermissions: boolean) => {
+      setUpdatingId(extension.id);
+      try {
+        const updated = await invoke<Extension>("update_extension_from_store", {
+          extensionId: extension.id,
+          acceptNewPermissions,
+        });
+        setUpdates(({ [extension.id]: _done, ...rest }) => rest);
+        setConsent(null);
+        showSuccessToast(
+          t("extensions.updates.updated", {
+            name: updated.name,
+            version: updated.version ?? "",
+          }),
+        );
+        void loadData();
+      } catch (err) {
+        const parsed = parseBackendError(err);
+        if (parsed?.code === "EXTENSION_UPDATE_NEEDS_CONSENT") {
+          setConsent({
+            extension,
+            permissions: String(parsed.params?.permissions ?? ""),
+          });
+        } else {
+          showErrorToast(translateBackendError(t, err));
+        }
+      } finally {
+        setUpdatingId(null);
+      }
+    },
+    [loadData, t],
+  );
+
   const handleUpload = useCallback(async () => {
     if (!pendingSource || !extensionName.trim() || uploadingRef.current) return;
     uploadingRef.current = true;
@@ -596,6 +671,7 @@ export function ExtensionManagementDialog({
           name: extensionName.trim(),
           fileName: pendingSource.fileName,
           fileData: pendingSource.data,
+          webStoreId: pendingSource.webStoreId ?? null,
         });
       }
       showSuccessToast(t("extensions.uploadSuccess"));
@@ -917,7 +993,6 @@ export function ExtensionManagementDialog({
       const sizeClass = size === "sm" ? "size-4" : "size-5";
       if (extensionIcons[ext.id]) {
         return (
-          // biome-ignore lint/performance/noImgElement: base64 data URI icons cannot use next/image
           <img
             src={extensionIcons[ext.id]}
             alt=""
@@ -1083,7 +1158,7 @@ export function ExtensionManagementDialog({
         id: "sync",
         size: 80,
         enableSorting: false,
-        header: () => t("proxies.management.syncCol"),
+        header: () => <SyncColumnHeader />,
         cell: ({ row }) => {
           const ext = row.original;
           return (
@@ -1110,8 +1185,21 @@ export function ExtensionManagementDialog({
         ),
         cell: ({ row }) => {
           const ext = row.original;
+          const update = updates[ext.id];
           return (
             <RowActions>
+              {update && (
+                <RowAction
+                  label={t("extensions.updates.updateTo", {
+                    version: update.available,
+                  })}
+                  icon={<LuCircleArrowUp />}
+                  disabled={updatingId === ext.id}
+                  onClick={() => {
+                    void updateFromStore(ext, false);
+                  }}
+                />
+              )}
               <RowAction
                 label={t("extensions.editExtension")}
                 icon={<LuPencil />}
@@ -1142,6 +1230,9 @@ export function ExtensionManagementDialog({
       handleToggleExtSync,
       openExtensionEditor,
       trashExtension,
+      updates,
+      updatingId,
+      updateFromStore,
       renderExtensionIcon,
       renderCompatIcons,
       renderSource,
@@ -1152,6 +1243,7 @@ export function ExtensionManagementDialog({
     "extensions",
     extensions,
     setExtRowSelection,
+    extensionColumns,
   );
   const extTable = useReactTable({
     data: extTableTools.filters.rows,
@@ -1275,7 +1367,7 @@ export function ExtensionManagementDialog({
         id: "sync",
         size: 80,
         enableSorting: false,
-        header: () => t("proxies.management.syncCol"),
+        header: () => <SyncColumnHeader />,
         cell: ({ row }) => {
           const group = row.original;
           return (
@@ -1339,6 +1431,7 @@ export function ExtensionManagementDialog({
     "extensionGroups",
     extensionGroups,
     setGroupRowSelection,
+    groupColumns,
   );
   const groupTable = useReactTable({
     data: groupTableTools.filters.rows,
@@ -1427,6 +1520,23 @@ export function ExtensionManagementDialog({
                 <div className="flex items-center gap-2">
                   {activeTab === "extensions" ? (
                     <>
+                      {extensions.some((ext) => ext.web_store_id) && (
+                        <PageAction
+                          data-slot="extensions-check-updates"
+                          icon={
+                            <LuRefreshCw
+                              className={cn(
+                                "size-4",
+                                checkingUpdates &&
+                                  "animate-spin motion-reduce:animate-none",
+                              )}
+                            />
+                          }
+                          label={t("extensions.updates.check")}
+                          disabled={limitedMode || checkingUpdates}
+                          onClick={() => void checkUpdates()}
+                        />
+                      )}
                       <PageAction
                         icon={<LuGlobe className="size-4" />}
                         label={t("extensions.fromUrl")}
@@ -1551,7 +1661,7 @@ export function ExtensionManagementDialog({
                       <div className="flex items-start gap-3">
                         <span
                           aria-hidden="true"
-                          className="grid size-9 shrink-0 place-items-center rounded-lg bg-foreground/6 text-muted-foreground [&_svg]:size-4"
+                          className="grid size-9 shrink-0 place-items-center rounded-lg bg-foreground/8 text-muted-foreground [&_svg]:size-4"
                         >
                           {pendingSource.kind === "folder" ? (
                             <LuFolder />
@@ -1662,7 +1772,7 @@ export function ExtensionManagementDialog({
                       ) : (
                         <EntityEmptyState
                           entity="extensions"
-                          scene={<ExtensionDropScene />}
+                          icon={LuPuzzle}
                           title={t("entities.empty.extensions.title")}
                           description={t("entities.empty.extensions.body")}
                         >
@@ -1753,7 +1863,7 @@ export function ExtensionManagementDialog({
                       ) : (
                         <EntityEmptyState
                           entity="extensionGroups"
-                          scene={<ExtensionsScene />}
+                          icon={LuBlocks}
                           title={t("entities.empty.extensionGroups.title")}
                           description={t("entities.empty.extensionGroups.body")}
                         >
@@ -1865,13 +1975,13 @@ export function ExtensionManagementDialog({
                   </div>
                 )}
                 {extensions.length === 0 ? (
-                  <p className="rounded-xl bg-foreground/3 px-3 py-4 text-center text-sm text-muted-foreground">
+                  <p className="rounded-xl bg-foreground/5 px-3 py-4 text-center text-sm text-muted-foreground">
                     {t("extensions.empty")}
                   </p>
                 ) : (
                   <ul
                     data-slot="extension-group-members"
-                    className="max-h-[min(40vh,320px)] space-y-0.5 overflow-y-auto rounded-xl bg-foreground/3 p-1"
+                    className="max-h-[min(40vh,320px)] space-y-0.5 overflow-y-auto rounded-xl bg-foreground/5 p-1"
                   >
                     {extensions
                       .filter((ext) =>
@@ -2003,7 +2113,7 @@ export function ExtensionManagementDialog({
                     </div>
                   )}
                 {/* Metadata from manifest.json */}
-                <div className="space-y-2 rounded-xl bg-foreground/3 p-3">
+                <div className="space-y-2 rounded-xl bg-foreground/5 p-3">
                   <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
                     {t("extensions.metadata")}
                   </p>
@@ -2208,6 +2318,25 @@ export function ExtensionManagementDialog({
           name: groupToDelete?.name ?? "",
         })}
         isLoading={isDeleting}
+      />
+
+      <DeleteConfirmationDialog
+        isOpen={consent !== null}
+        onClose={() => {
+          setConsent(null);
+        }}
+        onConfirm={async () => {
+          if (consent) await updateFromStore(consent.extension, true);
+        }}
+        title={t("extensions.updates.consentTitle", {
+          name: consent?.extension.name ?? "",
+        })}
+        description={t("extensions.updates.consentBody", {
+          permissions: consent?.permissions ?? "",
+        })}
+        confirmButtonText={t("extensions.updates.update")}
+        confirmButtonVariant="default"
+        isLoading={updatingId !== null}
       />
 
       {/* Bulk delete extensions confirmation */}

@@ -1,8 +1,6 @@
-"use client";
-
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { usePinnedProfiles } from "@/hooks/use-pinned-profiles";
+import { useTablePreferences } from "@/hooks/use-table-preferences";
 import { useTableFilters } from "@/hooks/use-table-tools";
 import {
   matchesProfile,
@@ -14,13 +12,33 @@ import type { BrowserProfile } from "@/types";
 
 const noTextSearch = () => "";
 
+/** Every known exit country, by its name in the app's language. */
+function countryOptions(
+  countries: ReadonlyMap<string, string> | undefined,
+  language: string,
+) {
+  const names = new Intl.DisplayNames([language], { type: "region" });
+  const label = (code: string) => {
+    try {
+      return names.of(code) ?? code;
+    } catch {
+      return code;
+    }
+  };
+  return [...new Set(countries?.values() ?? [])]
+    .map((code) => ({ value: code, label: label(code) }))
+    .sort((a, b) => a.label.localeCompare(b.label, language));
+}
+
 export function useProfileTableFilters(
   profiles: BrowserProfile[],
   query: string,
   context: ProfileSearchContext,
 ) {
-  const { t } = useTranslation();
-  const { pinned } = usePinnedProfiles();
+  const { t, i18n } = useTranslation();
+  // Upstream's pins (the profile table's preferences, which the tray reads).
+  const { pinned: pinnedIds } = useTablePreferences("profiles");
+  const pinned = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const searched = useMemo(() => {
     const parsed = parseProfileSearch(query);
     return parsed.isEmpty
@@ -84,6 +102,16 @@ export function useProfileTableFilters(
         ],
       },
       {
+        id: "country",
+        label: t("search.fields.country"),
+        value: (row) =>
+          (row.proxy_id && context.proxyCountries?.get(row.proxy_id)) || "",
+        options: [
+          { value: "", label: t("profileInfo.values.unknown") },
+          ...countryOptions(context.proxyCountries, i18n.language),
+        ],
+      },
+      {
         id: "sync",
         label: t("proxies.management.syncCol"),
         value: (row) => row.sync_mode ?? "Disabled",
@@ -94,7 +122,7 @@ export function useProfileTableFilters(
         ],
       },
     ],
-    [profiles, context, pinned, t],
+    [profiles, context, pinned, t, i18n.language],
   );
   return useTableFilters(searched, noTextSearch, definitions, "profiles");
 }

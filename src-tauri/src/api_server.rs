@@ -218,6 +218,9 @@ pub struct UpdateProfileRequest {
   pub group_id: Option<String>,
   pub tags: Option<Vec<String>>,
   pub extension_group_id: Option<String>,
+  /// Hosts that connect directly, replacing the current rules: a domain (its
+  /// subdomains match too), `*.domain` (subdomains only), an IP address, an IP
+  /// range such as `10.0.0.0/8`, or a regex that must match the whole host name.
   pub proxy_bypass_rules: Option<Vec<String>>,
   /// One of "Disabled", "Regular", "Encrypted".
   pub sync_mode: Option<String>,
@@ -237,6 +240,10 @@ pub struct UpdateProfileRequest {
   /// Replaces the start pages; an empty list removes them. Omitted or `null`
   /// leaves them unchanged.
   pub start_urls: Option<Vec<String>>,
+  /// Replaces the Wayfern launch arguments; an empty list removes them.
+  /// Omitted or `null` leaves them unchanged. Same rules as
+  /// `wayfern_config.launch_args` on create. Takes effect at the next launch.
+  pub launch_args: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -904,9 +911,12 @@ struct ImportProxiesResponse {
     agent_perceive_api,
     agent_resolve_locator_api,
     agent_click_api,
+    agent_hold_api,
     agent_type_api,
     agent_extract_api,
     agent_pick_api,
+    agent_dialog_api,
+    agent_handle_dialog_api,
   ),
   components(schemas(
     ApiProfile,
@@ -1021,9 +1031,16 @@ struct ImportProxiesResponse {
     crate::mcp_server::AgentResolveRequest,
     crate::mcp_server::AgentClickRequest,
     crate::mcp_server::AgentClick,
+    crate::mcp_server::AgentHoldRequest,
+    crate::mcp_server::AgentHold,
     crate::mcp_server::AgentTypeRequest,
     crate::mcp_server::AgentTyping,
+    crate::mcp_server::TypedWith,
     crate::mcp_server::AgentPickRequest,
+    crate::mcp_server::PageDialog,
+    crate::mcp_server::AgentDialogRequest,
+    crate::mcp_server::AgentDialogAnswer,
+    crate::page_dialog::OpenDialog,
   )),
   tags(
     (name = "profiles", description = "Profile management endpoints"),
@@ -1280,9 +1297,12 @@ fn build_v1_router() -> Router<ApiServerState> {
     .routes(routes!(agent_perceive_api))
     .routes(routes!(agent_resolve_locator_api))
     .routes(routes!(agent_click_api))
+    .routes(routes!(agent_hold_api))
     .routes(routes!(agent_type_api))
     .routes(routes!(agent_extract_api))
     .routes(routes!(agent_pick_api))
+    .routes(routes!(agent_dialog_api))
+    .routes(routes!(agent_handle_dialog_api))
     .split_for_parts();
 
   // The two paths that carry an extension payload, kept apart so the raised
@@ -1312,7 +1332,7 @@ async fn terms_check_middleware(
   // installed, the rule the interface asks for them by. Asked for on every
   // install, they shut the API on one that has no Wayfern to accept them for.
   let terms = crate::wayfern_terms::WayfernTermsManager::instance();
-  if terms.is_wayfern_downloaded() && !terms.is_terms_accepted() {
+  if terms.is_supported_wayfern_downloaded() && !terms.is_terms_accepted() {
     return Err(StatusCode::FORBIDDEN);
   }
 
@@ -1476,7 +1496,16 @@ fn is_automation_request(method: &Method, path: &str) -> bool {
       // exactly as a script one is.
       Some(_),
       Some("agent"),
-      Some("perceive" | "resolve-locator" | "click" | "type" | "extract" | "pick"),
+      Some(
+        "perceive"
+          | "resolve-locator"
+          | "click"
+          | "hold"
+          | "type"
+          | "extract"
+          | "pick"
+          | "handle-dialog"
+      ),
       None
     )
   )
@@ -1554,8 +1583,10 @@ pub async fn get_api_server_status() -> Result<Option<u16>, String> {
 /// apart from a validation failure, cannot drift from the guards that produce
 /// them. `PROFILE_REMOTE_SYNC_PENDING` in particular is temporary by nature: the
 /// pull that clears it is already running.
-const LAUNCH_CONFLICT_CODES: [&str; 5] = [
+const LAUNCH_CONFLICT_CODES: [&str; 7] = [
   "PROFILE_RUNNING",
+  "PROFILE_LEASE_HELD",
+  "PROFILE_STILL_SYNCING",
   "PROFILE_RUNNING_REMOTELY",
   "PROFILE_REMOTE_SYNC_PENDING",
   "PROFILE_LOCKED_BY_MEMBER",
@@ -1597,6 +1628,8 @@ fn manager_error_response(err: impl std::fmt::Display) -> (StatusCode, String) {
         // Mapping them here lets the gate live in the shared manager instead of
         // being re-implemented in each handler to get the status right.
         StatusCode::PAYMENT_REQUIRED
+      } else if code == "WAYFERN_CROSS_OS_PRIMARY_DEVICE" {
+        StatusCode::FORBIDDEN
       } else if code == "WAYFERN_INSTANCE_LIMIT_REACHED"
         || code == "TOO_MANY_BROWSERS_RUNNING"
         || code == "WAYFERN_GENERATION_LIMIT_REACHED"
@@ -1730,9 +1763,8 @@ async fn get_profile(
   }
 }
 
-/// The device a Wayfern profile presents. Reading it starts the profile's
-/// browser version headless for a moment; nothing is launched for a profile
-/// that stores its device.
+/// The device a Wayfern profile presents. Reading it can start the profile's
+/// browser version headless for a moment.
 #[utoipa::path(
   get,
   path = "/v1/profiles/{id}/fingerprint",
@@ -1741,7 +1773,7 @@ async fn get_profile(
   ),
   responses(
     (status = 200, description = "The device the profile presents", body = ApiProfileFingerprintResponse),
-    (status = 400, description = "The browser could not rebuild the device"),
+    (status = 400, description = "The browser could not read the device"),
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "The profile's fingerprint OS needs a paid plan"),
     (status = 404, description = "Profile not found"),
@@ -1774,21 +1806,22 @@ async fn get_profile_fingerprint_api(
 /// - `browser` must be `"wayfern"` or `"camoufox"`; any other value is rejected
 ///   with 400.
 /// - `version` is optional: omit it or pass `"latest"` to use the newest
-///   already-downloaded version of that browser. The version must be present
-///   locally (this endpoint does not download new versions); 400 if none is.
+///   already-downloaded version of that browser; 400 if none is. A version
+///   too old for this app becomes the newest downloaded version it runs; when
+///   none is downloaded, the published version downloads first.
 /// - Omitting the matching `wayfern_config`/`camoufox_config`, or passing an
 ///   empty object `{}`, generates a fresh fingerprint automatically.
 /// - `wayfern_config.os` picks the fingerprint OS (`"windows"`, `"macos"`,
-///   `"linux"`, `"android"`, `"ios"`). Omit it to match the host. Any other
-///   OS is cross-OS spoofing and needs an active Pro plan; 402 otherwise.
+///   `"linux"`, `"android"`, `"ios"`). Omit it to match the host. An OS the
+///   plan does not include is refused with 402.
 ///   A `wayfern_config` that fails to parse is a 400, never a silent default.
 /// - `wayfern_config.launch_args` accepts up to 64 `--name` or
 ///   `--name=value` strings on plans with browser automation (402 otherwise).
 ///   Each string is one argument. Only supported switches are accepted (for
 ///   example `--disable-gpu`, `--mute-audio`, `--disable-features=Name`);
 ///   anything else, including the switches Donut manages, is refused with 400.
-/// - Pro accounts may generate 100 profiles per rolling hour; the 101st is
-///   refused with 429 and a `retryAfterSeconds` in the body.
+/// - At the profile generation limit the request is refused with 429 and a
+///   `retryAfterSeconds` in the body.
 #[utoipa::path(
   post,
   path = "/v1/profiles",
@@ -1797,8 +1830,8 @@ async fn get_profile_fingerprint_api(
     (status = 200, description = "Profile created successfully", body = ApiProfileResponse),
     (status = 400, description = "Invalid browser, invalid wayfern_config, invalid dns_server, or no downloaded version available"),
     (status = 401, description = "Unauthorized"),
-    (status = 402, description = "Selected proxy requires payment, or a cross-OS fingerprint or custom launch arguments require Pro"),
-    (status = 429, description = "Hourly profile generation limit reached; the body carries retryAfterSeconds"),
+    (status = 402, description = "Selected proxy requires payment, or the plan does not include the fingerprint OS or custom launch arguments"),
+    (status = 429, description = "Profile generation limit reached; the body carries retryAfterSeconds"),
     (status = 500, description = "Internal server error")
   ),
   security(
@@ -1828,9 +1861,7 @@ async fn create_profile(
   }
 
   // Resolve the version. Omitted, empty, or "latest" means "newest version
-  // already downloaded for this browser". The create path generates the
-  // fingerprint by launching that binary, so the version must be present
-  // locally — we don't fetch new versions here. 400 if none is downloaded.
+  // already downloaded for this browser". 400 if none is downloaded.
   let version = match request.version.as_deref() {
     Some(v) if !v.is_empty() && v != "latest" => v.to_string(),
     _ => {
@@ -1878,9 +1909,7 @@ async fn create_profile(
     None => None,
   };
 
-  // Cross-OS fingerprints are a paid capability. The Tauri command, the
-  // importer and MCP each check this; REST did not, so the restriction was
-  // bypassable through this endpoint alone.
+  // Refuse a fingerprint OS the plan does not include.
   if !crate::cloud_auth::CLOUD_AUTH
     .is_fingerprint_os_allowed(wayfern_config.as_ref().and_then(|c| c.os.as_deref()))
     .await
@@ -2020,6 +2049,7 @@ async fn create_profile(
     (status = 200, description = "Profile updated successfully", body = ApiProfileResponse),
     (status = 400, description = "Bad request"),
     (status = 401, description = "Unauthorized"),
+    (status = 402, description = "The plan does not include custom launch arguments"),
     (status = 404, description = "Profile not found"),
     (status = 500, description = "Internal server error")
   ),
@@ -2057,6 +2087,11 @@ async fn update_profile(
   }
   if let Some(start_urls) = &request.start_urls {
     crate::profile::manager::checked_start_urls(start_urls.clone())
+      .map_err(manager_error_response)?;
+  }
+  if let Some(launch_args) = &request.launch_args {
+    crate::wayfern_manager::checked_launch_args(launch_args)
+      .await
       .map_err(manager_error_response)?;
   }
 
@@ -2201,6 +2236,15 @@ async fn update_profile(
 
   if let Some(start_urls) = request.start_urls {
     if let Err(e) = profile_manager.update_profile_start_urls(&id, start_urls) {
+      return Err(manager_error_response(e));
+    }
+  }
+
+  if let Some(launch_args) = request.launch_args {
+    if let Err(e) = profile_manager
+      .update_profile_launch_args(&id, launch_args)
+      .await
+    {
       return Err(manager_error_response(e));
     }
   }
@@ -3174,7 +3218,7 @@ async fn update_vpn(
     let storage = crate::vpn::VPN_STORAGE
       .lock()
       .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    storage.update_config_name(&id, &request.name)
+    storage.update_config(&id, &request.name, None)
   };
   match result {
     Ok(config) => {
@@ -3615,7 +3659,7 @@ async fn remove_extension_from_group_api(
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "Active paid plan with browser automation required"),
     (status = 404, description = "Profile not found"),
-    (status = 409, description = "Profile is locked by another team member, running on the remote fleet, or waiting for a finished remote session to be pulled back"),
+    (status = 409, description = "Profile is locked by another team member, open on another device of the account, running on the remote fleet, or waiting for a finished remote session to be pulled back"),
     (status = 429, description = "Automation request rate limit exceeded"),
     (status = 503, description = "The profile lock service could not be reached, or the profile's files could not be downloaded from sync before its first launch here"),
     (status = 500, description = "Internal server error")
@@ -3846,6 +3890,14 @@ async fn set_profile_cloud_sync(
     }
   };
 
+  if mode != "Disabled" && crate::sync::sync_needs_cloud_backup_plan().await {
+    return Err((
+      StatusCode::PAYMENT_REQUIRED,
+      "an active paid plan with cloud backup is required to sync profiles to Donut cloud"
+        .to_string(),
+    ));
+  }
+
   crate::sync::set_profile_sync_mode(state.app_handle.clone(), id.clone(), mode.clone())
     .await
     .map_err(sync_mode_error_response)?;
@@ -3950,6 +4002,14 @@ pub fn remote_launch_profile_rules(
       "the account's sync password seals the profile's synced settings, its \
        proxy included; a remote host cannot decrypt them. Remove the sync \
        password to run the profile remotely."
+        .to_string(),
+    );
+  }
+  if crate::dns_blocklist::is_device_only(profile.dns_blocklist.as_deref()) {
+    return Err(
+      "profile uses the custom DNS list, which exists only on this computer; a \
+       remote host cannot apply it. Choose a built-in blocklist level, or none, \
+       to run the profile remotely."
         .to_string(),
     );
   }
@@ -4194,6 +4254,7 @@ fn cdp_error_response(err: crate::cdp_target::CdpError) -> (StatusCode, String) 
     CdpError::NotDrivable(_) => StatusCode::NOT_FOUND,
     CdpError::Unreachable(_) => StatusCode::BAD_GATEWAY,
     CdpError::Transport(_) | CdpError::Protocol(_) => StatusCode::BAD_GATEWAY,
+    CdpError::DialogOpen(_) => StatusCode::CONFLICT,
   };
   (status, err.to_string())
 }
@@ -5202,7 +5263,8 @@ async fn detect_import_profiles(
 }
 
 // API Handler - Bulk-import browser profiles from on-disk profile folders.
-// Free (parity with create_profile); only fingerprint OS spoofing is Pro.
+// Free (parity with create_profile), except a fingerprint OS the plan does not
+// include.
 // Items are isolated — one failure doesn't stop the rest.
 #[utoipa::path(
   post,
@@ -5212,7 +5274,7 @@ async fn detect_import_profiles(
     (status = 200, description = "Batch import completed; inspect per-item results", body = crate::profile_importer::ProfileImportBatchResult),
     (status = 400, description = "No items, or invalid input"),
     (status = 401, description = "Unauthorized"),
-    (status = 402, description = "Fingerprint OS spoofing requires an active Pro subscription"),
+    (status = 402, description = "The fingerprint OS needs a paid plan"),
     (status = 404, description = "Group not found"),
     (status = 500, description = "Internal server error")
   ),
@@ -5225,9 +5287,7 @@ async fn import_profiles_api(
   State(state): State<ApiServerState>,
   Json(request): Json<ImportProfilesRequest>,
 ) -> Result<Json<crate::profile_importer::ProfileImportBatchResult>, (StatusCode, String)> {
-  // A malformed config is a 400. Dropping it silently also dropped the `os`
-  // it carried, which made `is_fingerprint_os_allowed(None)` return true and
-  // bypassed the Pro gate below while generating host-OS fingerprints.
+  // A malformed config is a 400, never a silent default.
   let wayfern_config: Option<crate::wayfern_manager::WayfernConfig> =
     match request.wayfern_config.as_ref() {
       Some(config) => Some(serde_json::from_value(config.clone()).map_err(|e| {
@@ -5239,8 +5299,8 @@ async fn import_profiles_api(
       None => None,
     };
 
-  // The Pro gate for fingerprint OS spoofing lives inside import_profiles, so
-  // every surface inherits it; manager_error_response maps the code to 402.
+  // The fingerprint OS check lives inside import_profiles, so every surface
+  // inherits it; manager_error_response maps the code to 402.
   let importer = crate::profile_importer::ProfileImporter::instance();
   importer
     .import_profiles(
@@ -5515,8 +5575,19 @@ async fn check_browser_downloaded(
 // resolved the way every automation endpoint is: 402 without the plan, 404 for
 // an unknown profile, 409 when it is not running, 429 from the shared limiter.
 
-/// The running browser behind `id`, and the engine its version entitles it to.
+/// The running browser behind `id`, refused while a dialog holds its page.
 async fn agent_context_for(
+  id: &str,
+) -> Result<crate::mcp_server::AgentContext, (StatusCode, String)> {
+  let ctx = agent_target_for(id).await?;
+  crate::mcp_server::page_ready(&ctx.target, false)
+    .await
+    .map_err(agent_error_response)?;
+  Ok(ctx)
+}
+
+/// [`agent_context_for`], whatever the page is doing.
+async fn agent_target_for(
   id: &str,
 ) -> Result<crate::mcp_server::AgentContext, (StatusCode, String)> {
   if !crate::cloud_auth::CLOUD_AUTH
@@ -5566,9 +5637,8 @@ fn resolve_error_response(error: crate::cdp_target::ResolveError) -> (StatusCode
 /// The body is the same `{"code": ..., ...}` envelope the MCP transport puts
 /// in its error `data`, plus `message`, so a locator that matched three
 /// buttons hands a REST client the same candidate list an agent gets.
-/// An agent call's answer. A browser that refuses automation as unpaid on an
-/// account whose plan includes it gets the real reason: another desktop is the
-/// primary one, or the browser's own plan token is stale.
+/// An agent call's answer. A payment refusal carries the most specific reason
+/// known.
 async fn agent_reply<T>(
   id: &str,
   result: Result<T, crate::mcp_server::AgentError>,
@@ -5594,7 +5664,6 @@ fn agent_error_response(error: crate::mcp_server::AgentError) -> (StatusCode, St
   use crate::mcp_server::AgentError;
   let status = match &error {
     AgentError::InvalidArgument(_)
-    | AgentError::RequiresWayfern152 { .. }
     | AgentError::AmbiguousLocator { .. }
     | AgentError::NoMatch { .. }
     | AgentError::TypingTooLong { .. }
@@ -5604,8 +5673,12 @@ fn agent_error_response(error: crate::mcp_server::AgentError) -> (StatusCode, St
     AgentError::AuthorizationUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
     AgentError::PickerTimedOut { .. } => StatusCode::REQUEST_TIMEOUT,
     AgentError::PickerCancelled { .. } => StatusCode::CONFLICT,
-    // The page did not take the text: a conflict with its state, not a fault.
-    AgentError::TypeNotApplied { .. } => StatusCode::CONFLICT,
+    // The page did not take the text, or a dialog holds it: a conflict with
+    // its state, not a fault.
+    AgentError::TypeNotApplied { .. }
+    | AgentError::Cdp(CdpError::DialogOpen(_))
+    | AgentError::NoDialog
+    | AgentError::PageNotResponding => StatusCode::CONFLICT,
     AgentError::Cdp(CdpError::Unauthorized(_)) => StatusCode::UNAUTHORIZED,
     // Nothing answers on the profile's socket: the browser is gone, or is not
     // drivable yet. Both read as "start it and try again".
@@ -5627,12 +5700,12 @@ fn agent_error_response(error: crate::mcp_server::AgentError) -> (StatusCode, St
   ),
   request_body = crate::wayfern_cdp::PerceptionRequest,
   responses(
-    (status = 200, description = "The page as the agent sees it: nodes, frames, text, stats, and a cursor when truncated. Node keys are the browser's own camelCase; `engine` says whether Wayfern 152 or the DOM fallback answered", body = crate::wayfern_cdp::PerceptionPage),
+    (status = 200, description = "The page as the agent sees it: nodes, frames, text, stats, and a cursor when truncated. Node keys are the browser's own camelCase; `engine` says whether the browser or the DOM fallback answered", body = crate::wayfern_cdp::PerceptionPage),
     (status = 400, description = "Malformed request, or a cursor on a profile whose browser cannot paginate"),
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "Active paid plan with browser automation required"),
     (status = 404, description = "Profile not found"),
-    (status = 409, description = "The profile is not running"),
+    (status = 409, description = "The profile is not running, or a native dialog holds the page (`code` DIALOG_OPEN; read it with GET agent/dialog, answer it with agent/handle-dialog) or the page answers nothing (`code` PAGE_NOT_RESPONDING)"),
     (status = 429, description = "Automation request rate limit exceeded"),
     (status = 502, description = "The browser did not answer as documented"),
     (status = 500, description = "Internal server error")
@@ -5663,7 +5736,7 @@ async fn agent_perceive_api(
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "Active paid plan with browser automation required"),
     (status = 404, description = "Profile not found"),
-    (status = 409, description = "The profile is not running"),
+    (status = 409, description = "The profile is not running, or a native dialog holds the page (`code` DIALOG_OPEN; read it with GET agent/dialog, answer it with agent/handle-dialog) or the page answers nothing (`code` PAGE_NOT_RESPONDING)"),
     (status = 429, description = "Automation request rate limit exceeded"),
     (status = 502, description = "The browser did not answer as documented"),
     (status = 500, description = "Internal server error")
@@ -5698,7 +5771,7 @@ async fn agent_resolve_locator_api(
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "Active paid plan with browser automation required"),
     (status = 404, description = "Profile not found"),
-    (status = 409, description = "The profile is not running"),
+    (status = 409, description = "The profile is not running, or a native dialog holds the page (`code` DIALOG_OPEN; read it with GET agent/dialog, answer it with agent/handle-dialog) or the page answers nothing (`code` PAGE_NOT_RESPONDING)"),
     (status = 429, description = "Automation request rate limit exceeded"),
     (status = 502, description = "The browser did not answer as documented"),
     (status = 500, description = "Internal server error")
@@ -5722,6 +5795,37 @@ async fn agent_click_api(
 
 #[utoipa::path(
   post,
+  path = "/v1/profiles/{id}/agent/hold",
+  params(
+    ("id" = String, Path, description = "Profile ID")
+  ),
+  request_body = crate::mcp_server::AgentHoldRequest,
+  responses(
+    (status = 200, description = "The element was pressed and held, then let go: for a press-and-hold check. The pointer moves a little while the button is down; `held_ms` is how long the button was down", body = crate::mcp_server::AgentHold),
+    (status = 400, description = "Malformed request, duration_ms out of 100 to 30000, no element matched, or several did"),
+    (status = 401, description = "Unauthorized"),
+    (status = 402, description = "Active paid plan with browser automation required"),
+    (status = 404, description = "Profile not found"),
+    (status = 409, description = "The profile is not running, or a native dialog holds the page (`code` DIALOG_OPEN; read it with GET agent/dialog, answer it with agent/handle-dialog) or the page answers nothing (`code` PAGE_NOT_RESPONDING)"),
+    (status = 429, description = "Automation request rate limit exceeded"),
+    (status = 502, description = "The browser did not answer as documented"),
+    (status = 500, description = "Internal server error")
+  ),
+  security(
+    ("bearer_auth" = [])
+  ),
+  tag = "agent"
+)]
+async fn agent_hold_api(
+  Path(id): Path<String>,
+  Json(request): Json<crate::mcp_server::AgentHoldRequest>,
+) -> Result<Json<crate::mcp_server::AgentHold>, (StatusCode, String)> {
+  let ctx = agent_context_for(&id).await?;
+  agent_reply(&id, crate::mcp_server::agent_hold(&ctx, &request).await).await
+}
+
+#[utoipa::path(
+  post,
   path = "/v1/profiles/{id}/agent/type",
   params(
     ("id" = String, Path, description = "Profile ID")
@@ -5733,7 +5837,7 @@ async fn agent_click_api(
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "Active paid plan with browser automation required"),
     (status = 404, description = "Profile not found"),
-    (status = 409, description = "The profile is not running, or the field did not take the focus or the text (`code` TYPE_NOT_APPLIED, `reason` not_focused or value)"),
+    (status = 409, description = "The profile is not running, the field did not take the focus or the text (`code` TYPE_NOT_APPLIED, `reason` not_focused, focus_moved or value), a native dialog holds the page (`code` DIALOG_OPEN), or the page answers nothing (`code` PAGE_NOT_RESPONDING)"),
     (status = 429, description = "Automation request rate limit exceeded"),
     (status = 502, description = "The browser did not answer as documented"),
     (status = 500, description = "Internal server error")
@@ -5765,11 +5869,11 @@ async fn agent_type_api(
   request_body = crate::wayfern_cdp::ExtractionRequest,
   responses(
     (status = 200, description = "The rows read, and why reading stopped. A missing container is a result with `stopReason` no-container, not an error", body = crate::wayfern_cdp::Extraction),
-    (status = 400, description = "Malformed request, or the profile runs a Wayfern older than 152 (`code` WAYFERN_152_REQUIRED)"),
+    (status = 400, description = "Malformed request"),
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "Active paid plan with browser automation required"),
     (status = 404, description = "Profile not found"),
-    (status = 409, description = "The profile is not running"),
+    (status = 409, description = "The profile is not running, or a native dialog holds the page (`code` DIALOG_OPEN; read it with GET agent/dialog, answer it with agent/handle-dialog) or the page answers nothing (`code` PAGE_NOT_RESPONDING)"),
     (status = 429, description = "Automation request rate limit exceeded"),
     (status = 502, description = "The browser did not answer as documented"),
     (status = 500, description = "Internal server error")
@@ -5796,12 +5900,12 @@ async fn agent_extract_api(
   request_body = crate::mcp_server::AgentPickRequest,
   responses(
     (status = 200, description = "The user clicked an element; `locator` is the smallest description that resolves to it", body = crate::wayfern_cdp::PickedElement),
-    (status = 400, description = "Malformed request, or the profile runs a Wayfern older than 152 (`code` WAYFERN_152_REQUIRED)"),
+    (status = 400, description = "Malformed request"),
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "Active paid plan with browser automation required"),
     (status = 404, description = "Profile not found"),
     (status = 408, description = "Nothing was picked within timeout_ms; the picker has been disarmed"),
-    (status = 409, description = "The profile is not running, or the picker was cancelled (Escape, or a navigation)"),
+    (status = 409, description = "The profile is not running, the picker was cancelled (Escape, or a navigation), a native dialog holds the page (`code` DIALOG_OPEN), or the page answers nothing (`code` PAGE_NOT_RESPONDING)"),
     (status = 429, description = "Automation request rate limit exceeded"),
     (status = 502, description = "The browser did not answer as documented"),
     (status = 500, description = "Internal server error")
@@ -5823,6 +5927,76 @@ async fn agent_pick_api(
   agent_reply(
     &id,
     crate::mcp_server::agent_pick_element(&ctx, timeout_ms).await,
+  )
+  .await
+}
+
+#[utoipa::path(
+  get,
+  path = "/v1/profiles/{id}/agent/dialog",
+  params(
+    ("id" = String, Path, description = "Profile ID")
+  ),
+  responses(
+    (status = 200, description = "Whether a native dialog (alert, confirm, prompt, \"leave this page?\") holds the page, and which. `open` is null when the page answers nothing and no dialog was seen opening; a navigation ends that", body = crate::mcp_server::PageDialog),
+    (status = 401, description = "Unauthorized"),
+    (status = 402, description = "Active paid plan with browser automation required"),
+    (status = 404, description = "Profile not found"),
+    (status = 409, description = "The profile is not running"),
+    (status = 502, description = "The browser did not answer as documented"),
+    (status = 500, description = "Internal server error")
+  ),
+  security(
+    ("bearer_auth" = [])
+  ),
+  tag = "agent"
+)]
+async fn agent_dialog_api(
+  Path(id): Path<String>,
+) -> Result<Json<crate::mcp_server::PageDialog>, (StatusCode, String)> {
+  let ctx = agent_target_for(&id).await?;
+  agent_reply(&id, crate::mcp_server::agent_dialog(&ctx.target).await).await
+}
+
+#[utoipa::path(
+  post,
+  path = "/v1/profiles/{id}/agent/handle-dialog",
+  params(
+    ("id" = String, Path, description = "Profile ID")
+  ),
+  request_body = crate::mcp_server::AgentDialogRequest,
+  responses(
+    (status = 200, description = "The dialog was accepted or dismissed. `next` is a dialog the page opened in answer, which holds the page now", body = crate::mcp_server::AgentDialogAnswer),
+    (status = 400, description = "Malformed request"),
+    (status = 401, description = "Unauthorized"),
+    (status = 402, description = "Active paid plan with browser automation required"),
+    (status = 404, description = "Profile not found"),
+    (status = 409, description = "The profile is not running, no dialog is open (`code` NO_DIALOG_OPEN), the page answers nothing (`code` PAGE_NOT_RESPONDING), or the person at this computer paused the agents (`code` AGENT_PAUSED) or took over the profile (`code` PROFILE_HELD_BY_HUMAN)"),
+    (status = 429, description = "Automation request rate limit exceeded"),
+    (status = 502, description = "The browser did not answer as documented"),
+    (status = 500, description = "Internal server error")
+  ),
+  security(
+    ("bearer_auth" = [])
+  ),
+  tag = "agent"
+)]
+async fn agent_handle_dialog_api(
+  Path(id): Path<String>,
+  Json(request): Json<crate::mcp_server::AgentDialogRequest>,
+) -> Result<Json<crate::mcp_server::AgentDialogAnswer>, (StatusCode, String)> {
+  if let Err(refusal) =
+    crate::agent_console::check_call(false, &serde_json::json!({ "profile_id": id }))
+  {
+    return Err((
+      StatusCode::CONFLICT,
+      crate::mcp_server::McpServer::console_refusal(refusal).rest_body(),
+    ));
+  }
+  let ctx = agent_target_for(&id).await?;
+  agent_reply(
+    &id,
+    crate::mcp_server::agent_handle_dialog(&ctx.target, &request).await,
   )
   .await
 }
@@ -5921,6 +6095,17 @@ mod tests {
   // when this machine is the wrong one. The gate is cloud sync: a remote host
   // obtains the profile from donut-sync, so a profile that has never synced
   // would launch an empty browser and push that emptiness over the real one.
+  #[test]
+  fn remote_launch_takes_a_built_in_blocklist_but_not_the_custom_list() {
+    let mut profile = profile_with(SyncMode::Regular, Some("macos"));
+    profile.dns_blocklist = Some("ultimate".to_string());
+    assert!(remote_launch_profile_rules(&profile, false).is_ok());
+    profile.dns_blocklist = Some("custom".to_string());
+    let err = remote_launch_profile_rules(&profile, false)
+      .expect_err("the custom list exists only on this computer");
+    assert!(err.contains("custom DNS list"), "unhelpful message: {err}");
+  }
+
   #[test]
   fn remote_launch_requires_cloud_sync() {
     let err = remote_launch_profile_rules(&profile_with(SyncMode::Disabled, Some("macos")), false)
@@ -6152,20 +6337,44 @@ mod tests {
     let config: crate::wayfern_manager::WayfernConfig =
       serde_json::from_value(request.wayfern_config.unwrap()).unwrap();
     assert_eq!(config.launch_args, vec!["--disable-gpu"]);
+
+    let update = &spec["paths"]["/v1/profiles/{id}"]["put"];
+    assert!(update["responses"]["402"]["description"]
+      .as_str()
+      .unwrap()
+      .contains("launch arguments"));
+    let schema = &spec["components"]["schemas"]["UpdateProfileRequest"];
+    assert!(schema["properties"]["launch_args"].is_object());
+    assert!(!schema["required"]
+      .as_array()
+      .is_some_and(|required| required.iter().any(|field| field == "launch_args")));
+    let request: UpdateProfileRequest =
+      serde_json::from_value(serde_json::json!({ "launch_args": [] })).unwrap();
+    assert_eq!(request.launch_args, Some(Vec::new()));
   }
 
   #[test]
   fn malformed_wayfern_config_is_an_error_not_a_default() {
-    // `fingerprint` is a JSON-encoded string, so passing an object fails to
-    // parse. The handler must surface that as a 400: previously `.ok()` threw
-    // the whole config away, dropping the caller's `os` with it and returning
-    // a host-OS profile with 200 and no diagnostic.
-    let json = r#"{"os": "android", "fingerprint": {"platform": "Linux armv81"}}"#;
-    let value: serde_json::Value = serde_json::from_str(json).expect("value parses");
-    let parsed = serde_json::from_value::<crate::wayfern_manager::WayfernConfig>(value);
+    // The handler must surface a config that does not parse as a 400:
+    // previously `.ok()` threw the whole config away, dropping the caller's
+    // `os` with it and returning a host-OS profile with 200 and no diagnostic.
+    let parse = |json: &str| {
+      serde_json::from_value::<crate::wayfern_manager::WayfernConfig>(
+        serde_json::from_str(json).expect("value parses"),
+      )
+    };
     assert!(
-      parsed.is_err(),
-      "an object fingerprint must not silently deserialize"
+      parse(r#"{"os": "android", "screen_max_width": "wide"}"#).is_err(),
+      "a malformed config must not silently deserialize"
+    );
+    // A fingerprint sent as the object itself, not as its JSON text, is read
+    // as that text, and the `os` next to it stays.
+    let config = parse(r#"{"os": "android", "fingerprint": {"platform": "Linux armv81"}}"#)
+      .expect("an object fingerprint is read as its text");
+    assert_eq!(config.os.as_deref(), Some("android"));
+    assert_eq!(
+      config.fingerprint.as_deref(),
+      Some(r#"{"platform":"Linux armv81"}"#)
     );
   }
 
@@ -6219,9 +6428,12 @@ mod tests {
       "/v1/profiles/profile-id/agent/perceive",
       "/v1/profiles/profile-id/agent/resolve-locator",
       "/v1/profiles/profile-id/agent/click",
+      "/v1/profiles/profile-id/agent/hold",
       "/v1/profiles/profile-id/agent/type",
       "/v1/profiles/profile-id/agent/extract",
       "/v1/profiles/profile-id/agent/pick",
+      // Answering a dialog acts on the page; reading one does not.
+      "/v1/profiles/profile-id/agent/handle-dialog",
     ] {
       assert!(
         is_automation_request(&Method::POST, path),
@@ -6251,6 +6463,7 @@ mod tests {
       (Method::POST, "/v1/profiles/profile-id/agent/unknown"),
       (Method::POST, "/v1/profiles/profile-id/agent/click/twice"),
       (Method::GET, "/v1/profiles/profile-id/agent/perceive"),
+      (Method::GET, "/v1/profiles/profile-id/agent/dialog"),
       (Method::POST, "/v1/profiles"),
       (Method::POST, "/v1/profiles/import"),
       (Method::GET, "/v1/profiles"),
@@ -6997,6 +7210,9 @@ mod tests {
       vec!["locator"]
     );
     assert_eq!(schema_required(&spec, "AgentClickRequest"), vec!["locator"]);
+    // A hold names its element by locator or selector, and both are optional
+    // in the schema because exactly one is required, which the handler checks.
+    assert!(schema_required(&spec, "AgentHoldRequest").is_empty());
     let type_request = schema_required(&spec, "AgentTypeRequest");
     assert!(
       type_request.contains(&"locator".to_string()) && type_request.contains(&"text".to_string())
@@ -7058,7 +7274,11 @@ mod tests {
     let typing = schema_required(&spec, "AgentTyping");
     assert!(
       !typing.iter().any(|f| f == "corrections"),
-      "the fallback engine counts no corrections: {typing:?}"
+      "key events count no corrections: {typing:?}"
+    );
+    assert!(
+      typing.iter().any(|f| f == "typed_with"),
+      "a typing answer says how the text reached the field: {typing:?}"
     );
   }
 
@@ -7090,16 +7310,12 @@ mod tests {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.contains("LOCATOR_NO_MATCH"));
 
-    // The browser's own gate is the same 402 and 429 the launch routes answer.
+    // A payment refusal and a rate limit are the same 402 and 429 the launch
+    // routes answer.
     let (status, _) = agent_error_response(AgentError::PaymentRequired("no plan".into()));
     assert_eq!(status, StatusCode::PAYMENT_REQUIRED);
     let (status, _) = agent_error_response(AgentError::RateLimited("too fast".into()));
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    let (status, body) = agent_error_response(AgentError::RequiresWayfern152 {
-      version: "151.0.7922.76".into(),
-    });
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body.contains("WAYFERN_152_REQUIRED") && body.contains("151.0.7922.76"));
 
     // Nobody clicked: a timeout, not a fault. Escape: a conflict with what
     // the user did, not a fault either.
@@ -7109,6 +7325,25 @@ mod tests {
       reason: "escape".into(),
     });
     assert_eq!(status, StatusCode::CONFLICT);
+
+    // A dialog holds the page: a conflict with its state, with the dialog in
+    // the body, the same envelope MCP answers.
+    let dialog = crate::page_dialog::test_support::dialog("confirm", "Delete it?");
+    let (status, body) = agent_error_response(AgentError::Cdp(CdpError::DialogOpen(dialog)));
+    assert_eq!(status, StatusCode::CONFLICT);
+    let body: serde_json::Value = serde_json::from_str(&body).expect("a JSON body");
+    assert_eq!(body["code"], "DIALOG_OPEN");
+    assert_eq!(body["dialog"]["type"], "confirm");
+    assert_eq!(body["dialog"]["message"], "Delete it?");
+    assert!(body["message"].as_str().unwrap().contains("Delete it?"));
+    for (error, code) in [
+      (AgentError::NoDialog, "NO_DIALOG_OPEN"),
+      (AgentError::PageNotResponding, "PAGE_NOT_RESPONDING"),
+    ] {
+      let (status, body) = agent_error_response(error);
+      assert_eq!(status, StatusCode::CONFLICT);
+      assert!(body.contains(code), "{body}");
+    }
 
     // A browser that is not there is "start it", not "we broke".
     let (status, _) = agent_error_response(AgentError::Cdp(CdpError::Unreachable("x".into())));
@@ -7158,6 +7393,8 @@ mod tests {
       "PROFILE_REMOTE_SYNC_PENDING",
       "PROFILE_LOCKED_BY_MEMBER",
       "PROFILE_LOCKED_ELSEWHERE",
+      "PROFILE_LEASE_HELD",
+      "PROFILE_STILL_SYNCING",
     ] {
       let (status, body) = manager_error_response(serde_json::json!({ "code": code }).to_string());
       assert_eq!(status, StatusCode::CONFLICT, "{code} must be a 409");
@@ -7176,6 +7413,7 @@ mod tests {
         "WAYFERN_CUSTOM_FINGERPRINT_REQUIRES_PLAN",
         StatusCode::PAYMENT_REQUIRED,
       ),
+      ("WAYFERN_CROSS_OS_PRIMARY_DEVICE", StatusCode::FORBIDDEN),
       (
         "WAYFERN_INSTANCE_LIMIT_REACHED",
         StatusCode::TOO_MANY_REQUESTS,
@@ -7502,6 +7740,7 @@ mod tests {
       "/v1/profiles/{id}/agent/perceive",
       "/v1/profiles/{id}/agent/resolve-locator",
       "/v1/profiles/{id}/agent/click",
+      "/v1/profiles/{id}/agent/hold",
       "/v1/profiles/{id}/agent/type",
       "/v1/profiles/{id}/agent/extract",
       "/v1/profiles/{id}/agent/pick",
@@ -7709,9 +7948,11 @@ mod tests {
       "/v1/profiles/{id}/agent/perceive",
       "/v1/profiles/{id}/agent/resolve-locator",
       "/v1/profiles/{id}/agent/click",
+      "/v1/profiles/{id}/agent/hold",
       "/v1/profiles/{id}/agent/type",
       "/v1/profiles/{id}/agent/extract",
       "/v1/profiles/{id}/agent/pick",
+      "/v1/profiles/{id}/agent/handle-dialog",
     ] {
       assert!(
         paths[path]["post"]["responses"].get("429").is_some(),
@@ -7735,9 +7976,11 @@ mod tests {
         "LocatorResolution",
       ),
       ("/v1/profiles/{id}/agent/click", "AgentClick"),
+      ("/v1/profiles/{id}/agent/hold", "AgentHold"),
       ("/v1/profiles/{id}/agent/type", "AgentTyping"),
       ("/v1/profiles/{id}/agent/extract", "Extraction"),
       ("/v1/profiles/{id}/agent/pick", "PickedElement"),
+      ("/v1/profiles/{id}/agent/handle-dialog", "AgentDialogAnswer"),
     ] {
       let reference =
         &paths[path]["post"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"];
@@ -7775,6 +8018,10 @@ mod tests {
       "AgentTypeRequest",
       "AgentTyping",
       "AgentPickRequest",
+      "PageDialog",
+      "AgentDialogRequest",
+      "AgentDialogAnswer",
+      "OpenDialog",
     ] {
       let component = &spec["components"]["schemas"][schema];
       assert!(
@@ -7804,6 +8051,30 @@ mod tests {
     assert_eq!(
       spec["components"]["schemas"]["Engine"]["enum"],
       serde_json::json!(["wayfern", "fallback"])
+    );
+
+    // Reading a dialog is a GET that is never refused for the dialog; it is
+    // gated and resolved like every agent route, and is not metered.
+    let read = &paths["/v1/profiles/{id}/agent/dialog"]["get"];
+    assert_eq!(
+      read["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+      "#/components/schemas/PageDialog"
+    );
+    for status in ["402", "404", "409"] {
+      assert!(
+        read["responses"].get(status).is_some(),
+        "GET agent/dialog is missing its {status} response"
+      );
+    }
+    assert!(read["responses"].get("429").is_none());
+    assert_eq!(schema_required(&spec, "AgentDialogRequest"), vec!["accept"]);
+    assert!(schema_required(&spec, "PageDialog").is_empty());
+    let answer = schema_required(&spec, "AgentDialogAnswer");
+    assert!(answer.contains(&"accepted".to_string()) && answer.contains(&"dialog".to_string()));
+    assert!(!answer.contains(&"next".to_string()), "next is optional");
+    assert_eq!(
+      schema_required(&spec, "OpenDialog"),
+      vec!["type", "message", "default_prompt", "url"]
     );
 
     assert!(

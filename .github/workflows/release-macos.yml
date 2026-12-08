@@ -125,13 +125,6 @@ jobs:
           # A run that fails at notarization keeps what it compiled.
           cache-on-failure: true
 
-      # Next.js reported "No build cache found" and took five minutes.
-      - uses: actions/cache@v4
-        with:
-          path: .next/cache
-          key: nextjs-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('src/**') }}
-          restore-keys: nextjs-${{ hashFiles('pnpm-lock.yaml') }}-
-
       - run: pnpm install --frozen-lockfile
 
       - name: Import the signing certificate

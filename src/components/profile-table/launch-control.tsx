@@ -1,5 +1,3 @@
-"use client";
-
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +13,7 @@ import {
   useLaunchActivity,
 } from "@/hooks/use-launch-activity";
 import { useMotionAllowed } from "@/hooks/use-motion-allowed";
+import { tipAnchor } from "@/lib/coach-mark";
 import { MOTION_EASE_OUT, MOTION_SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +26,7 @@ const STAGE_PROGRESS: Record<LaunchStage, number> = {
   starting: 0.6,
   running: 0.9,
   failed: 0,
+  cancelled: 0,
 };
 
 const RING_SPRING = { type: "spring" as const, stiffness: 300, damping: 30 };
@@ -54,7 +54,8 @@ function LaunchControlTooltip({
     launching &&
     stage !== undefined &&
     stage !== "running" &&
-    stage !== "failed";
+    stage !== "failed" &&
+    stage !== "cancelled";
   return (
     <Tooltip open={live ? true : undefined}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
@@ -144,6 +145,8 @@ export interface LaunchControlProps {
   tooltip: React.ReactNode;
   onLaunch: () => void;
   onStop: () => void;
+  /** Stops a launch in progress before its browser opens. */
+  onCancel?: () => void;
 }
 
 /**
@@ -162,6 +165,7 @@ export function LaunchControl({
   tooltip,
   onLaunch,
   onStop,
+  onCancel,
 }: LaunchControlProps) {
   const { t } = useTranslation();
   const motionAllowed = useMotionAllowed();
@@ -202,7 +206,7 @@ export function LaunchControl({
       launching={isLaunching}
       content={tooltip}
     >
-      <span className="relative inline-flex">
+      <span className="relative inline-flex" {...tipAnchor("row-launch")}>
         {ping !== null && (
           <motion.span
             key={ping}
@@ -219,17 +223,19 @@ export function LaunchControl({
           size="sm"
           data-running={isRunning ? "true" : undefined}
           data-launch-control={profileId}
-          disabled={!canLaunch || busy}
+          disabled={isStopping || (isLaunching ? !onCancel : !canLaunch)}
           aria-label={
-            isRunning
-              ? t("profileTable.aria.stop", { name: profileName })
-              : t("profileTable.aria.launch", { name: profileName })
+            isLaunching
+              ? t("profileTable.aria.cancelLaunch", { name: profileName })
+              : isRunning
+                ? t("profileTable.aria.stop", { name: profileName })
+                : t("profileTable.aria.launch", { name: profileName })
           }
           aria-busy={busy || undefined}
           className={cn(
             "grid size-7 place-items-center rounded-md p-0 transition-[background-color,color,transform] duration-150",
-            !canLaunch && "cursor-not-allowed opacity-50",
-            canLaunch && "cursor-pointer",
+            !canLaunch && !isLaunching && "cursor-not-allowed opacity-50",
+            (canLaunch || isLaunching) && "cursor-pointer",
             // Launching is the one thing every row is for, so the control
             // carries the accent before it is hovered (fork).
             !isRunning &&
@@ -239,7 +245,9 @@ export function LaunchControl({
               !isFollower &&
               "bg-destructive/12 text-destructive-text hover:bg-destructive/20",
           )}
-          onClick={() => (isRunning ? onStop() : onLaunch())}
+          onClick={() =>
+            isLaunching ? onCancel?.() : isRunning ? onStop() : onLaunch()
+          }
         >
           <span className="relative grid size-7 place-items-center">
             {motionAllowed ? (

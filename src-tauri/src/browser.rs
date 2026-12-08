@@ -50,14 +50,6 @@ impl BrowserType {
 #[allow(dead_code)]
 pub trait Browser: Send + Sync {
   fn get_executable_path(&self, install_dir: &Path) -> Result<PathBuf, Box<dyn std::error::Error>>;
-  fn create_launch_args(
-    &self,
-    profile_path: &str,
-    proxy_settings: Option<&ProxySettings>,
-    url: Option<String>,
-    remote_debugging_port: Option<u16>,
-    headless: bool,
-  ) -> Result<Vec<String>, Box<dyn std::error::Error>>;
   fn is_version_downloaded(&self, version: &str, binaries_dir: &Path) -> bool;
   fn prepare_executable(&self, executable_path: &Path) -> Result<(), Box<dyn std::error::Error>>;
 }
@@ -566,40 +558,6 @@ impl Browser for CamoufoxBrowser {
     Err("Unsupported platform".into())
   }
 
-  fn create_launch_args(
-    &self,
-    profile_path: &str,
-    _proxy_settings: Option<&ProxySettings>,
-    url: Option<String>,
-    remote_debugging_port: Option<u16>,
-    headless: bool,
-  ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    // For Camoufox, we handle launching through the camoufox launcher
-    // This method won't be used directly, but we provide basic Firefox args as fallback
-    let mut args = vec![
-      "-profile".to_string(),
-      profile_path.to_string(),
-      "-no-remote".to_string(),
-    ];
-
-    // Add remote debugging if requested
-    if let Some(port) = remote_debugging_port {
-      args.push("--start-debugger-server".to_string());
-      args.push(port.to_string());
-    }
-
-    // Add headless mode if requested
-    if headless {
-      args.push("--headless".to_string());
-    }
-
-    if let Some(url) = url {
-      args.push(url);
-    }
-
-    Ok(args)
-  }
-
   fn is_version_downloaded(&self, version: &str, binaries_dir: &Path) -> bool {
     let install_dir = binaries_dir.join("camoufox").join(version);
 
@@ -653,57 +611,6 @@ impl Browser for WayfernBrowser {
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     Err("Unsupported platform".into())
-  }
-
-  fn create_launch_args(
-    &self,
-    profile_path: &str,
-    proxy_settings: Option<&ProxySettings>,
-    url: Option<String>,
-    remote_debugging_port: Option<u16>,
-    headless: bool,
-  ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    // Wayfern uses Chromium-style arguments
-    let mut args = vec![
-      format!("--user-data-dir={}", profile_path),
-      "--no-default-browser-check".to_string(),
-      "--disable-background-mode".to_string(),
-      "--disable-component-update".to_string(),
-      "--crash-server-url=".to_string(),
-      "--disable-updater".to_string(),
-      "--disable-session-crashed-bubble".to_string(),
-      "--hide-crash-restore-bubble".to_string(),
-      "--disable-infobars".to_string(),
-      // Wayfern-specific args for automation
-      "--disable-features=DialMediaRouteProvider".to_string(),
-      "--use-mock-keychain".to_string(),
-      "--password-store=basic".to_string(),
-    ];
-
-    // Add remote debugging port (required for CDP fingerprint injection)
-    if let Some(port) = remote_debugging_port {
-      args.push("--remote-debugging-address=127.0.0.1".to_string());
-      args.push(format!("--remote-debugging-port={port}"));
-    }
-
-    // Add headless mode if requested
-    if headless {
-      args.push("--headless=new".to_string());
-    }
-
-    // Add proxy configuration if provided
-    if let Some(proxy) = proxy_settings {
-      args.push(format!(
-        "--proxy-server=http://{}:{}",
-        proxy.host, proxy.port
-      ));
-    }
-
-    if let Some(url) = url {
-      args.push(url);
-    }
-
-    Ok(args)
   }
 
   fn is_version_downloaded(&self, version: &str, binaries_dir: &Path) -> bool {
@@ -907,105 +814,6 @@ mod tests {
     assert!(
       BrowserType::from_str("chromium").is_err(),
       "Removed browser types should return error"
-    );
-  }
-
-  #[test]
-  fn test_camoufox_launch_args() {
-    let browser = CamoufoxBrowser::new();
-    let args = browser
-      .create_launch_args("/path/to/profile", None, None, None, false)
-      .expect("Failed to create launch args for Camoufox");
-    assert!(args.contains(&"-profile".to_string()));
-    assert!(args.contains(&"/path/to/profile".to_string()));
-    assert!(args.contains(&"-no-remote".to_string()));
-
-    let args = browser
-      .create_launch_args(
-        "/path/to/profile",
-        None,
-        Some("https://example.com".to_string()),
-        None,
-        false,
-      )
-      .expect("Failed to create launch args for Camoufox with URL");
-    assert!(args.contains(&"https://example.com".to_string()));
-
-    // Test with remote debugging
-    let args = browser
-      .create_launch_args("/path/to/profile", None, None, Some(9222), false)
-      .expect("Failed to create launch args for Camoufox with remote debugging");
-    assert!(args.contains(&"--start-debugger-server".to_string()));
-    assert!(args.contains(&"9222".to_string()));
-
-    // Test headless mode
-    let args = browser
-      .create_launch_args("/path/to/profile", None, None, None, true)
-      .expect("Failed to create launch args for Camoufox headless");
-    assert!(
-      args.contains(&"--headless".to_string()),
-      "Browser should include headless flag when requested"
-    );
-  }
-
-  #[test]
-  fn test_wayfern_launch_args() {
-    let browser = WayfernBrowser::new();
-    let args = browser
-      .create_launch_args("/path/to/profile", None, None, None, false)
-      .expect("Failed to create launch args for Wayfern");
-
-    assert!(
-      args.contains(&"--user-data-dir=/path/to/profile".to_string()),
-      "Wayfern args should contain user-data-dir"
-    );
-    assert!(
-      args.contains(&"--no-default-browser-check".to_string()),
-      "Wayfern args should contain no-default-browser-check"
-    );
-    assert!(
-      args.contains(&"--disable-background-mode".to_string()),
-      "Wayfern args should contain disable-background-mode"
-    );
-    assert!(
-      args.contains(&"--disable-component-update".to_string()),
-      "Wayfern args should contain disable-component-update"
-    );
-
-    let args_with_url = browser
-      .create_launch_args(
-        "/path/to/profile",
-        None,
-        Some("https://example.com".to_string()),
-        None,
-        false,
-      )
-      .expect("Failed to create launch args for Wayfern with URL");
-    assert!(
-      args_with_url.contains(&"https://example.com".to_string()),
-      "Wayfern args should contain the URL"
-    );
-    assert_eq!(
-      args_with_url.last().expect("Args should not be empty"),
-      "https://example.com"
-    );
-
-    // Test remote debugging
-    let args_with_debug = browser
-      .create_launch_args("/path/to/profile", None, None, Some(9222), false)
-      .expect("Failed to create launch args for Wayfern with remote debugging");
-    assert!(
-      args_with_debug.contains(&"--remote-debugging-port=9222".to_string()),
-      "Wayfern args should contain remote debugging port"
-    );
-
-    // Test headless mode
-    let args_headless = browser
-      .create_launch_args("/path/to/profile", None, None, None, true)
-      .expect("Failed to create launch args for Wayfern headless");
-    assert!(
-      args_headless.contains(&"--headless=new".to_string()),
-      "Wayfern args should contain headless flag when requested"
     );
   }
 

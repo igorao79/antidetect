@@ -194,16 +194,10 @@ impl LiveBrowser {
     command
       .arg("--headless=new")
       .arg("--remote-debugging-port=0")
-      .arg("--remote-debugging-address=127.0.0.1")
       .arg(format!(
         "--user-data-dir={}",
         user_data_dir.path().display()
       ))
-      .arg("--no-first-run")
-      .arg("--no-default-browser-check")
-      .arg("--disable-background-mode")
-      .arg("--use-mock-keychain")
-      .arg("--password-store=basic")
       .arg("--window-size=1280,900")
       .arg("about:blank")
       .env("WAYFERN_TOKEN", token)
@@ -356,14 +350,13 @@ fn post_titles(page: &PerceptionPage) -> Vec<String> {
 async fn the_agent_tools_read_and_click_a_feed_of_web_components() {
   let dir = wayfern_dir();
   let version = wayfern_version(&dir);
-  assert!(crate::wayfern_manager::supports_wayfern_152(&version));
+  assert!(crate::wayfern_manager::is_supported_version(&version));
   let base = format!("http://127.0.0.1:{}", serve_fixture().await);
   let browser = LiveBrowser::start(&dir).await;
   let native = context(&version, &browser.target);
-  let page_engine = context("151.0.7922.76", &browser.target);
 
   // Perception of the window after a scroll holds the cards on screen, with a
-  // node ceiling too, on both engines.
+  // node ceiling too.
   let height = browser.scrolled_feed(&base).await;
   for (request, what) in [
     (json!({ "viewport_only": true }), "viewport"),
@@ -377,37 +370,24 @@ async fn the_agent_tools_read_and_click_a_feed_of_web_components() {
     ),
   ] {
     let request: PerceptionRequest = serde_json::from_value(request).unwrap();
-    for ctx in [&native, &page_engine] {
-      let page = agent_perceive(ctx, &request).await.unwrap();
-      let what = format!("{what} ({:?})", page.engine);
-      if let Some(cap) = request.max_nodes {
-        assert!(
-          page.nodes.len() as u64 <= cap,
-          "{what}: {}",
-          page.nodes.len()
-        );
-      }
-      assert_viewport_bounds(&page, height, &what);
-      if request.max_nodes != Some(20) {
-        assert!(
-          !post_titles(&page).is_empty(),
-          "{what}: no card in {:?}",
-          page.nodes.iter().map(|n| &n.name).collect::<Vec<_>>()
-        );
-      }
+    let page = agent_perceive(&native, &request).await.unwrap();
+    let what = format!("{what} ({:?})", page.engine);
+    if let Some(cap) = request.max_nodes {
+      assert!(
+        page.nodes.len() as u64 <= cap,
+        "{what}: {}",
+        page.nodes.len()
+      );
+    }
+    assert_viewport_bounds(&page, height, &what);
+    if request.max_nodes != Some(20) {
+      assert!(
+        !post_titles(&page).is_empty(),
+        "{what}: no card in {:?}",
+        page.nodes.iter().map(|n| &n.name).collect::<Vec<_>>()
+      );
     }
   }
-  // A label a web component slots into its own link names that link.
-  let page = agent_perceive(&page_engine, &PerceptionRequest::default())
-    .await
-    .unwrap();
-  assert!(
-    page
-      .nodes
-      .iter()
-      .any(|n| n.role == "link" && n.name.as_deref() == Some("Popular")),
-    "the slotted nav label"
-  );
 
   // A title named only by its text matches the full-card link too; the title
   // inside the card is the one clicked, and it opens the thread.
@@ -449,8 +429,7 @@ async fn the_agent_tools_read_and_click_a_feed_of_web_components() {
     "{href}"
   );
 
-  // By the id the page gives the title, which the browser's index may not
-  // carry.
+  // By the id the page gives the title.
   browser.scrolled_feed(&base).await;
   let (id, _) = browser.title_in_view().await;
   let clicked = agent_click_locator(

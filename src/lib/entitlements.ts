@@ -23,6 +23,7 @@ const NONE: Entitlements = {
   remoteInteractive: false,
   remoteControl: false,
   scheduledAutomation: false,
+  agent: false,
   profileLimit: 0,
   requestsPerHour: 0,
   remoteBrowserHours: 0,
@@ -31,8 +32,7 @@ const NONE: Entitlements = {
 // Mirror of the plan capability matrix the API resolves. Keep in sync — a new
 // plan must be declared here too, or it falls back to DEFAULT_PAID.
 const PLAN_CAPABILITIES: Record<string, Capabilities> = {
-  // Solo pays for a nightly bot and MCP without browser automation. No
-  // fingerprint editing either.
+  // Solo pays for a nightly bot and MCP without browser automation.
   solo: {
     browserAutomation: false,
     crossOsFingerprints: false,
@@ -141,6 +141,7 @@ function resolveCloudEntitlements(
       // is the true answer rather than a conservative guess.
       remoteControl: server.remoteControl ?? false,
       scheduledAutomation: server.scheduledAutomation ?? false,
+      agent: server.agent ?? false,
       remoteBrowserHours: server.remoteBrowserHours ?? 0,
     };
   }
@@ -162,6 +163,8 @@ function resolveCloudEntitlements(
     remoteInteractive: caps.remoteInteractive,
     remoteControl: caps.remoteControl,
     scheduledAutomation: caps.scheduledAutomation,
+    // A hidden rollout flag: only the server grants it, never the plan.
+    agent: false,
     profileLimit: user.profileLimit,
     requestsPerHour: caps.browserAutomation ? DEFAULT_REQUESTS_PER_HOUR : 0,
     remoteBrowserHours: 0,
@@ -191,6 +194,24 @@ export function canUseScheduledAutomation(
 ): boolean {
   const entitlements = getEntitlements(user);
   return entitlements.active && entitlements.scheduledAutomation;
+}
+
+/**
+ * Whether the account has the agent rollout flag. Any plan, including free;
+ * signed out is never.
+ */
+export function hasAgentAccess(user: CloudUser | null | undefined): boolean {
+  if (!user) return false;
+  return getEntitlements(user).agent;
+}
+
+/** Agent webhooks and result subscriptions: a rollout flag on top of the agent. */
+export function hasAgentIntegrations(
+  user: CloudUser | null | undefined,
+): boolean {
+  if (!user) return false;
+  const entitlements = getEntitlements(user);
+  return entitlements.agent && entitlements.agentIntegrations === true;
 }
 
 export function canUseCookieBot(user: CloudUser | null | undefined): boolean {

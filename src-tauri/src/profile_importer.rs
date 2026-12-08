@@ -1063,14 +1063,10 @@ impl ProfileImporter {
       config.sanitize_launch_args().await;
 
       // A caller-supplied device is a set of explicit field choices, not a
-      let supplied_device = if crate::wayfern_manager::supports_wayfern_152(&version) {
-        config
-          .fingerprint
-          .take()
-          .and_then(|json| crate::wayfern_manager::WayfernManager::fingerprint_object(&json))
-      } else {
-        None
-      };
+      let supplied_device = config
+        .fingerprint
+        .take()
+        .and_then(|json| crate::wayfern_manager::WayfernManager::fingerprint_object(&json));
 
       if let Some(ref proxy_id_val) = proxy_id {
         if let Some(proxy_settings) = PROXY_MANAGER.get_proxy_settings_by_id(proxy_id_val) {
@@ -1128,14 +1124,10 @@ impl ProfileImporter {
           // geo_proxy_signature is intentionally left unset here: the first
           // launch's signature-mismatch refresh verifies the location either way.
           Ok(generated) => {
-            config.identity_id = generated.identity_id;
+            config.identity_id = Some(generated.identity_id);
             config.location = generated.location;
             config.identity_baseline = None;
-            config.fingerprint = if config.identity_id.is_some() {
-              None
-            } else {
-              Some(generated.fingerprint)
-            };
+            config.fingerprint = None;
           }
           Err(e) => {
             let _ = fs::remove_dir_all(&new_profile_dir);
@@ -1213,6 +1205,7 @@ impl ProfileImporter {
     };
 
     self.profile_manager.save_profile(&profile)?;
+    crate::profile::origin::record(&profile.id, crate::profile::origin::Origin::Imported);
 
     if report.is_empty_import() {
       // Not an error — an empty source profile imports legitimately — but it is

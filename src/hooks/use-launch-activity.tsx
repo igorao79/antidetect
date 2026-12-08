@@ -1,5 +1,3 @@
-"use client";
-
 import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext, useEffect, useState } from "react";
 
@@ -10,7 +8,8 @@ export type LaunchStage =
   | "extensions"
   | "starting"
   | "running"
-  | "failed";
+  | "failed"
+  | "cancelled";
 export interface LaunchEvent {
   id: string;
   stage: LaunchStage;

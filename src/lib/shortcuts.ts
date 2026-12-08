@@ -23,6 +23,8 @@ export interface ShortcutDef {
   group: ShortcutGroup;
   /** Lowercased `KeyboardEvent.key`, e.g. "k", ",", "/". */
   key: string;
+  /** Other keys that do the same, such as "=" for "+" without Shift. */
+  aliases?: string[];
   /** Require the primary modifier (Cmd on mac, Ctrl elsewhere). */
   mod?: boolean;
   shift?: boolean;
@@ -56,7 +58,10 @@ export type ShortcutId =
   | "goIntegrations"
   | "goAccount"
   | "goSettings"
-  | "goTrash";
+  | "goTrash"
+  | "zoomIn"
+  | "zoomOut"
+  | "zoomReset";
 
 const ALL_SHORTCUTS: ShortcutDef[] = [
   // Profiles
@@ -129,6 +134,30 @@ const ALL_SHORTCUTS: ShortcutDef[] = [
     labelKey: "shortcuts.importProfile",
     group: "actions",
     key: "o",
+    mod: true,
+  },
+  {
+    // "+" is Shift+"=" on most layouts; both work.
+    id: "zoomIn",
+    labelKey: "shortcuts.zoomIn",
+    group: "actions",
+    key: "+",
+    aliases: ["="],
+    mod: true,
+    anyShift: true,
+  },
+  {
+    id: "zoomOut",
+    labelKey: "shortcuts.zoomOut",
+    group: "actions",
+    key: "-",
+    mod: true,
+  },
+  {
+    id: "zoomReset",
+    labelKey: "shortcuts.zoomReset",
+    group: "actions",
+    key: "0",
     mod: true,
   },
   // Navigation
@@ -371,7 +400,13 @@ function keyMatches(
  * Ctrl+K).
  */
 export function matchesShortcut(s: ShortcutDef, e: KeyboardEvent): boolean {
-  if (!isKey(e) || !keyMatches(s.key, e)) return false;
+  if (!isKey(e)) return false;
+  if (
+    !keyMatches(s.key, e) &&
+    !s.aliases?.some((alias) => keyMatches(alias, e))
+  ) {
+    return false;
+  }
   const mod = isMac() ? e.metaKey : e.ctrlKey;
   const oppositeMod = isMac() ? e.ctrlKey : e.metaKey;
   if (Boolean(s.mod) !== mod) return false;

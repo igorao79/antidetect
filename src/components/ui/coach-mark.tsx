@@ -1,5 +1,3 @@
-"use client";
-
 import {
   animate,
   cancelFrame,
@@ -31,12 +29,14 @@ import {
   clipArea,
   type Insets,
   mostlyVisible,
+  type Placement,
   pickAnchor,
   placeCoachMark,
   type Side,
   visiblePart,
 } from "@/lib/coach-mark";
 import { MOTION_DURATION, MOTION_EASE_OUT } from "@/lib/motion";
+import { TOAST_LAYER } from "@/lib/toast-utils";
 import { cn } from "@/lib/utils";
 
 /** A modal surface is open; a coach mark waits behind it. */
@@ -44,6 +44,9 @@ const MODAL_SELECTOR = '[role="dialog"], [role="alertdialog"]';
 /** The mark's own layers, and surfaces that pass over the page for a moment. */
 const PASSING_LAYERS =
   "[data-coach-layer], [data-radix-popper-content-wrapper], [data-sonner-toaster]";
+/** Toasts on screen. The card goes where none covers it when it can. */
+const TOAST_SELECTOR =
+  '[data-sonner-toast][data-visible="true"]:not([data-removed="true"])';
 /** A new anchor closer than this to the ring is the same place: no travel. */
 const SAME_PLACE_PX = 2;
 /**
@@ -95,6 +98,20 @@ function useCoachMarkIds(): CoachMarkIds {
 
 function toBox(rect: DOMRect): Box {
   return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+}
+
+/**
+ * Where a toast rests: its layout box, without the transforms that slide it
+ * in or fan the stack out under the pointer.
+ */
+function restingBox(toast: HTMLElement): Box {
+  const frame = toast.offsetParent?.getBoundingClientRect();
+  return {
+    x: (frame?.left ?? 0) + toast.offsetLeft,
+    y: (frame?.top ?? 0) + toast.offsetTop,
+    width: toast.offsetWidth,
+    height: toast.offsetHeight,
+  };
 }
 
 const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -430,7 +447,7 @@ export interface CoachMarkProps extends DataAttributes {
   anchors: readonly CoachAnchorId[];
   /** With no anchor on screen, wait at the bottom of the window instead of hiding. */
   floatWithoutAnchor?: boolean;
-  /** Dims the page around the anchor, for a guided tour. */
+  /** Dims the page around the anchor, for a guided tour. The dim takes no clicks: the page stays usable. */
   spotlight?: boolean;
   /** The side to prefer when the anchor does not name one (`data-tip-side`). */
   side?: Side;
@@ -506,6 +523,8 @@ export function CoachMark({
   );
   /** The element each anchor id pointed at first, by its key. */
   const homesRef = useRef(new Map<CoachAnchorId, string | HTMLElement>());
+  /** The toasts the last measure saw. */
+  const toastsRef = useRef<HTMLElement[]>([]);
 
   const cardX = useMotionValue(0);
   const cardY = useMotionValue(0);
@@ -577,18 +596,57 @@ export function CoachMark({
           height: found.box.height + pad * 2,
         }
       : null;
+    const toasts = Array.from(
+      document.querySelectorAll<HTMLElement>(TOAST_SELECTOR),
+    );
+    const toastsChanged =
+      toasts.length !== toastsRef.current.length ||
+      toasts.some((toast, index) => toast !== toastsRef.current[index]);
+    toastsRef.current = toasts;
+    let placed: Placement | null = null;
+    if (element && ring) {
+      const named = element.getAttribute("data-tip-side");
+      const options = {
+        side: SIDE_VALUES.includes(named as Side)
+          ? (named as Side)
+          : preferredSide,
+        gap: ARROW_H + 4,
+        avoid: toasts
+          .map(restingBox)
+          .filter((box) => box.width > 0 && box.height > 0),
+      };
+      // Inside the part of its scroll container that shows, else anywhere in
+      // the window; clear of the toasts wherever it can be.
+      const tries = [lens.areaOf(element), viewport].map((area) =>
+        placeCoachMark(ring, size, area, options),
+      );
+      placed =
+        tries.find((p) => p.fits && p.clear) ??
+        tries.find((p) => p.fits) ??
+        tries[1];
+    }
+
     const now = performance.now();
+    const away = (value: MotionValue<number>, target: number) =>
+      Math.abs(value.get() - target) > SAME_PLACE_PX;
     if (
       ring &&
       shownRef.current &&
       !hiddenRef.current &&
       !hidden &&
-      !reduceMotion &&
-      element !== anchorRef.current &&
-      (Math.abs(ringX.get() - ring.x) > SAME_PLACE_PX ||
-        Math.abs(ringY.get() - ring.y) > SAME_PLACE_PX)
+      !reduceMotion
     ) {
-      travelUntilRef.current = now + TRAVEL_MS;
+      const anchorMoved = away(ringX, ring.x) || away(ringY, ring.y);
+      // A new anchor travels, and so does a card that a toast coming or going
+      // moves. Scrolling and resizing follow at once.
+      const travels =
+        element !== anchorRef.current
+          ? anchorMoved
+          : toastsChanged &&
+            !anchorMoved &&
+            placed !== null &&
+            (away(cardX, placed.x) || away(cardY, placed.y));
+      if (travels) travelUntilRef.current = now + TRAVEL_MS;
     }
     if (hiddenRef.current) travelUntilRef.current = 0;
     const travel = now < travelUntilRef.current;
@@ -603,22 +661,9 @@ export function CoachMark({
     anchorRef.current = element;
 
     let side: Side | null = null;
-    if (element && ring) {
+    if (element && ring && placed) {
       const radius =
         Number.parseFloat(getComputedStyle(element).borderTopLeftRadius) || 6;
-      const named = element.getAttribute("data-tip-side");
-      const options = {
-        side: SIDE_VALUES.includes(named as Side)
-          ? (named as Side)
-          : preferredSide,
-        gap: ARROW_H + 4,
-      };
-      // Inside the part of its scroll container that shows, when the card
-      // fits there; else anywhere in the window.
-      const inside = placeCoachMark(ring, size, lens.areaOf(element), options);
-      const placed = inside.fits
-        ? inside
-        : placeCoachMark(ring, size, viewport, options);
       side = placed.side;
       const arrow = arrowTransform(placed.side, placed.arrow, size);
       move(cardX, placed.x);
@@ -861,7 +906,6 @@ export function CoachMark({
           <motion.path
             d={hole}
             fillRule="evenodd"
-            className="pointer-events-auto"
             style={{
               fill: "color-mix(in oklab, var(--background) 70%, transparent)",
             }}
@@ -936,10 +980,11 @@ export function CoachMark({
         </motion.div>
       )}
 
+      {/* Above the toasts: a toast it cannot avoid never hides its buttons. */}
       <motion.div
         data-coach-layer=""
-        className="pointer-events-none fixed top-0 left-0 z-[73]"
-        style={{ x: cardX, y: cardY, visibility }}
+        className="pointer-events-none fixed top-0 left-0"
+        style={{ x: cardX, y: cardY, visibility, zIndex: TOAST_LAYER + 1 }}
       >
         <motion.section
           ref={cardRef}
@@ -1007,23 +1052,23 @@ export function CoachMark({
   );
 }
 
-/** The drawing at the top of a card. Decorative. */
-export function CoachMarkScene({
-  className,
+/**
+ * The recording at the top of a card. Decorative. It keeps the clip's
+ * aspect, and gives way first on a short window.
+ */
+export function CoachMarkClip({
+  aspect,
   children,
 }: {
-  className?: string;
+  aspect: number;
   children: ReactNode;
 }) {
   return (
     <div
       aria-hidden="true"
-      data-slot="coach-mark-scene"
-      className={cn(
-        "relative mx-2 mt-2 h-28 overflow-hidden rounded-lg bg-foreground/[0.03] ring-1 ring-foreground/6 ring-inset [@media(max-height:640px)]:h-24 [@media(max-height:460px)]:hidden",
-        "[background-image:radial-gradient(color-mix(in_oklab,var(--foreground)_10%,transparent)_1px,transparent_1.2px)] [background-size:14px_14px] [background-position:7px_7px]",
-        className,
-      )}
+      data-slot="coach-mark-clip"
+      style={{ aspectRatio: aspect }}
+      className="relative mx-2 mt-2 overflow-hidden rounded-lg bg-foreground/[0.03] [@media(max-height:640px)]:aspect-auto! [@media(max-height:640px)]:h-24 [@media(max-height:460px)]:hidden"
     >
       {children}
     </div>
@@ -1050,7 +1095,7 @@ export function CoachMarkHeader({
         )}
         <h2
           id={titleId}
-          className="text-sm leading-snug font-semibold tracking-tight text-balance"
+          className="text-sm leading-snug font-semibold text-balance"
         >
           {title}
         </h2>

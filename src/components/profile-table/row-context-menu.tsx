@@ -1,15 +1,15 @@
-"use client";
-
 import { invoke } from "@tauri-apps/api/core";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import {
+  LuAppWindow,
   LuCloud,
   LuCopy,
   LuFolderInput,
   LuInfo,
   LuLock,
   LuLockOpen,
+  LuMessagesSquare,
   LuPencil,
   LuPin,
   LuPinOff,
@@ -36,14 +36,17 @@ export interface RowMenuActions {
   canRename: boolean;
   canTrash: boolean;
   onToggleRun: () => void;
+  /** Brings the browser window forward; only while it runs here. */
+  onShowWindow?: () => void;
   onOpenDetails: () => void;
   onRename: () => void;
   onDuplicate?: () => void;
   onMoveToGroup?: () => void;
-  onRunRemote?: () => void;
-  onLockNow?: () => void;
   isPinned: boolean;
   onTogglePin: () => void;
+  onRunRemote?: () => void;
+  onAskAgent?: () => void;
+  onLockNow?: () => void;
   /** Whether bulk actions skip this profile. */
   isBulkLocked: boolean;
   onToggleBulkLock?: () => void;
@@ -124,6 +127,15 @@ export function RowContextMenuContent({
           : t("profiles.actions.launch")}
         <ContextMenuShortcut>{`${mod}${enter}`}</ContextMenuShortcut>
       </ContextMenuItem>
+      {actions.onShowWindow && (
+        <ContextMenuItem
+          data-slot="profile-row-show-window"
+          onSelect={actions.onShowWindow}
+        >
+          <LuAppWindow />
+          {t("profileTable.menu.showWindow")}
+        </ContextMenuItem>
+      )}
       <ContextMenuItem onSelect={actions.onOpenDetails}>
         <LuInfo />
         {t("profileTable.menu.openDetails")}
@@ -148,7 +160,10 @@ export function RowContextMenuContent({
           {t("profileTable.menu.moveToGroup")}
         </ContextMenuItem>
       )}
-      <ContextMenuItem onSelect={actions.onTogglePin}>
+      <ContextMenuItem
+        data-slot="profile-row-pin"
+        onSelect={actions.onTogglePin}
+      >
         {actions.isPinned ? <LuPinOff /> : <LuPin />}
         {actions.isPinned
           ? t("profileTable.menu.unpin")
@@ -172,6 +187,15 @@ export function RowContextMenuContent({
         <LuCopy />
         {t("profileTable.menu.copyId")}
       </ContextMenuItem>
+      {actions.onAskAgent && (
+        <ContextMenuItem
+          data-slot="profile-row-ask-agent"
+          onSelect={actions.onAskAgent}
+        >
+          <LuMessagesSquare />
+          {t("profileTable.menu.askAgent")}
+        </ContextMenuItem>
+      )}
       {(actions.onRunRemote || (actions.onLockNow && unlocked)) && (
         <ContextMenuSeparator />
       )}
