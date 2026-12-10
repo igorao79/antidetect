@@ -324,7 +324,7 @@ Fork-specific rules:
   the .dmg, verifies it against the release's `SHA256SUMS.txt` and offers a restart). Only a
   build made with `STABLE_RELEASE` (version `v<x.y.z>`) takes updates; a plain `pnpm tauri
   build` calls itself `dev-<x.y.z>` and never updates. Every push to `main-antidetect` that
-  changes the app (not only `*.md`, `.github/`, `e2e/`, `scripts/scenarios/`) ships a release:
+  changes the app (not only `*.md`, `.github/`, `e2e/`, `scripts/scenarios/`, `landing/`) ships a release:
   `release-macos.yml` asks `scripts/next-version.mjs`, which, when the version in
   `src-tauri/tauri.conf.json` is already released, writes the next patch number to
   `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `tauri.conf.json`; the
@@ -623,6 +623,7 @@ donutbrowser/
 │   ├── app/                        # Test-only Tauri harness that injects the private driver
 │   ├── lib/                        # WebDriver, CDP, fixtures, app-session helpers
 │   └── tests/                      # Smoke, UI/motion, entity, network, integration, sync, browser suites
+├── landing/                        # owlbrowser.org: React + Vite, pre-rendered static site, own deps (not in the workspace)
 ├── sdk/                            # Standalone Python + Node clients for the local REST API
 │   ├── api-paths.json              # Snapshot of every published operation; drift check for both SDKs
 │   ├── python/                     # `donutbrowser` (stdlib only, pytest)

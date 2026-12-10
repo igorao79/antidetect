@@ -37,6 +37,7 @@ on:
       - "e2e/**"
       - "scripts/scenarios/**"
       - "scripts/upstream-review.mjs"
+      - "landing/**"
   workflow_dispatch:
 
 permissions:
