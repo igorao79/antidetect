@@ -1,0 +1,65 @@
+/* Reveals hide content only once script runs (html.js), so the page reads without it. */
+.js [data-reveal] {
+  transition:
+    opacity var(--t-reveal) var(--ease-out),
+    transform var(--t-reveal) var(--ease-out),
+    clip-path var(--t-reveal) var(--ease-out);
+  transition-delay: calc(var(--i, 0) * var(--stagger));
+}
+
+.js [data-reveal="rise"]:not([data-shown]) {
+  opacity: 0;
+  transform: translateY(18px);
+}
+
+.js [data-reveal="clip"]:not([data-shown]) {
+  opacity: 0;
+  clip-path: inset(14% 0 0 0 round var(--r-panel));
+}
+
+.js [data-reveal="clip"][data-shown] {
+  clip-path: inset(0 0 0 0 round var(--r-panel));
+}
+
+.js [data-reveal="fade"]:not([data-shown]) {
+  opacity: 0;
+}
+
+/* Loops run only while their section is on screen (and never under reduced
+   motion: every loop is declared inside a no-preference query). */
+.js [data-observe]:not([data-shown]) [data-loop],
+.js [data-reveal]:not([data-shown]) [data-loop],
+[data-offscreen] [data-loop] {
+  animation-play-state: paused;
+}
+
+.pressable {
+  transition: transform var(--t-micro) var(--ease-out);
+}
+
+.pressable:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ruled-row::before,
+  .ruled-row > div {
+    transition: none;
+  }
+
+  .js [data-reveal] {
+    transition: opacity 200ms linear;
+    transition-delay: 0ms;
+    transform: none;
+    clip-path: none;
+  }
+
+  .js [data-reveal="clip"]:not([data-shown]),
+  .js [data-reveal="clip"][data-shown] {
+    clip-path: none;
+  }
+
+  .js [data-reveal="rise"]:not([data-shown]) {
+    transform: none;
+  }
+}

@@ -1,80 +1,78 @@
-import { LinkIcon, ListIcon, TickIcon, UsersIcon } from "../components/Icons";
 import { useSite } from "../context";
-import { SectionHeader } from "./SectionHeader";
+import { stagger } from "../lib/stagger";
 
-const SHARED_PROFILES = [
-  {
-    name: "storefront-qa",
-    proxy: "198.51.100.20:8080 · DE",
-    tag: "QA",
-    isAccent: true,
-  },
-  {
-    name: "campaign-stage",
-    proxy: "203.0.113.10:3128 · US",
-    tag: "Ads",
-    isAccent: false,
-  },
+const ROW_KEYS = ["shared", "presence", "deploy"] as const;
+
+const PRESENCE = [
+  { name: "client-a · smm", holder: "A", isOpen: true },
+  { name: "storefront-de", holder: "M", isOpen: true },
+  { name: "qa-staging", holder: null, isOpen: false },
 ] as const;
+
+function PresenceList() {
+  return (
+    <div className="presence" aria-hidden="true">
+      <div className="presence-head mono">
+        <span>owl-server</span>
+        <span className="presence-cmd">docker compose up -d</span>
+      </div>
+      <ul>
+        {PRESENCE.map((row, index) => (
+          <li
+            key={row.name}
+            className="presence-row"
+            style={stagger(index + 1)}
+          >
+            <span className="mono">{row.name}</span>
+            {row.holder ? (
+              <span className="presence-holder">
+                <span className="presence-dot" />
+                <span className="presence-avatar">{row.holder}</span>
+              </span>
+            ) : (
+              <span className="presence-free" />
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export function Team() {
   const { t } = useSite();
 
   return (
-    <section id="team" className="section container">
-      <SectionHeader title={t.team.title} subtitle={t.team.sub} />
-      <div className="card card-wide reveal-scale">
-        <div className="team-left" aria-hidden="true">
-          <div className="team-table-box">
-            {SHARED_PROFILES.map((profile) => (
-              <div key={profile.name} className="team-row">
-                <div className="team-row-left">
-                  <span
-                    className="row-checkbox"
-                    style={{ color: "var(--ink-tick)" }}
-                  >
-                    <TickIcon />
-                  </span>
-                  <div>
-                    <div className="team-row-name">{profile.name}</div>
-                    <div className="team-row-sub">{profile.proxy}</div>
-                  </div>
-                </div>
-                <span
-                  className={profile.isAccent ? "team-tag-accent" : "row-tag"}
-                >
-                  {profile.tag}
+    <section
+      id="team"
+      className="section container"
+      aria-labelledby="team-title"
+    >
+      <div className="team-panel">
+        <div className="split split-top">
+          <div className="col-6 team-copy" data-reveal="rise">
+            <p className="label kicker">{t.team.kicker}</p>
+            <h2 id="team-title" className="h2">
+              {t.team.title}
+            </h2>
+            <p className="body">{t.team.body}</p>
+            <div className="team-art" data-reveal="fade">
+              <PresenceList />
+            </div>
+          </div>
+          <ul className="col-6 ruled-list team-rows" data-observe>
+            {ROW_KEYS.map((key, index) => (
+              <li key={key} className="ruled-row" style={stagger(index)}>
+                <span className="label ruled-index">
+                  {String(index + 1).padStart(2, "0")}
                 </span>
-              </div>
+                <div>
+                  <h3 className="h4">{t.team.rows[key].title}</h3>
+                  <p className="body ruled-body">{t.team.rows[key].body}</p>
+                </div>
+              </li>
             ))}
-          </div>
-          <div className="team-actions">
-            <span className="btn btn-primary">
-              <UsersIcon className="icon-14" />
-              {t.team.shareButton}
-            </span>
-            <span className="btn btn-dark">
-              <LinkIcon className="icon-14" />
-              {t.team.inviteButton}
-            </span>
-          </div>
-        </div>
-
-        <div className="team-right">
-          <div className="team-right-block">
-            <h3 className="card-title-row">
-              <UsersIcon className="icon-16" />
-              {t.team.share.title}
-            </h3>
-            <p className="card-body">{t.team.share.body}</p>
-          </div>
-          <div className="team-right-block">
-            <h3 className="card-title-row">
-              <ListIcon className="icon-16" />
-              {t.team.server.title}
-            </h3>
-            <p className="card-body">{t.team.server.body}</p>
-          </div>
+          </ul>
         </div>
       </div>
     </section>

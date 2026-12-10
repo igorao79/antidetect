@@ -1,64 +1,74 @@
-import type { ComponentType, ReactNode } from "react";
-import {
-  CopyIcon,
-  LinkIcon,
-  MonitorIcon,
-  SlidersIcon,
-} from "../components/Icons";
+import { PointerIcon } from "../components/Icons";
 import { useSite } from "../context";
-import { ComingSoon } from "./ComingSoon";
-import { SectionHeader } from "./SectionHeader";
 
-type AutomationKey = "api" | "sync" | "updates";
+const MIRROR_WINDOWS = ["leader", "follower", "follower"] as const;
 
-const sliders = (
-  <div className="slider-badge">
-    <SlidersIcon className="icon-20" />
-  </div>
-);
+function ApiCard() {
+  return (
+    <pre className="code-card" aria-hidden="true">
+      <code>
+        <span className="code-comment"># start a profile from a script</span>
+        {"\n"}
+        <span className="code-key">curl</span> -X POST \{"\n"}
+        {"  "}http://127.0.0.1:10108/v1/profiles/
+        <span className="code-var">$ID</span>/run \{"\n"}
+        {"  "}-H{" "}
+        <span className="code-string">
+          "Authorization: Bearer $OWL_API_KEY"
+        </span>
+      </code>
+    </pre>
+  );
+}
 
-const owl = (
-  <img
-    src="/assets/owl.svg"
-    alt=""
-    className="auto-owl-logo"
-    width={64}
-    height={64}
-    loading="lazy"
-  />
-);
-
-const CARDS: readonly {
-  key: AutomationKey;
-  Icon: ComponentType<{ className?: string }>;
-  panel: ReactNode;
-}[] = [
-  { key: "api", Icon: LinkIcon, panel: sliders },
-  { key: "sync", Icon: CopyIcon, panel: sliders },
-  { key: "updates", Icon: MonitorIcon, panel: owl },
-];
+function MirrorWindows() {
+  const { t } = useSite();
+  return (
+    <div className="mirror" aria-hidden="true">
+      {MIRROR_WINDOWS.map((role, index) => (
+        <div key={`${role}-${index}`} className={`mirror-window is-${role}`}>
+          <span className="label mirror-role">{t.automation.sync[role]}</span>
+          <span className="mirror-field" />
+          <span className="mirror-line" />
+          <span className="mirror-line is-short" />
+          <span className="mirror-button" />
+          <span className="mirror-pointer" data-loop>
+            <PointerIcon />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function Automation() {
   const { t } = useSite();
+  const { api, sync } = t.automation;
 
   return (
-    <section id="automation" className="section container">
-      <SectionHeader title={t.auto.title} subtitle={t.auto.sub} />
-      <div className="grid-3">
-        {CARDS.map(({ key, Icon, panel }) => (
-          <article key={key} className="card">
-            <h3 className="card-title-row">
-              <Icon className="icon-16" />
-              {t.auto[key].title}
-            </h3>
-            <p className="card-body">{t.auto[key].body}</p>
-            <div className="auto-panel" aria-hidden="true">
-              {panel}
-            </div>
-          </article>
-        ))}
+    <section
+      id="automation"
+      className="section container"
+      aria-labelledby="automation-title"
+    >
+      <div className="automation-head" data-reveal="rise">
+        <p className="label kicker">{t.automation.kicker}</p>
+        <h2 id="automation-title" className="h2">
+          {t.automation.title}
+        </h2>
       </div>
-      <ComingSoon />
+      <div className="automation-grid">
+        <article className="automation-item is-api" data-reveal="rise">
+          <ApiCard />
+          <h3 className="h4">{api.title}</h3>
+          <p className="body">{api.body}</p>
+        </article>
+        <article className="automation-item is-sync" data-reveal="rise">
+          <MirrorWindows />
+          <h3 className="h4">{sync.title}</h3>
+          <p className="body">{sync.body}</p>
+        </article>
+      </div>
     </section>
   );
 }

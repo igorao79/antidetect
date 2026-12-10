@@ -1,28 +1,49 @@
 import { useEffect } from "react";
 
-const REVEAL_SELECTOR =
-  ".reveal-fade, .reveal-clip, .reveal-scale, .reveal-rise";
+const WATCHED_SELECTOR = "[data-reveal], [data-observe]";
 const REVEAL_THRESHOLD = 0.15;
 
-/** Adds `is-visible` to each reveal element the first time it scrolls into view. */
+const hasLoops = (element: Element): boolean =>
+  element.querySelector("[data-loop]") !== null;
+
+function handleEntry(
+  entry: IntersectionObserverEntry,
+  observer: IntersectionObserver,
+): void {
+  const element = entry.target as HTMLElement;
+  if (entry.isIntersecting) {
+    element.dataset.shown = "";
+    delete element.dataset.offscreen;
+    if (!hasLoops(element)) observer.unobserve(element);
+    return;
+  }
+  if ("shown" in element.dataset) element.dataset.offscreen = "";
+}
+
+/**
+ * Marks each `data-reveal` / `data-observe` element with `data-shown` the
+ * first time it scrolls into view, and keeps elements with looping animations
+ * marked `data-offscreen` while they are out of view, so the loops pause.
+ * React never renders these attributes, so a re-render (a language switch)
+ * does not take them away.
+ */
 export function useScrollReveal(): void {
   useEffect(() => {
-    const elements = document.querySelectorAll(REVEAL_SELECTOR);
+    const elements = document.querySelectorAll<HTMLElement>(WATCHED_SELECTOR);
     if (!("IntersectionObserver" in window)) {
-      for (const element of elements) element.classList.add("is-visible");
+      for (const element of elements) element.dataset.shown = "";
       return;
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          entry.target.classList.add("is-visible");
-          observer.unobserve(entry.target);
-        }
+        for (const entry of entries) handleEntry(entry, observer);
       },
       { threshold: REVEAL_THRESHOLD },
     );
-    for (const element of elements) observer.observe(element);
+    for (const element of elements) {
+      if ("shown" in element.dataset && !hasLoops(element)) continue;
+      observer.observe(element);
+    }
     return () => observer.disconnect();
   }, []);
 }

@@ -1,56 +1,64 @@
 import { useSite } from "../context";
-import { LINKS, pathFor } from "../site";
+import { LINKS } from "../site";
 import { ExternalLink } from "./ExternalLink";
 import { ExternalIcon } from "./Icons";
+import { LangSwitch } from "./LangSwitch";
+import { RouteLink } from "./RouteLink";
 
 export function Footer() {
   const { t, lang } = useSite();
 
   return (
-    <footer className="footer">
-      <div className="container footer-grid">
-        <div>
-          <div className="footer-owl-wrap">
-            <img
-              src="/assets/owl.svg"
-              alt=""
-              className="footer-owl-img is-svg"
-              width={340}
-              height={340}
-              loading="lazy"
-            />
-            <div className="footer-owl-grid" aria-hidden="true" />
+    <footer className="site-footer">
+      <div className="container">
+        <div className="footer-grid">
+          <div className="footer-brand">
+            <div className="wordmark">
+              <img
+                src="/assets/owl.svg"
+                alt=""
+                width={28}
+                height={28}
+                loading="lazy"
+              />
+              <span>owl</span>
+            </div>
+            <p className="small">{t.hero.kicker}</p>
+          </div>
+          <div>
+            <h2 className="label footer-title">{t.footer.links}</h2>
+            <ul className="footer-links">
+              <li>
+                <RouteLink to={{ lang, page: "privacy" }}>
+                  {t.footer.privacy}
+                </RouteLink>
+              </li>
+              <li>
+                <RouteLink to={{ lang, page: "terms" }}>
+                  {t.footer.terms}
+                </RouteLink>
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h2 className="label footer-title">{t.footer.contact}</h2>
+            <p className="placeholder">{t.footer.contactPlaceholder}</p>
           </div>
         </div>
-        <div>
-          <h2 className="footer-label">{t.footer.links}</h2>
-          <div className="footer-links">
-            <ExternalLink href={LINKS.releases}>
-              {t.footer.download}
-            </ExternalLink>
-            <ExternalLink href={LINKS.source}>{t.footer.source}</ExternalLink>
-            <a href={pathFor(lang, "privacy")}>{t.footer.privacy}</a>
-            <a href={pathFor(lang, "terms")}>{t.footer.terms}</a>
-          </div>
-
-          <div className="footer-contact">
-            <h2 className="footer-label">{t.footer.contact}</h2>
-            <span className="placeholder">{t.footer.contactPlaceholder}</span>
-          </div>
-
-          <div className="footer-legal">
-            <div>
+        <div className="footer-bottom">
+          <div className="footer-notes small">
+            <p>
               {t.footer.basedOn}{" "}
-              <ExternalLink href={LINKS.donut} className="footer-donut-link">
+              <ExternalLink href={LINKS.donut} className="text-link">
                 Donut Browser
                 <ExternalIcon />
               </ExternalLink>
               {t.footer.license}
-            </div>
-            <div>{t.footer.acceptableUse}</div>
+            </p>
+            <p>{t.footer.acceptableUse}</p>
+            <p>© 2026 Owl. {t.footer.noTracking}</p>
           </div>
-
-          <p className="footer-copy">&copy; 2026 Owl. {t.footer.noTracking}</p>
+          <LangSwitch />
         </div>
       </div>
     </footer>

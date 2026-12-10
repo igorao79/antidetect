@@ -1,0 +1,352 @@
+.features {
+  display: grid;
+  gap: var(--s-9);
+}
+
+.feature-row {
+  align-items: center;
+}
+
+.feature-copy {
+  display: grid;
+  gap: var(--s-4);
+  justify-items: start;
+}
+
+.feature-art {
+  position: relative;
+  min-height: 320px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: var(--surface);
+}
+
+@media (min-width: 900px) {
+  .feature-row.is-mirrored .feature-copy {
+    order: 2;
+    grid-column: 8 / span 5;
+  }
+
+  .feature-row.is-mirrored .feature-art {
+    order: 1;
+    grid-column: 1 / span 7;
+  }
+
+  .feature-art {
+    min-height: 380px;
+  }
+}
+
+/* Pane stack (isolation) */
+.pane-stack {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.pane {
+  grid-area: 1 / 1;
+  width: min(250px, 64%);
+  padding: var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  box-shadow: 0 18px 40px -16px rgb(0 0 0 / 0.75);
+  transition:
+    transform 900ms var(--ease-out),
+    border-color var(--t-state) var(--ease-out);
+}
+
+.pane-2 {
+  border-color: rgb(143 127 255 / 0.55);
+}
+
+.pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--s-4);
+}
+
+.pane-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.pane-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.pane-name {
+  color: var(--ink-muted);
+}
+
+.pane-2 .pane-name {
+  color: var(--violet);
+}
+
+.pane-lines {
+  display: grid;
+  gap: 7px;
+  margin-bottom: var(--s-4);
+}
+
+.pane-lines span {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.pane-lines span:nth-child(2) {
+  width: 78%;
+}
+
+.pane-lines span:nth-child(3) {
+  width: 54%;
+}
+
+.pane-store {
+  display: flex;
+  gap: 6px;
+  font-size: 0.625rem;
+  color: var(--ink-faint);
+}
+
+.pane-store span {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.pane-1 {
+  transform: translate(-18px, -14px) rotate(-2deg);
+}
+
+.pane-3 {
+  transform: translate(18px, 14px) rotate(2deg);
+}
+
+.pane-2 {
+  z-index: 1;
+}
+
+[data-shown] .pane-1 {
+  transform: translate(-22%, -58%) rotate(-2deg);
+}
+
+[data-shown] .pane-3 {
+  transform: translate(22%, 58%) rotate(2deg);
+}
+
+.feature-art:hover .pane-2 {
+  transform: translateY(-4px);
+  border-color: var(--violet);
+}
+
+@media (min-width: 900px) {
+  .pane {
+    width: min(270px, 46%);
+  }
+
+  [data-shown] .pane-1 {
+    transform: translate(-46%, -72%) rotate(-3deg);
+  }
+
+  [data-shown] .pane-3 {
+    transform: translate(46%, 72%) rotate(3deg);
+  }
+
+  .feature-art:hover .pane-1 {
+    transform: translate(-52%, -78%) rotate(-4deg);
+  }
+
+  .feature-art:hover .pane-3 {
+    transform: translate(52%, 78%) rotate(4deg);
+  }
+}
+
+/* Route line (proxy) */
+.route {
+  position: absolute;
+  inset: 0;
+}
+
+.route-svg {
+  position: absolute;
+  inset: 12% 6% 22%;
+  width: 88%;
+  height: 66%;
+  overflow: visible;
+}
+
+.route-path {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.route-base {
+  stroke: var(--line-strong);
+}
+
+.route-flow {
+  stroke: var(--violet);
+  stroke-dasharray: 6 10;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .route-flow {
+    animation: route-flow 1.6s linear infinite;
+  }
+}
+
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+
+.route-node {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  transform: translate(-50%, -50%);
+}
+
+/* Node positions follow the path's points in the 560×220 viewBox. */
+.route-node-profile {
+  left: calc(6% + 88% * 70 / 560);
+  top: calc(12% + 66% * 150 / 220);
+}
+
+.route-node-check {
+  left: calc(6% + 88% * 280 / 560);
+  top: calc(12% + 66% * 70 / 220);
+}
+
+.route-node-web {
+  left: calc(6% + 88% * 490 / 560);
+  top: calc(12% + 66% * 150 / 220);
+}
+
+.route-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--ink-muted);
+}
+
+.route-icon.is-check {
+  transition:
+    color var(--t-state) var(--ease-out) 600ms,
+    border-color var(--t-state) var(--ease-out) 600ms,
+    background-color var(--t-state) var(--ease-out) 600ms;
+}
+
+[data-shown] .route-icon.is-check {
+  border-color: var(--mint);
+  background: var(--mint-soft);
+  color: var(--mint);
+}
+
+.route-types {
+  position: absolute;
+  left: var(--s-5);
+  bottom: var(--s-5);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  font-size: 0.6875rem;
+  color: var(--ink-muted);
+}
+
+.route-types span {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+}
+
+/* Environment table */
+.env {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  gap: var(--s-4);
+  padding: var(--s-6);
+}
+
+.env-exit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border: 1px solid rgb(143 127 255 / 0.45);
+  border-radius: var(--r-card);
+  background: var(--violet-soft);
+}
+
+.env-exit-value {
+  font-size: 0.875rem;
+}
+
+.env-rows {
+  display: grid;
+}
+
+.env-row {
+  display: grid;
+  grid-template-columns: 1fr auto 20px;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--line);
+  transition:
+    opacity 500ms var(--ease-out),
+    transform 500ms var(--ease-out);
+  transition-delay: calc(var(--i, 0) * 140ms);
+}
+
+.env-label {
+  color: var(--ink-muted);
+  font-size: var(--fs-small);
+}
+
+.env-value {
+  font-size: 0.8125rem;
+}
+
+.env-tick {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--mint-soft);
+  color: var(--mint);
+}
+
+.js [data-reveal]:not([data-shown]) .env-row {
+  opacity: 0;
+  transform: translateX(-10px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane,
+  .env-row,
+  .route-icon.is-check {
+    transition: none;
+  }
+}

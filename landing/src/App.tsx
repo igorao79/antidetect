@@ -1,23 +1,30 @@
-import "./styles.css";
+import "./styles/index.css";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { SiteProvider, useSite } from "./context";
-import { useScrollReveal } from "./hooks/use-scroll-reveal";
 import { HomePage } from "./pages/HomePage";
 import { LegalPage } from "./pages/LegalPage";
 import type { Route } from "./site";
 
 function Page() {
   const { t, page } = useSite();
-  useScrollReveal();
 
   if (page === "home") return <HomePage />;
   return <LegalPage doc={t[page]} />;
 }
 
+function SkipLink() {
+  const { t } = useSite();
+  return (
+    <a href="#main" className="skip-link">
+      {t.nav.skip}
+    </a>
+  );
+}
+
 export function App({ route }: { route: Route }) {
   return (
-    <SiteProvider route={route}>
+    <SiteProvider initialRoute={route}>
       <SkipLink />
       <Header />
       <main id="main">
@@ -25,14 +32,5 @@ export function App({ route }: { route: Route }) {
       </main>
       <Footer />
     </SiteProvider>
-  );
-}
-
-function SkipLink() {
-  const { t } = useSite();
-  return (
-    <a href="#main" className="btn btn-primary skip-link">
-      {t.nav.skip}
-    </a>
   );
 }

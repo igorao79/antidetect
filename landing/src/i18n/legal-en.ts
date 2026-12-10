@@ -1,6 +1,6 @@
 import { type LegalDoc, link, p, todo, ul } from "./types";
 
-const CLOUDFLARE_PRIVACY = "https://www.cloudflare.com/privacypolicy/";
+const HOSTING_PRIVACY = "https://vercel.com/legal/privacy-policy";
 const DONUT = "https://github.com/zhom/donutbrowser";
 
 export const privacyEn: LegalDoc = {
@@ -24,8 +24,8 @@ export const privacyEn: LegalDoc = {
           "owlbrowser.org is a set of static pages. It uses no analytics, no advertising or tracking scripts and no cookies, and it loads its fonts and images from this site only.",
         ),
         p(
-          "The site is hosted by Cloudflare. To deliver and protect the pages, Cloudflare processes technical data such as IP addresses and request details. See ",
-          link("Cloudflare's privacy policy", CLOUDFLARE_PRIVACY),
+          "The site is hosted by Vercel. To deliver and protect the pages, Vercel processes technical data such as IP addresses and request details. See ",
+          link("Vercel's privacy policy", HOSTING_PRIVACY),
           ". ",
           todo("[Confirm the hosting settings and log retention]"),
         ),
@@ -39,7 +39,7 @@ export const privacyEn: LegalDoc = {
         ),
         p("To work, the app connects to the internet to:"),
         ul(
-          ["check for updates and download them from GitHub;"],
+          ["check for new versions of the app and install them;"],
           ["download its browser engine and a location database;"],
           [
             "check a proxy you set up and find out the region it connects from.",
@@ -77,7 +77,7 @@ export const termsEn: LegalDoc = {
         p(
           "Owl is based on ",
           link("Donut Browser", DONUT),
-          " and is distributed under the GNU Affero General Public License, version 3 (AGPL-3.0). The license, not this page, sets your rights to use, change and share the code. The source code is published on GitHub.",
+          " and is distributed under the GNU Affero General Public License, version 3 (AGPL-3.0). The license, not this page, sets your rights to use, change and share the code.",
         ),
       ],
     },

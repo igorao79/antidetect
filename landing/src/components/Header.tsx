@@ -1,105 +1,56 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSite } from "../context";
-import { LINKS, otherLang, pathFor } from "../site";
-import { ExternalLink } from "./ExternalLink";
+import { pathFor } from "../site";
+import { LangSwitch } from "./LangSwitch";
+import { RouteLink } from "./RouteLink";
+import { StoreBadge } from "./StoreBadge";
 
-const SECTION_LINKS = ["features", "team", "automation"] as const;
-type SectionId = (typeof SECTION_LINKS)[number];
+const SECTION_LINKS = ["features", "team", "iphone"] as const;
+const SCROLLED_AFTER_PX = 8;
 
-/** The sliding pill behind the section links, as on the original design. */
-function SectionLinks() {
-  const { t } = useSite();
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const pillRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState<SectionId>("features");
-  const [hovered, setHovered] = useState<SectionId | null>(null);
-  const target = hovered ?? active;
-
+function useHasScrolled(): boolean {
+  const [hasScrolled, setHasScrolled] = useState(false);
   useEffect(() => {
-    const movePill = () => {
-      const wrap = wrapRef.current;
-      const pill = pillRef.current;
-      const link = wrap?.querySelector<HTMLElement>(
-        `[data-section="${target}"]`,
-      );
-      if (!wrap || !pill || !link) return;
-      const wrapRect = wrap.getBoundingClientRect();
-      const linkRect = link.getBoundingClientRect();
-      pill.style.width = `${linkRect.width}px`;
-      pill.style.transform = `translate(${linkRect.left - wrapRect.left}px, -50%)`;
-    };
-    movePill();
-    window.addEventListener("resize", movePill);
-    return () => window.removeEventListener("resize", movePill);
-  }, [target]);
-
-  useEffect(() => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const handleLeave = () => setHovered(null);
-    wrap.addEventListener("mouseleave", handleLeave);
-    return () => wrap.removeEventListener("mouseleave", handleLeave);
+    const update = () => setHasScrolled(window.scrollY > SCROLLED_AFTER_PX);
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
   }, []);
-
-  return (
-    <div className="nav-links" ref={wrapRef}>
-      <div className="nav-pill-bg" ref={pillRef} aria-hidden="true" />
-      {SECTION_LINKS.map((id) => (
-        <a
-          key={id}
-          href={`#${id}`}
-          data-section={id}
-          className={`nav-link${id === active ? " is-active" : ""}`}
-          onMouseEnter={() => setHovered(id)}
-          onFocus={() => setHovered(id)}
-          onBlur={() => setHovered(null)}
-          onClick={() => setActive(id)}
-        >
-          {t.nav[id]}
-        </a>
-      ))}
-    </div>
-  );
+  return hasScrolled;
 }
 
 export function Header() {
   const { t, lang, page } = useSite();
-  const alternate = otherLang(lang);
+  const hasScrolled = useHasScrolled();
+  const sectionBase = page === "home" ? "" : pathFor(lang, "home");
 
   return (
-    <header className="container">
-      <nav className="nav" aria-label={t.nav.label}>
-        <div className="nav-left">
-          <a
-            href={pathFor(lang, "home")}
-            className="nav-brand"
-            aria-label={t.nav.home}
-          >
-            <img
-              src="/assets/owl.svg"
-              alt=""
-              className="nav-logo"
-              width={26}
-              height={26}
-            />
-          </a>
-          {page === "home" && <SectionLinks />}
+    <header className={hasScrolled ? "site-header is-scrolled" : "site-header"}>
+      <div className="container site-header-row">
+        <RouteLink
+          to={{ lang, page: "home" }}
+          className="wordmark"
+          ariaLabel={t.nav.home}
+        >
+          <img src="/assets/owl.svg" alt="" width={28} height={28} />
+          <span>owl</span>
+        </RouteLink>
+        <nav className="header-nav" aria-label={t.nav.label}>
+          {SECTION_LINKS.map((id) => (
+            <a
+              key={id}
+              href={`${sectionBase}#${id}`}
+              className="label header-link"
+            >
+              {t.nav[id]}
+            </a>
+          ))}
+        </nav>
+        <div className="header-end">
+          <LangSwitch />
+          <StoreBadge compact />
         </div>
-        <div className="nav-right">
-          <a
-            href={pathFor(alternate, page)}
-            className="lang-switch"
-            hrefLang={alternate}
-            lang={alternate}
-            aria-label={t.nav.otherLabel}
-          >
-            {t.nav.otherShort}
-          </a>
-          <ExternalLink href={LINKS.releases} className="btn btn-dark">
-            {t.nav.download}
-          </ExternalLink>
-        </div>
-      </nav>
+      </div>
     </header>
   );
 }

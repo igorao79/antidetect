@@ -1,62 +1,94 @@
+export type GroupKey = "social" | "stores" | "qa";
+
 export interface DemoProfile {
+  readonly id: string;
   readonly name: string;
-  readonly proxy: string;
+  readonly region: string;
+  readonly address: string;
   readonly timezone: string;
-  readonly tag: "SMM" | "Ads" | "QA";
-  readonly isChecked?: boolean;
+  readonly isRunning: boolean;
 }
 
-// Example rows of the hero's profile list. The addresses are from the
-// documentation ranges (RFC 5737), so they point at nobody.
-export const DEMO_PROFILES: readonly DemoProfile[] = [
+export interface DemoGroup {
+  readonly key: GroupKey;
+  readonly profiles: readonly DemoProfile[];
+}
+
+// Example profiles for the exhibit. Addresses come from the documentation
+// ranges (RFC 5737), so they point at nobody.
+export const DEMO_GROUPS: readonly DemoGroup[] = [
   {
-    name: "acme-social",
-    proxy: "203.0.113.10:3128 · US",
-    timezone: "America/New_York",
-    tag: "SMM",
+    key: "social",
+    profiles: [
+      {
+        id: "s1",
+        name: "acme-social",
+        region: "US",
+        address: "203.0.113.10",
+        timezone: "America/New_York",
+        isRunning: true,
+      },
+      {
+        id: "s2",
+        name: "acme-ads-preview",
+        region: "US",
+        address: "203.0.113.24",
+        timezone: "America/Chicago",
+        isRunning: false,
+      },
+      {
+        id: "s3",
+        name: "north-cafe",
+        region: "GB",
+        address: "198.51.100.7",
+        timezone: "Europe/London",
+        isRunning: true,
+      },
+      {
+        id: "s4",
+        name: "studio-brand",
+        region: "FR",
+        address: "192.0.2.41",
+        timezone: "Europe/Paris",
+        isRunning: false,
+      },
+    ],
   },
   {
-    name: "ad-preview-us",
-    proxy: "203.0.113.10:3128 · US",
-    timezone: "America/Chicago",
-    tag: "Ads",
-  },
-  {
-    name: "storefront-qa",
-    proxy: "198.51.100.20:8080 · DE",
-    timezone: "Europe/Berlin",
-    tag: "QA",
-    isChecked: true,
-  },
-  {
-    name: "brand-monitor",
-    proxy: "192.0.2.9:1080 · GB",
-    timezone: "Europe/London",
-    tag: "SMM",
-  },
-  {
-    name: "campaign-stage",
-    proxy: "203.0.113.10:3128 · US",
-    timezone: "America/Denver",
-    tag: "Ads",
-    isChecked: true,
-  },
-  {
-    name: "checkout-eu",
-    proxy: "198.51.100.20:8080 · FR",
-    timezone: "Europe/Paris",
-    tag: "QA",
-  },
-  {
-    name: "creator-studio",
-    proxy: "192.0.2.9:1080 · NL",
-    timezone: "Europe/Amsterdam",
-    tag: "SMM",
-  },
-  {
-    name: "creative-assets",
-    proxy: "203.0.113.10:3128 · US",
-    timezone: "America/Los_Angeles",
-    tag: "Ads",
+    key: "stores",
+    profiles: [
+      {
+        id: "m1",
+        name: "storefront-de",
+        region: "DE",
+        address: "198.51.100.20",
+        timezone: "Europe/Berlin",
+        isRunning: true,
+      },
+      {
+        id: "m2",
+        name: "storefront-es",
+        region: "ES",
+        address: "198.51.100.33",
+        timezone: "Europe/Madrid",
+        isRunning: false,
+      },
+      {
+        id: "m3",
+        name: "outlet-nl",
+        region: "NL",
+        address: "192.0.2.12",
+        timezone: "Europe/Amsterdam",
+        isRunning: false,
+      },
+      {
+        id: "m4",
+        name: "seller-desk",
+        region: "PL",
+        address: "192.0.2.77",
+        timezone: "Europe/Warsaw",
+        isRunning: true,
+      },
+    ],
   },
 ];

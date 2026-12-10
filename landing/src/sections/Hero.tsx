@@ -1,32 +1,49 @@
-import { ExternalLink } from "../components/ExternalLink";
-import { AppleIcon, WindowsIcon } from "../components/Icons";
-import { ProfilePreview } from "../components/ProfilePreview";
+import { NightSky } from "../components/NightSky";
+import { StoreBadge } from "../components/StoreBadge";
+import { WatchingOwl } from "../components/WatchingOwl";
 import { useSite } from "../context";
-import { LINKS } from "../site";
+import { stagger } from "../lib/stagger";
+import { ProfileExhibit } from "./ProfileExhibit";
 
 export function Hero() {
   const { t } = useSite();
 
   return (
-    <section className="hero container">
-      <div className="hero-title-wrap">
-        <h1 className="hero-title">{t.hero.title}</h1>
+    <section className="hero" aria-labelledby="hero-title" data-observe>
+      <NightSky />
+      <div className="container hero-grid">
+        <div className="hero-copy">
+          <p className="label kicker hero-in" style={stagger(0)}>
+            {t.hero.kicker}
+          </p>
+          <h1 id="hero-title" className="hero-title hero-in" style={stagger(1)}>
+            {t.hero.title}
+          </h1>
+          <p className="lead hero-in" style={stagger(2)}>
+            {t.hero.sub}
+          </p>
+          <div className="hero-actions hero-in" style={stagger(3)}>
+            <StoreBadge />
+            <a href="#features" className="text-link hero-explore">
+              {t.hero.explore}
+              <span aria-hidden="true">↓</span>
+            </a>
+          </div>
+          <p className="label hero-platforms hero-in" style={stagger(4)}>
+            {t.hero.platforms}
+          </p>
+        </div>
+        <div className="hero-owl hero-in" style={stagger(1)}>
+          <WatchingOwl
+            id="hero-owl"
+            label={t.hero.owlLabel}
+            className="hero-owl-svg"
+          />
+        </div>
       </div>
-      <p className="hero-sub">{t.hero.sub}</p>
-      <div className="hero-actions">
-        <ExternalLink href={LINKS.releases} className="btn btn-primary">
-          <AppleIcon className="icon-14" />
-          {t.hero.macos}
-        </ExternalLink>
-        <ExternalLink href={LINKS.releases} className="btn btn-dark">
-          <WindowsIcon className="icon-14" />
-          {t.hero.windows}
-        </ExternalLink>
+      <div className="container">
+        <ProfileExhibit />
       </div>
-
-      <ProfilePreview />
-
-      <p className="platform-note">{t.hero.platforms}</p>
     </section>
   );
 }
