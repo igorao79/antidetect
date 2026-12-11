@@ -145,6 +145,7 @@ const CRITICAL_FILE_PATTERNS: &[&str] = &[
   "cookies.sqlite",
   "key4.db",
   "logins.json",
+  "logins.db",
   "cert9.db",
   "places.sqlite",
   "formhistory.sqlite",

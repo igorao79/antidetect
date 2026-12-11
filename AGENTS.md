@@ -92,6 +92,14 @@ Fork-specific rules:
   proxy got 429s from the provider, and a page with no answer to a failed request (the bare
   `web.telegram.org/`) stayed blank. `restore_tabs_lazily` stays off, or BiDi sees only the
   loaded tabs.
+- Saved logins: camoufox.cfg switches Firefox's password manager off (Librewolf's form prefs),
+  so a site's login had to be typed again after every logout. A persistent profile's `user.js`
+  turns it back on at every launch (`PASSWORD_PREFS` in `camoufox_manager.rs`:
+  `signon.rememberSignons`, `signon.autofillForms`, `signon.formlessCapture.enabled`), so Firefox
+  offers "Save login" and fills the form next time; ephemeral profiles keep it off. Firefox 159
+  keeps logins in `logins.db` (earlier `logins.json`), sealed with `key4.db`; both sync and copy
+  with the profile folder, and clear-on-close removes them. `s20_password_saving.py` checks it on
+  the downloaded build, headless and without the app.
 - A macOS Camoufox launch runs from a per-profile clone of `Camoufox.app`, not the shared
   build (`camoufox/profile_app.rs`): macOS gives one Dock tile per bundle, so the clone gets
   the profile name, a generated `.icns` and a per-profile `CFBundleIdentifier` that stays

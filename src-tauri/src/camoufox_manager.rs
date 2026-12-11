@@ -207,6 +207,16 @@ const SESSION_RESTORE_PREFS: [(&str, &str); 7] = [
   ("browser.sessionstore.restore_on_demand", "true"),
 ];
 
+/// Firefox's password manager, which camoufox.cfg switches off with the rest of
+/// Librewolf's form prefs: a persistent profile offers to save a login when it
+/// is entered and fills it in when the site asks again. Ephemeral profiles keep
+/// `signon.rememberSignons` false.
+const PASSWORD_PREFS: [(&str, &str); 3] = [
+  ("signon.rememberSignons", "true"),
+  ("signon.autofillForms", "true"),
+  ("signon.formlessCapture.enabled", "true"),
+];
+
 /// Firefox's own scrolling values. The remote agent Owl starts every browser
 /// with (`--remote-debugging-port`) sets its test suite's values where a pref
 /// has no user value, and `apz.content_response_timeout` 60000 made a wheel
@@ -963,6 +973,7 @@ impl CamoufoxManager {
       let restores_session = override_profile_path.is_none();
       if restores_session {
         managed_keys.extend(SESSION_RESTORE_PREFS.iter().map(|(key, _)| *key));
+        managed_keys.extend(PASSWORD_PREFS.iter().map(|(key, _)| *key));
       }
       if let Ok(existing) = std::fs::read_to_string(&user_js_path) {
         for line in existing.lines() {
@@ -997,6 +1008,9 @@ impl CamoufoxManager {
           prefs.push_str(&format!("user_pref(\"{key}\", {value});\n"));
         }
         resume_as_recovery(&profile_path);
+        for (key, value) in PASSWORD_PREFS {
+          prefs.push_str(&format!("user_pref(\"{key}\", {value});\n"));
+        }
       }
 
       // Required for sideloaded extensions:
@@ -1097,6 +1111,18 @@ static CAMOUFOX_LAUNCHER: std::sync::LazyLock<CamoufoxManager> =
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_persistent_profile_saves_and_fills_logins() {
+    let value = |key: &str| {
+      PASSWORD_PREFS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| *v)
+    };
+    assert_eq!(value("signon.rememberSignons"), Some("true"));
+    assert_eq!(value("signon.autofillForms"), Some("true"));
+  }
 
   #[test]
   fn firefox_helpers_are_not_mistaken_for_the_browser() {
