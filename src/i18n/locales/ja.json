@@ -645,6 +645,7 @@
     "engine": {
       "label": "ブラウザエンジン",
       "camoufoxHint": "Camoufox: アンチディテクト Firefox。無料で、フィンガープリントはローカルで生成されます。",
+      "furyHint": "Fury: アンチ検出 Chromium。無料。各プロファイルはこのシステムの別々のコンピューターとして振る舞います。",
       "wayfernHint": "Wayfern: アンチディテクト Chromium。Wayfern のサブスクリプションが必要です。"
     },
     "group": {
@@ -3025,6 +3026,8 @@
     "cookieRobotNoControl": "ブラウザは起動しましたが、制御できませんでした: {{detail}}",
     "locationDatabaseUnavailable": "位置情報データベースのダウンロードがまだ完了していないため、プロファイルのタイムゾーンと言語をアドレスに合わせられません。1 分後にもう一度試すか、このプロファイルの自動位置設定をオフにしてください。",
     "engineRemoved": "CloakBrowser は Owl から削除されたため、このプロファイルは起動できません。Cookie をエクスポートして Camoufox プロファイルにインポートしてください。",
+    "furyConfigInvalid": "Fury がこのプロファイルのフィンガープリントを作成できませんでした。プロファイルを作り直してください。繰り返す場合は Fury のビルドが破損している可能性があります。",
+    "furyCoreUnreadable": "このコンピューターの Fury ビルドが不完全です。設定で削除してから再度ダウンロードしてください。",
     "workspaceNotJoined": "このアプリはどの Owl サーバーにも接続されていません。",
     "workspaceUnreachable": "Owl サーバーが応答しませんでした。アドレスとサーバーが起動しているかを確認してください。",
     "workspaceAccessRevoked": "この Owl サーバーへのアクセス権が削除されました。接続を解除するか、所有者に新しい招待を依頼してください。",

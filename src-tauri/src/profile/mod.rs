@@ -4,6 +4,7 @@ mod camoufox;
 pub mod clear_on_close;
 pub mod clone_copies;
 pub mod encryption;
+pub mod fury;
 pub mod manager;
 pub mod origin;
 pub mod password;

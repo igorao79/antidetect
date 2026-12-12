@@ -151,6 +151,11 @@ sys-locale = "0.3"
 jsonc-parser = { version = "0.34", features = ["cst", "serde_json"] }
 toml_edit = "0.25"
 rusty-leveldb = "4.0.2"
+# Fury (anti-detect Chromium, AGPL-3.0-or-later): its persona catalogue and
+# config builder, and the carrier that hands the config to the core on fd 3.
+fury-shared = { git = "https://github.com/furyteamtop/fury-antidetect-browser", tag = "v0.9.1" }
+fury-platform = { git = "https://github.com/furyteamtop/fury-antidetect-browser", tag = "v0.9.1" }
+iana-time-zone = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", features = ["signal", "process"] }

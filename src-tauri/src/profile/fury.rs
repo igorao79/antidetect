@@ -1,0 +1,116 @@
+//! Fury-specific profile operations (fork).
+
+use super::{BrowserProfile, ProfileManager};
+use crate::events;
+use crate::fury::FuryConfig;
+
+fn load_profile(manager: &ProfileManager, profile_id: &str) -> Result<BrowserProfile, String> {
+  let id =
+    uuid::Uuid::parse_str(profile_id).map_err(|_| crate::backend_error("INVALID_PROFILE_ID"))?;
+  manager
+    .lookup_profile(&id)
+    .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?
+    .ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))
+}
+
+impl ProfileManager {
+  /// Change a Fury profile's language. The seed and the machine it poses as
+  /// stay: they are the device, and a different one is a different profile.
+  pub async fn update_fury_language(
+    &self,
+    app_handle: tauri::AppHandle,
+    profile_id: &str,
+    language: Option<String>,
+  ) -> Result<BrowserProfile, String> {
+    let mut profile = load_profile(self, profile_id)?;
+    if profile.browser != "fury" {
+      return Err(crate::backend_error("PROFILE_NOT_FOUND"));
+    }
+    if self
+      .check_browser_status(app_handle, &profile)
+      .await
+      .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?
+    {
+      return Err(crate::backend_error("PROFILE_RUNNING"));
+    }
+    let current = profile.fury_config.clone().unwrap_or_default().completed();
+    profile.fury_config = Some(FuryConfig {
+      language: language
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty()),
+      ..current
+    });
+    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    self
+      .save_profile(&profile)
+      .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?;
+    crate::sync::queue_profile_sync_if_eligible(&profile);
+    if let Err(e) = events::emit_empty("profiles-changed") {
+      log::warn!("Event emit failed event=profiles-changed err=\"{e}\"");
+    }
+    Ok(profile)
+  }
+
+  /// Whether the profile's Fury is running, keeping the stored PID in step
+  /// with what is there.
+  pub(super) async fn check_fury_status(
+    &self,
+    app_handle: &tauri::AppHandle,
+    profile: &BrowserProfile,
+  ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+    let profile_path =
+      crate::ephemeral_dirs::get_effective_profile_path(profile, &self.get_profiles_dir());
+    let running = crate::fury::process::find_by_profile(&profile_path.to_string_lossy());
+    let running_pid = running.as_ref().map(|process| process.pid);
+
+    // Read again so a concurrent metadata edit is not overwritten.
+    let Ok(mut latest) = load_profile(self, &profile.id.to_string()) else {
+      return Ok(running.is_some());
+    };
+    if latest.process_id == running_pid {
+      return Ok(running.is_some());
+    }
+    let previous = latest.process_id;
+    latest.process_id = running_pid;
+    if let Err(e) = self.save_profile(&latest) {
+      log::warn!(
+        "Fury process info not saved profile={} err=\"{e}\"",
+        profile.id
+      );
+    }
+    match (previous, running_pid) {
+      (Some(prev), Some(new)) => {
+        let _ = crate::proxy_manager::PROXY_MANAGER.update_proxy_pid(prev, new);
+      }
+      (Some(_), None) => {
+        // The person closed the window; the app never ran its stop path.
+        super::after_exit::settle(app_handle, &latest).await;
+        if latest.temporary {
+          return Ok(false);
+        }
+        if let Some(updated) = crate::auto_updater::AutoUpdater::instance()
+          .update_profile_to_latest_installed(app_handle, &latest)
+        {
+          latest = updated;
+        }
+      }
+      _ => {}
+    }
+    if let Err(e) = events::emit("profile-updated", &latest) {
+      log::warn!("Event emit failed event=profile-updated err=\"{e}\"");
+    }
+    Ok(running.is_some())
+  }
+}
+
+#[tauri::command]
+pub async fn update_fury_language(
+  app_handle: tauri::AppHandle,
+  profile_id: String,
+  language: Option<String>,
+) -> Result<(), String> {
+  ProfileManager::instance()
+    .update_fury_language(app_handle, &profile_id, language)
+    .await
+    .map(|_| ())
+}

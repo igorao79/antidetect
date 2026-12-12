@@ -1324,6 +1324,14 @@
     "license": "Apache-2.0 OR MIT"
   },
   {
+    "name": "fury-platform",
+    "license": "AGPL-3.0-or-later"
+  },
+  {
+    "name": "fury-shared",
+    "license": "AGPL-3.0-or-later"
+  },
+  {
     "name": "futures",
     "license": "Apache-2.0 OR MIT"
   },

@@ -1,0 +1,342 @@
+//! Starting, finding and stopping a Fury core.
+//!
+//! The switches follow Fury's own launcher (`agent/src/launcher.rs` at the
+//! pinned release), adapted to Owl's local proxy worker. The config never
+//! appears in argv: it travels as an inherited open file (`--fury-fp-fd=3` on
+//! Unix, a handle on Windows; `fury_platform::Carrier`). A browser's process
+//! is found again by its `--user-data-dir`, which also works after the app
+//! restarts.
+
+use std::path::Path;
+use std::process::Stdio;
+
+/// Chromium features every launch turns off, in one `--disable-features`
+/// (Chromium keeps only the last such switch).
+///
+/// `DeviceBoundSessions` and `KeychainKeyProviderUserDataDirProtection` are
+/// Fury's: the first ties a login to one machine's TPM, the second made
+/// Chromium 158 delete every cookie of a non-default user data dir on a Mac.
+/// The rest keep speculative loads and name lookups inside the profile's
+/// proxy.
+#[cfg(target_os = "macos")]
+const DISABLED_FEATURES: &str = "DeviceBoundSessions,KeychainKeyProviderUserDataDirProtection,DialMediaRouteProvider,DnsOverHttps,AsyncDns,Prefetch,PrefetchProxy,SpeculationRulesPrefetchFuture,NoStatePrefetch";
+#[cfg(not(target_os = "macos"))]
+const DISABLED_FEATURES: &str = "DeviceBoundSessions,DialMediaRouteProvider,DnsOverHttps,AsyncDns,Prefetch,PrefetchProxy,SpeculationRulesPrefetchFuture,NoStatePrefetch";
+
+/// Fury's: a TPM-bound Google session cannot move with the profile, and the
+/// last session reopens as the person left it.
+const ENABLED_FEATURES: &str =
+  "BoundSessionCredentialsKillSwitch,SessionRestoreInfobar:continue_session/true";
+
+/// Everything a launch needs besides the config.
+pub struct LaunchRequest<'a> {
+  pub executable: &'a Path,
+  pub profile_path: &'a str,
+  pub profile_id: &'a str,
+  pub config: &'a serde_json::Value,
+  pub ui_locale: &'a str,
+  /// The local proxy worker, e.g. `socks5://127.0.0.1:1234`.
+  pub proxy_url: &'a str,
+  pub url: Option<&'a str>,
+  pub remote_debugging_port: u16,
+  pub headless: bool,
+  pub ephemeral: bool,
+  pub extension_paths: &'a [String],
+}
+
+/// A headless window has no monitor to read, so it is given the persona's
+/// screen (`--screen-info`, Fury's `headless_screen_info`).
+fn headless_screen_info(config: &serde_json::Value) -> Option<String> {
+  let screen = &config["screen"];
+  let n = |key: &str| screen[key].as_u64().map(|v| v as u32);
+  let (width, height) = (n("width")?, n("height")?);
+  let depth = n("colorDepth").unwrap_or(24);
+  let (avail_width, avail_height) = (
+    n("availWidth").unwrap_or(width),
+    n("availHeight").unwrap_or(height),
+  );
+  let reserved = height.saturating_sub(avail_height);
+  let top = n("availTop").unwrap_or(0).min(reserved);
+  let ratio = screen["devicePixelRatio"].as_f64().unwrap_or(1.0);
+  Some(format!(
+    "{{{width}x{height} devicePixelRatio={ratio} colorDepth={depth} workAreaTop={top} workAreaBottom={} workAreaRight={}}}",
+    reserved - top,
+    width.saturating_sub(avail_width)
+  ))
+}
+
+fn launch_args(request: &LaunchRequest) -> Vec<String> {
+  let mut args = vec![
+    format!("--user-data-dir={}", request.profile_path),
+    format!("--remote-debugging-port={}", request.remote_debugging_port),
+    "--remote-debugging-address=127.0.0.1".to_string(),
+    format!("--proxy-server={}", request.proxy_url),
+    // No implicit loopback bypass: a page probing local ports goes through
+    // the proxy like everything else.
+    "--proxy-bypass-list=<-loopback>".to_string(),
+    "--no-first-run".to_string(),
+    "--no-default-browser-check".to_string(),
+    "--disable-background-mode".to_string(),
+    "--disable-background-networking".to_string(),
+    "--disable-domain-reliability".to_string(),
+    "--disable-breakpad".to_string(),
+    "--safebrowsing-disable-auto-update".to_string(),
+    "--disable-quic".to_string(),
+    "--dns-prefetch-disable".to_string(),
+    "--disable-field-trial-config".to_string(),
+    "--hide-crash-restore-bubble".to_string(),
+    "--use-mock-keychain".to_string(),
+    "--password-store=basic".to_string(),
+    format!("--lang={}", request.ui_locale),
+    format!("--enable-features={ENABLED_FEATURES}"),
+    format!("--disable-features={DISABLED_FEATURES}"),
+  ];
+  // Started elevated on Windows, Chromium restarts itself through Explorer
+  // without the inherited config and stops.
+  if cfg!(windows) {
+    args.push("--do-not-de-elevate".to_string());
+  }
+  if request.headless {
+    args.push("--headless=new".to_string());
+    if let Some(info) = headless_screen_info(request.config) {
+      args.push(format!("--screen-info={info}"));
+    }
+  }
+  if request.ephemeral {
+    args.push("--disk-cache-size=1".to_string());
+    args.push("--disable-sync".to_string());
+  }
+  if !request.extension_paths.is_empty() {
+    let list = request.extension_paths.join(",");
+    args.push(format!("--disable-extensions-except={list}"));
+    args.push(format!("--load-extension={list}"));
+  }
+  if let Some(url) = request.url {
+    args.push(url.to_string());
+  }
+  args
+}
+
+/// A running Fury main process.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FuryProcess {
+  pub pid: u32,
+  pub cdp_port: Option<u16>,
+}
+
+pub async fn launch(request: LaunchRequest<'_>) -> Result<FuryProcess, String> {
+  let json = serde_json::to_vec(request.config).map_err(|e| e.to_string())?;
+  // Kept until the spawn returns: the child gets the file only while it is open.
+  let carrier = fury_platform::Carrier::new(&json, 3)
+    .map_err(|e| format!("could not hand the config to Fury: {e}"))?;
+
+  let mut args = launch_args(&request);
+  // Among the switches, before the start page.
+  let slot = args.len() - usize::from(request.url.is_some());
+  args.insert(slot, carrier.switch("fury-fp"));
+  let mut command = std::process::Command::new(request.executable);
+  command
+    .args(&args)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null());
+  let stderr_log = std::env::temp_dir().join(format!("fury-stderr-{}.log", request.profile_id));
+  command.stderr(match std::fs::File::create(&stderr_log) {
+    Ok(file) => Stdio::from(file),
+    Err(_) => Stdio::null(),
+  });
+  carrier.attach(&mut command);
+
+  let mut child = tokio::process::Command::from(command)
+    .spawn()
+    .map_err(|e| format!("Failed to spawn Fury: {e}"))?;
+  drop(carrier);
+  let pid = child
+    .id()
+    .ok_or("Fury did not report a process identifier")?;
+  log::info!(
+    "Fury spawned pid={pid} profile={} cdp_port={}",
+    request.profile_id,
+    request.remote_debugging_port
+  );
+
+  let profile_id = request.profile_id.to_string();
+  tokio::spawn(async move {
+    match child.wait().await {
+      Ok(status) if status.success() => {
+        log::info!("Fury exited pid={pid} profile={profile_id} status=0")
+      }
+      Ok(status) => log::warn!("Fury exited pid={pid} profile={profile_id} status=\"{status}\""),
+      Err(e) => log::warn!("Fury wait failed pid={pid} err=\"{e}\""),
+    }
+  });
+
+  Ok(FuryProcess {
+    pid,
+    cdp_port: Some(request.remote_debugging_port),
+  })
+}
+
+/// The DevTools port of `cmd` when it is the main browser process of
+/// `profile_path`: it names the profile as its user data dir and is not one
+/// of Chromium's `--type=` helpers.
+fn main_process_cdp_port(cmd: &[&str], profile_path: &str) -> Option<Option<u16>> {
+  let user_data_dir = format!("--user-data-dir={profile_path}");
+  if !cmd.contains(&user_data_dir.as_str()) || cmd.iter().any(|arg| arg.starts_with("--type=")) {
+    return None;
+  }
+  Some(
+    cmd
+      .iter()
+      .find_map(|arg| arg.strip_prefix("--remote-debugging-port="))
+      .and_then(|port| port.parse().ok()),
+  )
+}
+
+/// The running Fury of `profile_path`, if any.
+pub fn find_by_profile(profile_path: &str) -> Option<FuryProcess> {
+  use sysinfo::{ProcessRefreshKind, RefreshKind, UpdateKind};
+  let system = crate::proxy_storage::process_table(
+    RefreshKind::nothing().with_processes(
+      ProcessRefreshKind::nothing()
+        .with_cmd(UpdateKind::OnlyIfNotSet)
+        .without_tasks(),
+    ),
+  );
+  system.processes().iter().find_map(|(pid, process)| {
+    let cmd: Vec<&str> = process.cmd().iter().filter_map(|a| a.to_str()).collect();
+    main_process_cdp_port(&cmd, profile_path).map(|cdp_port| FuryProcess {
+      pid: pid.as_u32(),
+      cdp_port,
+    })
+  })
+}
+
+fn devtools_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+  reqwest::Client::builder()
+    .no_proxy()
+    .timeout(std::time::Duration::from_secs(timeout_secs))
+    .build()
+    .map_err(|e| e.to_string())
+}
+
+/// Ask the browser to shut itself down with `Browser.close`, so it writes its
+/// cookies and session first. The browser may drop the socket before it
+/// answers; the caller watches the process, not the reply.
+pub async fn close_gracefully(cdp_port: u16) -> Result<(), String> {
+  use futures_util::{SinkExt, StreamExt};
+
+  let version: serde_json::Value = devtools_client(3)?
+    .get(format!("http://127.0.0.1:{cdp_port}/json/version"))
+    .send()
+    .await
+    .map_err(|e| format!("DevTools endpoint did not answer: {e}"))?
+    .json()
+    .await
+    .map_err(|e| e.to_string())?;
+  let ws_url = version["webSocketDebuggerUrl"]
+    .as_str()
+    .ok_or("the browser reported no webSocketDebuggerUrl")?;
+
+  let (mut socket, _) = tokio_tungstenite::connect_async(ws_url)
+    .await
+    .map_err(|e| format!("could not open the DevTools socket: {e}"))?;
+  socket
+    .send(tokio_tungstenite::tungstenite::Message::text(
+      r#"{"id":1,"method":"Browser.close"}"#,
+    ))
+    .await
+    .map_err(|e| format!("could not send Browser.close: {e}"))?;
+  let _ = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next()).await;
+  Ok(())
+}
+
+/// Open `url` in a new tab of a running browser over its DevTools endpoint.
+pub async fn open_url(cdp_port: u16, url: &str) -> Result<(), String> {
+  let endpoint = format!(
+    "http://127.0.0.1:{cdp_port}/json/new?{}",
+    urlencoding::encode(url)
+  );
+  let response = devtools_client(5)?
+    .put(&endpoint)
+    .send()
+    .await
+    .map_err(|e| format!("Fury DevTools endpoint did not answer: {e}"))?;
+  if response.status().is_success() {
+    Ok(())
+  } else {
+    Err(format!(
+      "Fury refused to open the URL: HTTP {}",
+      response.status().as_u16()
+    ))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn request<'a>(config: &'a serde_json::Value, extensions: &'a [String]) -> LaunchRequest<'a> {
+    LaunchRequest {
+      executable: Path::new("/x/Fury"),
+      profile_path: "/p/profile",
+      profile_id: "id",
+      config,
+      ui_locale: "de",
+      proxy_url: "socks5://127.0.0.1:4000",
+      url: Some("https://example.com"),
+      remote_debugging_port: 9333,
+      headless: true,
+      ephemeral: false,
+      extension_paths: extensions,
+    }
+  }
+
+  #[test]
+  fn everything_goes_through_the_proxy_and_the_url_comes_last() {
+    let config =
+      serde_json::json!({ "screen": { "width": 1920, "height": 1080, "availHeight": 1040 } });
+    let args = launch_args(&request(&config, &[]));
+    assert!(args.contains(&"--proxy-server=socks5://127.0.0.1:4000".to_string()));
+    assert!(args.contains(&"--proxy-bypass-list=<-loopback>".to_string()));
+    assert!(args.contains(&"--disable-quic".to_string()));
+    assert!(args.contains(&"--lang=de".to_string()));
+    assert_eq!(
+      args
+        .iter()
+        .filter(|a| a.starts_with("--disable-features="))
+        .count(),
+      1
+    );
+    assert!(args
+      .iter()
+      .any(|a| a.starts_with("--screen-info={1920x1080 ")));
+    assert_eq!(args.last().map(String::as_str), Some("https://example.com"));
+    assert!(!args.iter().any(|a| a.contains("fury-fp")), "{args:?}");
+  }
+
+  #[test]
+  fn extensions_come_as_a_pair() {
+    let config = serde_json::json!({});
+    let extensions = vec!["/e/a".to_string(), "/e/b".to_string()];
+    let args = launch_args(&request(&config, &extensions));
+    assert!(args.contains(&"--load-extension=/e/a,/e/b".to_string()));
+    assert!(args.contains(&"--disable-extensions-except=/e/a,/e/b".to_string()));
+  }
+
+  #[test]
+  fn only_the_main_process_of_the_profile_matches() {
+    let main = [
+      "Fury",
+      "--user-data-dir=/p/profile",
+      "--remote-debugging-port=9333",
+    ];
+    assert_eq!(main_process_cdp_port(&main, "/p/profile"), Some(Some(9333)));
+    let helper = [
+      "Fury Helper",
+      "--type=renderer",
+      "--user-data-dir=/p/profile",
+    ];
+    assert_eq!(main_process_cdp_port(&helper, "/p/profile"), None);
+    assert_eq!(main_process_cdp_port(&main, "/p/other"), None);
+  }
+}

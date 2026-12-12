@@ -33,6 +33,8 @@ export interface NewProfileInput {
   browser?: CreateEngine;
   camoufoxConfig?: CamoufoxConfig;
   wayfernConfig?: WayfernConfig;
+  /** A Fury profile's language, set once it exists (fork). */
+  furyLanguage?: string;
   groupId?: string;
   extensionGroupId?: string;
   ephemeral?: boolean;
@@ -43,7 +45,7 @@ export interface NewProfileInput {
   password?: string;
 }
 
-type CreateEngine = "camoufox" | "wayfern";
+type CreateEngine = "camoufox" | "fury" | "wayfern";
 
 /** The engine whose download and terms the waiting creates follow (fork). */
 const ENGINE: CreateEngine = WAYFERN ? "wayfern" : "camoufox";
@@ -299,6 +301,16 @@ export function useProfileCreateJobs(onReopen: (kind: CreateKind) => void) {
           startUrls: input.startUrls,
         }),
       async (profile) => {
+        if (input.furyLanguage) {
+          try {
+            await invoke("update_fury_language", {
+              profileId: profile.id,
+              language: input.furyLanguage,
+            });
+          } catch (error) {
+            showErrorToast(translateBackendError(t, error));
+          }
+        }
         if (input.extensionGroupId) {
           try {
             await invoke("assign_extension_group_to_profile", {

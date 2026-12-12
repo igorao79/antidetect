@@ -645,6 +645,7 @@
     "engine": {
       "label": "Tarayıcı motoru",
       "camoufoxHint": "Camoufox: tespit edilmesini önleyen Firefox. Ücretsiz; parmak izleri yerel olarak üretilir.",
+      "furyHint": "Fury: anti-detect Chromium. Ücretsiz; her profil bu sistemin ayrı bir bilgisayarı gibi görünür.",
       "wayfernHint": "Wayfern: tespit edilmesini önleyen Chromium. Wayfern aboneliği gerektirir."
     },
     "group": {
@@ -3025,6 +3026,8 @@
     "cookieRobotNoControl": "Tarayıcı başladı ama denetlenemedi: {{detail}}",
     "locationDatabaseUnavailable": "Konum veritabanının indirilmesi henüz bitmedi; bu yüzden profilin saat dilimi ve dili adresiyle eşleştirilemiyor. Bir dakika sonra yeniden deneyin veya bu profil için otomatik konumu kapatın.",
     "engineRemoved": "CloakBrowser Owl'dan kaldırıldı, bu yüzden bu profil artık başlamıyor. Çerezlerini dışa aktarıp bir Camoufox profiline içe aktarın.",
+    "furyConfigInvalid": "Fury bu profilin parmak izini oluşturamadı. Profili yeniden oluşturun; tekrar ederse Fury derlemesi bozuk olabilir.",
+    "furyCoreUnreadable": "Bu bilgisayardaki Fury derlemesi eksik. Ayarlar'dan silip yeniden indirin.",
     "workspaceNotJoined": "Bu uygulama hiçbir Owl sunucusuna bağlı değil.",
     "workspaceUnreachable": "Owl sunucusu yanıt vermedi. Adresini ve çalıştığını kontrol edin.",
     "workspaceAccessRevoked": "Bu Owl sunucusuna erişiminiz kaldırıldı. Bağlantıyı kesin veya sahibinden yeni bir davet isteyin.",

@@ -494,6 +494,8 @@ export type BackendErrorCode =
   | "SYNC_DISPLAY_TOO_SMALL"
   | "SYNC_ARRANGE_FAILED"
   | "ENGINE_REMOVED"
+  | "FURY_CONFIG_INVALID"
+  | "FURY_CORE_UNREADABLE"
   | "WORKSPACE_NOT_JOINED"
   | "WORKSPACE_UNREACHABLE"
   | "WORKSPACE_ACCESS_REVOKED"
@@ -1627,6 +1629,10 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.syncArrangeFailed");
     case "ENGINE_REMOVED":
       return t("backendErrors.engineRemoved");
+    case "FURY_CONFIG_INVALID":
+      return t("backendErrors.furyConfigInvalid");
+    case "FURY_CORE_UNREADABLE":
+      return t("backendErrors.furyCoreUnreadable");
     case "WORKSPACE_NOT_JOINED":
       return t("backendErrors.workspaceNotJoined");
     case "WORKSPACE_UNREACHABLE":

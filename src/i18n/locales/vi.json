@@ -645,6 +645,7 @@
     "engine": {
       "label": "Nhân trình duyệt",
       "camoufoxHint": "Camoufox: Firefox chống nhận diện. Miễn phí; dấu vân tay được tạo cục bộ.",
+      "furyHint": "Fury: Chromium chống phát hiện. Miễn phí; mỗi hồ sơ đóng vai một máy tính riêng của hệ điều hành này.",
       "wayfernHint": "Wayfern: Chromium chống nhận diện. Cần đăng ký gói Wayfern."
     },
     "group": {
@@ -3025,6 +3026,8 @@
     "cookieRobotNoControl": "Trình duyệt đã khởi động nhưng không điều khiển được: {{detail}}",
     "locationDatabaseUnavailable": "Cơ sở dữ liệu vị trí chưa tải xong nên múi giờ và ngôn ngữ của hồ sơ chưa thể khớp với địa chỉ của nó. Hãy thử lại sau một phút hoặc tắt vị trí tự động cho hồ sơ này.",
     "engineRemoved": "CloakBrowser đã bị gỡ khỏi Owl nên hồ sơ này không còn khởi động được. Hãy xuất cookie của nó và nhập vào một hồ sơ Camoufox.",
+    "furyConfigInvalid": "Fury không tạo được dấu vân tay cho hồ sơ này. Hãy tạo lại hồ sơ; nếu vẫn lặp lại, bản dựng Fury có thể bị hỏng.",
+    "furyCoreUnreadable": "Bản dựng Fury trên máy này chưa đầy đủ. Hãy xóa nó trong Cài đặt và tải lại.",
     "workspaceNotJoined": "Ứng dụng này chưa kết nối với máy chủ Owl nào.",
     "workspaceUnreachable": "Máy chủ Owl không phản hồi. Hãy kiểm tra địa chỉ và máy chủ có đang chạy không.",
     "workspaceAccessRevoked": "Quyền truy cập của bạn vào máy chủ Owl này đã bị gỡ. Hãy ngắt kết nối hoặc xin chủ sở hữu lời mời mới.",

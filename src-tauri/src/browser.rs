@@ -19,6 +19,7 @@ pub struct ProxySettings {
 pub enum BrowserType {
   Camoufox,
   Wayfern,
+  Fury,
 }
 
 impl BrowserType {
@@ -26,6 +27,7 @@ impl BrowserType {
     match self {
       BrowserType::Camoufox => "camoufox",
       BrowserType::Wayfern => "wayfern",
+      BrowserType::Fury => "fury",
     }
   }
 
@@ -35,6 +37,7 @@ impl BrowserType {
     match self {
       BrowserType::Camoufox => "Camoufox",
       BrowserType::Wayfern => "Wayfern",
+      BrowserType::Fury => "Fury",
     }
   }
 
@@ -42,6 +45,7 @@ impl BrowserType {
     match s {
       "camoufox" => Ok(BrowserType::Camoufox),
       "wayfern" => Ok(BrowserType::Wayfern),
+      "fury" => Ok(BrowserType::Fury),
       _ => Err(format!("Unknown browser type: {s}")),
     }
   }
@@ -659,6 +663,7 @@ impl BrowserFactory {
     match browser_type {
       BrowserType::Camoufox => Box::new(CamoufoxBrowser::new()),
       BrowserType::Wayfern => Box::new(WayfernBrowser::new()),
+      BrowserType::Fury => Box::new(crate::fury::browser::FuryBrowser),
     }
   }
 }
@@ -1200,6 +1205,7 @@ mod tests {
       release_type: "stable".to_string(),
       camoufox_config: None,
       wayfern_config: None,
+      fury_config: None,
       group_id: None,
       tags: Vec::new(),
       note: None,

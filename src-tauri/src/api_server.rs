@@ -149,8 +149,8 @@ pub struct ApiProfileFingerprintResponse {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CreateProfileRequest {
   pub name: String,
-  /// Browser engine: `"camoufox"` (anti-detect Firefox) or `"wayfern"`
-  /// (anti-detect Chromium). Any other value is rejected with 400.
+  /// Browser engine: `"camoufox"` (anti-detect Firefox), `"fury"` or
+  /// `"wayfern"` (anti-detect Chromium). Any other value is rejected with 400.
   pub browser: String,
   /// Optional. Omit (or pass `"latest"`) to use the newest already-downloaded
   /// version of the chosen browser. A concrete version must already be
@@ -1850,11 +1850,11 @@ async fn create_profile(
   // else up front — otherwise the profile is created with no fingerprint and an
   // unrecognized browser, then crashes with a 500 on /run. Mirrors the MCP
   // create_profile validation.
-  if request.browser != "wayfern" && request.browser != "camoufox" {
+  if !matches!(request.browser.as_str(), "wayfern" | "camoufox" | "fury") {
     return Err((
       StatusCode::BAD_REQUEST,
       format!(
-        "Invalid browser \"{}\". Must be \"wayfern\" (anti-detect Chromium) or \"camoufox\" (anti-detect Firefox).",
+        "Invalid browser \"{}\". Must be \"camoufox\" (anti-detect Firefox), \"fury\" or \"wayfern\" (anti-detect Chromium).",
         request.browser
       ),
     ));

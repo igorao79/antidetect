@@ -645,6 +645,7 @@
     "engine": {
       "label": "Browser engine",
       "camoufoxHint": "Camoufox: anti-detect Firefox. Free; fingerprints are generated locally.",
+      "furyHint": "Fury: anti-detect Chromium. Free; each profile poses as its own computer of this system.",
       "wayfernHint": "Wayfern: anti-detect Chromium. Requires a Wayfern subscription."
     },
     "group": {
@@ -3025,6 +3026,8 @@
     "cookieRobotNoControl": "The browser started but could not be controlled: {{detail}}",
     "locationDatabaseUnavailable": "The location database has not finished downloading, so the profile's timezone and language cannot be matched to its address yet. Try again in a minute, or turn off automatic location for this profile.",
     "engineRemoved": "CloakBrowser has been removed from Owl, so this profile no longer starts. Export its cookies and import them into a Camoufox profile.",
+    "furyConfigInvalid": "Fury could not build this profile's fingerprint. Create the profile again; if it keeps happening, the Fury build may be damaged.",
+    "furyCoreUnreadable": "The Fury build on this computer is incomplete. Delete it in Settings and download it again.",
     "workspaceNotJoined": "This app is not connected to an Owl server.",
     "workspaceUnreachable": "The Owl server did not answer. Check its address and that it is running.",
     "workspaceAccessRevoked": "Your access to this Owl server was removed. Leave it, or ask its owner for a new invite.",

@@ -271,11 +271,12 @@ impl TemplateSettings {
 
     let browser = match self.browser.as_deref().map(str::trim) {
       None | Some("") => None,
-      Some(engine @ ("camoufox" | "wayfern")) => Some(engine.to_string()),
+      Some(engine @ ("camoufox" | "fury" | "wayfern")) => Some(engine.to_string()),
       Some(_) => return Err(code("TEMPLATE_ENGINE_UNSUPPORTED")),
     };
     let camoufox = browser.as_deref() == Some("camoufox");
-    let mut wayfern_config = self.wayfern_config.map(portable).filter(|_| !camoufox);
+    let wayfern = matches!(browser.as_deref(), None | Some("wayfern"));
+    let mut wayfern_config = self.wayfern_config.map(portable).filter(|_| wayfern);
     if let Some(config) = wayfern_config.as_mut() {
       config.launch_args = crate::wayfern_manager::checked_launch_args(&config.launch_args).await?;
     }
@@ -584,7 +585,9 @@ pub async fn create_profiles(
   check_extension_group_compatibility(&browser, settings.extension_group_id.as_deref())?;
   let camoufox = browser == "camoufox";
   let version = latest_version(&browser).ok_or_else(|| {
-    let name = if camoufox { "Camoufox" } else { "Wayfern" };
+    let name = crate::browser::BrowserType::from_str(&browser)
+      .map(|engine| engine.display_name().to_string())
+      .unwrap_or_else(|_| browser.clone());
     serde_json::json!({ "code": "BROWSER_NOT_DOWNLOADED", "params": { "browser": name } })
       .to_string()
   })?;
@@ -642,7 +645,7 @@ pub async fn create_profiles(
         routes[index % routes.len()].clone(),
         settings.vpn_id.clone(),
         camoufox.then(|| settings.camoufox_config.clone().unwrap_or_default()),
-        (!camoufox).then(|| settings.wayfern_config.clone().unwrap_or_default()),
+        (browser == "wayfern").then(|| settings.wayfern_config.clone().unwrap_or_default()),
         settings.group_id.clone(),
         settings.ephemeral,
         settings.dns_blocklist.clone(),

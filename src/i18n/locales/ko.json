@@ -645,6 +645,7 @@
     "engine": {
       "label": "브라우저 엔진",
       "camoufoxHint": "Camoufox: 안티디텍트 Firefox. 무료이며 핑거프린트는 이 기기에서 생성됩니다.",
+      "furyHint": "Fury: 안티 디텍트 Chromium. 무료이며, 각 프로필은 이 시스템의 별도 컴퓨터로 보입니다.",
       "wayfernHint": "Wayfern: 안티디텍트 Chromium. Wayfern 구독이 필요합니다."
     },
     "group": {
@@ -3025,6 +3026,8 @@
     "cookieRobotNoControl": "브라우저가 시작되었지만 제어할 수 없습니다: {{detail}}",
     "locationDatabaseUnavailable": "위치 데이터베이스 다운로드가 아직 끝나지 않아 프로필의 시간대와 언어를 주소에 맞출 수 없습니다. 1분 뒤에 다시 시도하거나 이 프로필의 자동 위치를 끄세요.",
     "engineRemoved": "CloakBrowser가 Owl에서 제거되어 이 프로필은 더 이상 시작되지 않습니다. 쿠키를 내보내 Camoufox 프로필로 가져오세요.",
+    "furyConfigInvalid": "Fury가 이 프로필의 지문을 만들지 못했습니다. 프로필을 다시 만드세요. 계속 발생하면 Fury 빌드가 손상되었을 수 있습니다.",
+    "furyCoreUnreadable": "이 컴퓨터의 Fury 빌드가 불완전합니다. 설정에서 삭제한 뒤 다시 다운로드하세요.",
     "workspaceNotJoined": "이 앱은 어떤 Owl 서버에도 연결되어 있지 않습니다.",
     "workspaceUnreachable": "Owl 서버가 응답하지 않았습니다. 주소와 서버 실행 여부를 확인하세요.",
     "workspaceAccessRevoked": "이 Owl 서버에 대한 접근 권한이 삭제되었습니다. 연결을 해제하거나 소유자에게 새 초대를 요청하세요.",

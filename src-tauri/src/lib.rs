@@ -198,6 +198,7 @@ mod feedback;
 mod file_stamp;
 mod fingerprint_consistency;
 mod fs_secure;
+mod fury;
 mod geoip_downloader;
 mod geolocation;
 mod group_bookmarks;
@@ -2226,6 +2227,7 @@ async fn generate_sample_fingerprint(
     release_type: "stable".to_string(),
     camoufox_config: None,
     wayfern_config: None,
+    fury_config: None,
     group_id: None,
     tags: Vec::new(),
     note: None,
@@ -3875,6 +3877,7 @@ pub fn run_with_builder(
       parse_txt_proxies,
       import_proxies_from_parsed,
       update_camoufox_config,
+      profile::fury::update_fury_language,
       update_wayfern_config,
       workspace::get_workspace,
       workspace::join_workspace,

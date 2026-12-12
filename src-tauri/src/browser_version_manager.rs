@@ -142,13 +142,14 @@ impl BrowserVersionManager {
           "macos-arm64" | "macos-x64" | "linux-x64" | "linux-arm64" | "windows-x64"
         ))
       }
+      "fury" => Ok(crate::api_client::ApiClient::fury_version().is_some()),
       _ => Err(format!("Unknown browser: {browser}").into()),
     }
   }
 
   /// Get list of browsers supported on the current platform
   pub fn get_supported_browsers(&self) -> Vec<String> {
-    let all_browsers = vec!["camoufox", "wayfern"];
+    let all_browsers = vec!["camoufox", "fury", "wayfern"];
 
     all_browsers
       .into_iter()
@@ -195,8 +196,14 @@ impl BrowserVersionManager {
     &self,
     browser: &str,
   ) -> Result<BrowserReleaseTypes, Box<dyn std::error::Error + Send + Sync>> {
-    if !matches!(browser, "wayfern" | "camoufox") {
+    if !matches!(browser, "wayfern" | "camoufox" | "fury") {
       return Err(format!("Unsupported browser: {browser}").into());
+    }
+    // Fury is pinned to the core its config crate was built for.
+    if browser == "fury" {
+      return Ok(BrowserReleaseTypes {
+        stable: crate::api_client::ApiClient::fury_version().map(str::to_string),
+      });
     }
 
     // Only trust an unexpired cache. A stale entry can point at a version that
@@ -254,6 +261,9 @@ impl BrowserVersionManager {
     let fresh_versions = match browser {
       "wayfern" => self.fetch_wayfern_versions(true).await?,
       "camoufox" => self.fetch_camoufox_versions().await?,
+      "fury" => crate::api_client::ApiClient::fury_version()
+        .map(|version| vec![version.to_string()])
+        .unwrap_or_default(),
       _ => return Err(format!("Unsupported browser: {browser}").into()),
     };
 
@@ -316,7 +326,7 @@ impl BrowserVersionManager {
     // Since we don't have detailed date/prerelease info for cached versions,
     // we'll fetch fresh detailed info and map it to our merged versions
     let detailed_info: Vec<BrowserVersionInfo> = match browser {
-      "wayfern" | "camoufox" => merged_versions
+      "wayfern" | "camoufox" | "fury" => merged_versions
         .into_iter()
         .map(|version| BrowserVersionInfo {
           version: version.clone(),
@@ -420,6 +430,15 @@ impl BrowserVersionManager {
         Ok(DownloadInfo {
           url: format!("https://github.com/daijro/camoufox/releases/tag/{version}"),
           filename: format!("camoufox-{version}-{os_name}.{arch_name}.zip"),
+          is_archive: true,
+        })
+      }
+      "fury" => {
+        let archive = crate::api_client::ApiClient::fury_archive(version)
+          .ok_or_else(|| format!("Fury {version} has no core for this platform: {os}/{arch}"))?;
+        Ok(DownloadInfo {
+          url: archive.url,
+          filename: archive.filename,
           is_archive: true,
         })
       }

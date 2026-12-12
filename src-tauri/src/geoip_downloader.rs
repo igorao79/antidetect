@@ -162,7 +162,7 @@ impl GeoIPDownloader {
 
     let needs_geoip = profiles
       .iter()
-      .any(|profile| matches!(profile.browser.as_str(), "wayfern" | "camoufox"));
+      .any(|profile| matches!(profile.browser.as_str(), "wayfern" | "camoufox" | "fury"));
 
     if needs_geoip {
       return Ok(

@@ -646,6 +646,7 @@
     "engine": {
       "label": "Moteur de navigateur",
       "camoufoxHint": "Camoufox : Firefox anti-détection. Gratuit ; les empreintes sont générées localement.",
+      "furyHint": "Fury : Chromium anti-détection. Gratuit ; chaque profil se présente comme un ordinateur distinct de ce système.",
       "wayfernHint": "Wayfern : Chromium anti-détection. Nécessite un abonnement Wayfern."
     },
     "group": {
@@ -3046,6 +3047,8 @@
     "cookieRobotNoControl": "Le navigateur a démarré mais n'a pas pu être piloté : {{detail}}",
     "locationDatabaseUnavailable": "La base de données de localisation n'a pas fini de se télécharger : le fuseau horaire et la langue du profil ne peuvent pas encore être accordés à son adresse. Réessayez dans une minute ou désactivez la localisation automatique pour ce profil.",
     "engineRemoved": "CloakBrowser a été retiré d'Owl : ce profil ne démarre plus. Exportez ses cookies et importez-les dans un profil Camoufox.",
+    "furyConfigInvalid": "Fury n'a pas pu créer l'empreinte de ce profil. Recréez le profil ; si cela se reproduit, la version de Fury est peut-être endommagée.",
+    "furyCoreUnreadable": "La version de Fury sur cet ordinateur est incomplète. Supprimez-la dans les Réglages et téléchargez-la à nouveau.",
     "workspaceNotJoined": "Cette application n'est connectée à aucun serveur Owl.",
     "workspaceUnreachable": "Le serveur Owl n'a pas répondu. Vérifiez son adresse et qu'il est démarré.",
     "workspaceAccessRevoked": "Votre accès à ce serveur Owl a été retiré. Déconnectez-vous ou demandez une nouvelle invitation au propriétaire.",

@@ -30,6 +30,7 @@ export function getBrowserDisplayName(browserType: string): string {
     camoufox: "Camoufox",
     // Removed from the app; profiles made on it stay listed.
     cloakbrowser: "CloakBrowser",
+    fury: "Fury",
     wayfern: "Wayfern",
   };
 
@@ -46,6 +47,7 @@ export function getBrowserIcon(browserType: string) {
     case "camoufox":
       return FaFirefox; // Firefox-based anti-detect browser
     case "wayfern":
+    case "fury":
     case "cloakbrowser":
       return FaChrome; // Chromium-based anti-detect browser
     default:

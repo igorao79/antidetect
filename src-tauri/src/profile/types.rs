@@ -43,6 +43,9 @@ pub struct BrowserProfile {
   pub camoufox_config: Option<CamoufoxConfig>, // Camoufox configuration
   #[serde(default)]
   pub wayfern_config: Option<WayfernConfig>, // Wayfern configuration
+  /// Fury (anti-detect Chromium) seed, persona and language (fork).
+  #[serde(default)]
+  pub fury_config: Option<crate::fury::FuryConfig>,
   #[serde(default)]
   pub group_id: Option<String>, // Reference to profile group
   #[serde(default)]

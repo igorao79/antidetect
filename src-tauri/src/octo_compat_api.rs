@@ -478,7 +478,8 @@ struct CreateProfileRequest {
   /// Stored proxy to attach, as `{ "uuid": "<proxy id>" }`.
   #[serde(default)]
   proxy: Option<UuidRequest>,
-  /// Antidetect extension: the engine, `camoufox` (default) or `wayfern`.
+  /// Antidetect extension: the engine, `camoufox` (default), `fury` or
+  /// `wayfern`.
   #[serde(default)]
   browser: Option<String>,
   /// Antidetect extension, Camoufox only: the language of the
@@ -534,6 +535,8 @@ async fn create_from_request(
         ..Default::default()
       }),
     ),
+    // A Fury profile draws its own machine, of this computer's OS.
+    "fury" => (None, None),
     other => return Err(bad_request(format!("unsupported browser: {other}"))),
   };
   let mut versions = crate::downloaded_browsers_registry::DownloadedBrowsersRegistry::instance()
@@ -944,6 +947,7 @@ async fn running_debug_port(profile: &BrowserProfile) -> Option<u16> {
       .ok()
       .flatten()
       .and_then(|instance| instance.cdp_port),
+    "fury" => crate::fury::process::find_by_profile(&path).and_then(|process| process.cdp_port),
     _ => None,
   }
 }

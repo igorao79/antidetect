@@ -272,6 +272,9 @@ impl Downloader {
 
         Ok(asset_url)
       }
+      BrowserType::Fury => crate::api_client::ApiClient::fury_archive(version)
+        .map(|archive| archive.url)
+        .ok_or_else(|| format!("Fury {version} has no core for this platform").into()),
       BrowserType::Wayfern => {
         // For Wayfern, get the download URL from version.json
         let version_info = self
@@ -433,6 +436,18 @@ impl Downloader {
     let expected_sha256 = if browser_type == BrowserType::Camoufox {
       // Camoufox publishes no sidecar; GitHub's own asset digest serves instead.
       self.camoufox_asset_digest(version, &download_url).await?
+    } else if browser_type == BrowserType::Fury {
+      // Pinned with the release: the digest GitHub reported for the core.
+      crate::api_client::ApiClient::fury_archive(version)
+        .map(|archive| archive.sha256.to_string())
+        .ok_or_else(|| -> Box<dyn std::error::Error + Send + Sync> {
+          serde_json::json!({
+            "code": "BROWSER_CHECKSUM_UNAVAILABLE",
+            "params": { "browser": "Fury", "version": version }
+          })
+          .to_string()
+          .into()
+        })?
     } else {
       self
         .fetch_expected_archive_checksum(&download_url, browser_type.display_name(), version)

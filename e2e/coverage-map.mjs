@@ -368,6 +368,7 @@ export const commandCoverage = {
     level: "contract",
     commands: [
       "update_camoufox_config",
+      "profile::fury::update_fury_language",
       "cookie_robot::start_cookie_robot",
       "cookie_robot::stop_cookie_robot",
       "cookie_robot::get_cookie_robot_status",

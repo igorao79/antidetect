@@ -645,6 +645,7 @@
     "engine": {
       "label": "Browser-Engine",
       "camoufoxHint": "Camoufox: Anti-Detect-Firefox. Kostenlos; Fingerprints werden lokal erzeugt.",
+      "furyHint": "Fury: Anti-Detect-Chromium. Kostenlos; jedes Profil gibt sich als eigener Computer dieses Systems aus.",
       "wayfernHint": "Wayfern: Anti-Detect-Chromium. Erfordert ein Wayfern-Abo."
     },
     "group": {
@@ -3025,6 +3026,8 @@
     "cookieRobotNoControl": "Der Browser wurde gestartet, ließ sich aber nicht steuern: {{detail}}",
     "locationDatabaseUnavailable": "Die Standortdatenbank ist noch nicht fertig heruntergeladen, daher lassen sich Zeitzone und Sprache des Profils noch nicht an seine Adresse anpassen. Versuchen Sie es in einer Minute erneut oder schalten Sie den automatischen Standort für dieses Profil aus.",
     "engineRemoved": "CloakBrowser wurde aus Owl entfernt, daher startet dieses Profil nicht mehr. Exportieren Sie seine Cookies und importieren Sie sie in ein Camoufox-Profil.",
+    "furyConfigInvalid": "Fury konnte den Fingerabdruck dieses Profils nicht erstellen. Legen Sie das Profil neu an; passiert es wieder, ist der Fury-Build möglicherweise beschädigt.",
+    "furyCoreUnreadable": "Der Fury-Build auf diesem Computer ist unvollständig. Löschen Sie ihn in den Einstellungen und laden Sie ihn erneut herunter.",
     "workspaceNotJoined": "Diese App ist mit keinem Owl-Server verbunden.",
     "workspaceUnreachable": "Der Owl-Server hat nicht geantwortet. Prüfen Sie die Adresse und ob er läuft.",
     "workspaceAccessRevoked": "Ihr Zugang zu diesem Owl-Server wurde entfernt. Trennen Sie die Verbindung oder bitten Sie den Besitzer um eine neue Einladung.",

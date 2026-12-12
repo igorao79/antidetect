@@ -2965,12 +2965,34 @@ test("the fork's engine settings and Cookie Robot answer with their contract", a
       }),
       /"code":"INVALID_PROFILE_ID"/,
     );
+    assert.match(
+      await app.invokeError("update_fury_language", {
+        profileId: missing,
+        language: "de-DE",
+      }),
+      /"code":"PROFILE_NOT_FOUND"/,
+    );
+    assert.match(
+      await app.invokeError("update_fury_language", {
+        profileId: "not-an-id",
+        language: null,
+      }),
+      /"code":"INVALID_PROFILE_ID"/,
+    );
 
     const idle = { running: false, profiles: [] };
     assert.deepEqual(await app.invoke("get_cookie_robot_status"), idle);
     assert.equal(await app.invoke("stop_cookie_robot"), false);
 
     const profile = await createProfile(app, "Robot Target");
+    // Only a Fury profile has a Fury language.
+    assert.match(
+      await app.invokeError("update_fury_language", {
+        profileId: profile.id,
+        language: "de-DE",
+      }),
+      /"code":"PROFILE_NOT_FOUND"/,
+    );
     const refused = async (request) =>
       app.invokeError("start_cookie_robot", {
         request: {

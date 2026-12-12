@@ -23,6 +23,7 @@ export interface BrowserProfile {
   release_type: string; // "stable" or "nightly"
   camoufox_config?: CamoufoxConfig; // Camoufox configuration
   wayfern_config?: WayfernConfig; // Wayfern configuration
+  fury_config?: FuryConfig; // Fury configuration (fork)
   group_id?: string; // Reference to profile group
   tags?: string[];
   note?: string; // User note
@@ -429,7 +430,7 @@ export interface TemplateSettings {
   clear_on_close?: boolean;
   wayfern_config?: WayfernConfig | null;
   /** The engine the profiles are made with (fork); none means Wayfern. */
-  browser?: "camoufox" | "wayfern" | null;
+  browser?: "camoufox" | "fury" | "wayfern" | null;
   /** Camoufox fingerprint settings (fork), without a fingerprint. */
   camoufox_config?: CamoufoxConfig | null;
 }
@@ -799,6 +800,14 @@ export interface PersonaField {
 export interface ScreenSize {
   width: number;
   height: number;
+}
+
+/** A Fury profile's machine: its seed and persona are drawn once (fork). */
+export interface FuryConfig {
+  seed?: string;
+  persona?: string;
+  /** A tag, `proxy` to follow the exit's country, or unset for this computer's. */
+  language?: string | null;
 }
 
 export interface WayfernConfig {

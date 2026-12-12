@@ -39,6 +39,7 @@ import { DnsServerField } from "@/components/dns-server-field";
 import { EphemeralStorageNotice } from "@/components/ephemeral-storage-notice";
 import { GenerateProxyCommandItem } from "@/components/generate-proxy-command-item";
 import type { ProfileCreateJob } from "@/components/profile-create-jobs";
+import { ProfileLanguageField } from "@/components/profile-language-field";
 import {
   checkHighlightedProxy,
   ProxyChoiceLabel,
@@ -137,12 +138,13 @@ const getCurrentOS = (): WayfernOS => {
 };
 
 /** Anti-detect engines a profile can be created on (fork). */
-export type ProfileEngine = "camoufox" | "wayfern";
+export type ProfileEngine = "camoufox" | "fury" | "wayfern";
 
-const ENGINES: ProfileEngine[] = ["camoufox", "wayfern"];
+const ENGINES: ProfileEngine[] = ["camoufox", "fury", "wayfern"];
 
 const ENGINE_LABELS: Record<ProfileEngine, string> = {
   camoufox: "Camoufox",
+  fury: "Fury",
   wayfern: "Wayfern",
 };
 
@@ -177,6 +179,8 @@ interface ProfileDraft {
   engine: ProfileEngine;
   camoufoxConfig: CamoufoxConfig;
   wayfernConfig: WayfernConfig;
+  /** The language a Fury profile speaks; unset is this computer's (fork). */
+  furyLanguage?: string;
   ephemeral: boolean;
   appliedTemplate: ProfileTemplate | null;
   count: number;
@@ -287,6 +291,7 @@ export function CreateProfileForm({
       engine: field("engine"),
       camoufoxConfig: field("camoufoxConfig"),
       wayfernConfig: field("wayfernConfig"),
+      furyLanguage: field("furyLanguage"),
       ephemeral: field("ephemeral"),
       appliedTemplate: field("appliedTemplate"),
       count: field("count"),
@@ -335,10 +340,13 @@ export function CreateProfileForm({
   // Wayfern takes its fingerprints from a Donut account, which this fork does
   // not have, so it is offered only where a build is already installed.
   const [wayfernOffered, setWayfernOffered] = useState(false);
+  // Fury's core is built only for some systems (Apple silicon, Windows x64).
+  const [furyOffered, setFuryOffered] = useState(false);
   useEffect(() => {
     void invoke<string[]>("get_supported_browsers")
       .then((browsers) => {
         setWayfernOffered(browsers.includes("wayfern"));
+        setFuryOffered(browsers.includes("fury"));
       })
       .catch((err: unknown) => {
         console.error("Failed to read the supported engines:", err);
@@ -522,6 +530,8 @@ export function CreateProfileForm({
   const isCreateDisabled =
     !profileName.trim() ||
     (!creatableVersion && !latestVersion && !downloading) ||
+    // Creates that wait for a download follow Camoufox's; Fury's comes first.
+    (engine === "fury" && !browserReady) ||
     hourlyCapReached ||
     batchRefused ||
     !dnsServerValid;
@@ -559,10 +569,19 @@ export function CreateProfileForm({
       ? destinationGroupId
       : null;
   const hostOs = getCurrentOS();
+  // A Fury profile poses as a machine of this computer's OS: its core gives
+  // away any other one.
   const selectedOs =
-    (engine === "camoufox" ? camoufoxConfig.os : wayfernConfig.os) ?? hostOs;
+    engine === "fury"
+      ? hostOs
+      : ((engine === "camoufox" ? camoufoxConfig.os : wayfernConfig.os) ??
+        hostOs);
   const osOptions: WayfernOS[] =
-    engine === "camoufox" ? CAMOUFOX_OS_OPTIONS : OS_OPTIONS;
+    engine === "fury"
+      ? [hostOs]
+      : engine === "camoufox"
+        ? CAMOUFOX_OS_OPTIONS
+        : OS_OPTIONS;
   const crossOs = selectedOs !== hostOs;
   const SelectedOsIcon = getOSIcon(selectedOs);
 
@@ -619,6 +638,7 @@ export function CreateProfileForm({
     if (
       templateEngine !== engine &&
       (templateEngine === "camoufox" ||
+        (templateEngine === "fury" && furyOffered) ||
         (templateEngine === "wayfern" && wayfernOffered))
     ) {
       setEngine(templateEngine);
@@ -734,6 +754,8 @@ export function CreateProfileForm({
                 camoufoxConfig:
                   engine === "camoufox" ? camoufoxConfig : undefined,
                 wayfernConfig: engine === "wayfern" ? wayfernConfig : undefined,
+                furyLanguage:
+                  engine === "fury" ? draft.furyLanguage : undefined,
                 groupId: groupIdForCreate ?? undefined,
                 extensionGroupId: effectiveExtensionGroupId,
                 ephemeral,
@@ -942,7 +964,7 @@ export function CreateProfileForm({
                           onSelect={() => {
                             if (engine === "camoufox") {
                               updateCamoufoxConfig("os", os);
-                            } else {
+                            } else if (engine === "wayfern") {
                               setWayfernConfig((previous) => ({
                                 ...previous,
                                 os,
@@ -998,7 +1020,9 @@ export function CreateProfileForm({
           {...rise(0.02)}
         >
           {ENGINES.filter(
-            (option) => option !== "wayfern" || wayfernOffered,
+            (option) =>
+              (option !== "wayfern" || wayfernOffered) &&
+              (option !== "fury" || furyOffered),
           ).map((option) => (
             <Tooltip key={option} delayDuration={600}>
               <TooltipTrigger asChild>
@@ -1651,6 +1675,11 @@ export function CreateProfileForm({
                       limitedMode={!crossOsUnlocked}
                       profileVersion={creatableVersion}
                       profileBrowser="camoufox"
+                    />
+                  ) : engine === "fury" ? (
+                    <ProfileLanguageField
+                      value={draft.furyLanguage}
+                      onChange={set.furyLanguage}
                     />
                   ) : (
                     <WayfernConfigForm

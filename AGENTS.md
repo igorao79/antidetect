@@ -31,6 +31,25 @@ Fork-specific rules:
   Chromium language override. Its profiles stay listed so their data can be exported; a
   launch answers `ENGINE_REMOVED`, and the downloaded build is cleaned up once no profile uses
   it.
+- Fury (December 2026, `fury/`, `browser_runner/fury.rs`, `api_client/fury.rs`,
+  `profile/fury.rs`) is a second, free engine: an anti-detect Chromium,
+  github.com/furyteamtop/fury-antidetect-browser, AGPL-3.0-or-later. Its core is pinned to the
+  release of the `fury-shared` and `fury-platform` git dependencies (v0.9.1, Chromium 158;
+  `FURY_VERSION` and the archives' SHA-256 in `api_client/fury.rs`; bump them together), built
+  only for Apple silicon and Windows x64, so the engine is offered only there
+  (`get_supported_browsers`). It is downloaded on demand, never at startup; the create dialog
+  waits for it before creating. A profile stores `fury_config`: a seed and a persona drawn at
+  creation from Fury's catalogue for this computer's OS (the core gives away any other OS) and
+  kept for life, so a profile is the same machine at every launch and two profiles differ
+  (canvas, audio, screen, cores); a clone draws new ones and keeps the language. At every launch
+  `fury-shared` builds the core config from the seed and the exit (timezone and coordinates of
+  the address measured through the local SOCKS5 worker; the language as for Camoufox: unset is
+  this computer's, `proxy` follows the exit's country, a tag stays), and `fury-platform` hands it
+  to the core in an inherited file (`--fury-fp-fd=3`), never in argv. A stop asks for
+  `Browser.close` over DevTools so cookies are written, then kills after 8 s. Cookies,
+  extensions and the Octo API treat it as Chromium. Existing profiles are not moved to it.
+  `fury::live_test` (ignored; `OWL_FURY_CORE=<Fury.app>`) launches a real core headless and
+  checks that.
 - `octo_compat_api.rs` serves an Octo Browser compatible API on `127.0.0.1:58888` (no token,
   loopback only): profile start/stop/active, one-time profiles (`/api/profiles/one_time/start`,
   deleted when their browser stops) plus Octo's automation calls against local data: profiles
@@ -439,10 +458,10 @@ Fork-specific rules:
   login). `ssh_upstream.rs` runs inside the local proxy worker: one session per upstream, one
   `direct-tcpip` channel per browser connection, TCP only. Host keys are not pinned.
 - Put fork code in its own modules and keep edits to upstream files small, so upstream merges
-  stay easy. Fork modules: `browser_runner/{launch_network,engine_common,camoufox}.rs`,
-  `api_client/camoufox.rs`, `camoufox/`, `camoufox_manager.rs`,
+  stay easy. Fork modules: `browser_runner/{launch_network,engine_common,camoufox,fury}.rs`,
+  `api_client/{camoufox,fury}.rs`, `camoufox/`, `camoufox_manager.rs`, `fury/`,
   `interface_language.rs`, `donut_cloud.rs`,
-  `profile/{after_exit,camoufox}.rs`, `ssh_upstream.rs`,
+  `profile/{after_exit,camoufox,fury}.rs`, `ssh_upstream.rs`,
   `cookie_robot.rs`, `dropped_files.rs`, `octo_compat_api.rs`, `synchronizer_bidi.rs`,
   `profile_tasks.rs`, `profiles_export.rs`, `proxy_expiry.rs`, `proxy_replace.rs`,
   `proxy_reconnect.rs`,
@@ -590,6 +609,7 @@ donutbrowser/
 │   │   ├── xray_worker_runner.rs    # Xray-core sidecar lifecycle
 │   │   ├── xray_worker_storage.rs   # Private Xray worker state and runtime files
 │   │   ├── wayfern_manager.rs       # Wayfern (Chromium) browser management
+│   │   ├── fury/                    # Fury (anti-detect Chromium): core layout, config from its persona catalogue, launch and stop (fork)
 │   │   ├── downloader.rs           # Browser binary downloader
 │   │   ├── extraction.rs           # Archive extraction (zip, tar, dmg, msi)
 │   │   ├── portable_update.rs      # Portable Windows ZIP self-update: staged in .update/, files swapped at restart

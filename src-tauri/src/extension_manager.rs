@@ -2028,7 +2028,7 @@ impl ExtensionManager {
     let group = self.get_group(group_id)?;
     let browser_type = match browser {
       "camoufox" => "firefox",
-      "wayfern" => "chromium",
+      "wayfern" | "fury" => "chromium",
       _ => return Err(format!("Extensions are not supported for browser '{browser}'").into()),
     };
 
@@ -2190,7 +2190,7 @@ impl ExtensionManager {
       return Ok(Vec::new());
     }
 
-    if profile.browser.as_str() != "wayfern" {
+    if !matches!(profile.browser.as_str(), "wayfern" | "fury") {
       return Ok(Vec::new());
     }
 

@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod camoufox;
 mod engine_common;
+mod fury;
 mod launch_network;
 
 static PROFILE_LAUNCH_LOCKS: LazyLock<
@@ -468,6 +469,18 @@ impl BrowserRunner {
     // their data can be exported, but they no longer start.
     if profile.browser == "cloakbrowser" {
       return Err(crate::backend_error("ENGINE_REMOVED").into());
+    }
+    if profile.browser == "fury" {
+      return self
+        .launch_fury_internal(
+          app_handle,
+          profile,
+          url,
+          remote_debugging_port,
+          headless,
+          gate,
+        )
+        .await;
     }
 
     // Handle Wayfern profiles using WayfernManager
@@ -1093,6 +1106,9 @@ impl BrowserRunner {
     if profile.browser == "camoufox" {
       return self.open_url_in_camoufox(profile, url).await;
     }
+    if profile.browser == "fury" {
+      return self.open_url_in_fury(profile, url).await;
+    }
 
     // Handle Wayfern profiles using WayfernManager
     if profile.browser == "wayfern" {
@@ -1323,6 +1339,9 @@ impl BrowserRunner {
   ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if profile.browser == "camoufox" {
       return self.kill_camoufox_process(app_handle, profile).await;
+    }
+    if profile.browser == "fury" {
+      return self.kill_fury_process(app_handle, profile).await;
     }
 
     // Handle Wayfern profiles using WayfernManager

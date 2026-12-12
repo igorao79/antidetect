@@ -645,6 +645,7 @@
     "engine": {
       "label": "浏览器内核",
       "camoufoxHint": "Camoufox：反指纹检测的 Firefox。免费；指纹在本地生成。",
+      "furyHint": "Fury：反检测 Chromium。免费；每个配置文件都伪装成本系统的一台独立计算机。",
       "wayfernHint": "Wayfern：反指纹检测的 Chromium。需要 Wayfern 订阅。"
     },
     "group": {
@@ -3025,6 +3026,8 @@
     "cookieRobotNoControl": "浏览器已启动，但无法控制：{{detail}}",
     "locationDatabaseUnavailable": "位置数据库尚未下载完成，因此暂时无法让配置文件的时区和语言与其地址匹配。请一分钟后重试，或为此配置文件关闭自动定位。",
     "engineRemoved": "CloakBrowser 已从 Owl 中移除，此配置文件无法再启动。请导出其 Cookie 并导入到 Camoufox 配置文件中。",
+    "furyConfigInvalid": "Fury 无法生成此配置文件的指纹。请重新创建配置文件；如果反复出现，Fury 构建可能已损坏。",
+    "furyCoreUnreadable": "此计算机上的 Fury 构建不完整。请在设置中删除后重新下载。",
     "workspaceNotJoined": "此应用未连接到任何 Owl 服务器。",
     "workspaceUnreachable": "Owl 服务器没有响应。请检查地址以及服务器是否在运行。",
     "workspaceAccessRevoked": "你对此 Owl 服务器的访问权限已被移除。请断开连接，或向所有者索取新的邀请。",
