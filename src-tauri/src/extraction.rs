@@ -835,7 +835,7 @@ impl Extractor {
     let gz_decoder = flate2::read::GzDecoder::new(BufReader::new(counted));
     let mut archive = tar::Archive::new(gz_decoder);
 
-    archive.unpack(dest_dir)?;
+    unpack_tar(&mut archive, dest_dir)?;
 
     // Set executable permissions for extracted files
     self.set_executable_permissions_recursive(dest_dir).await?;
@@ -859,7 +859,7 @@ impl Extractor {
     let bz2_decoder = bzip2::read::BzDecoder::new(BufReader::new(counted));
     let mut archive = tar::Archive::new(bz2_decoder);
 
-    archive.unpack(dest_dir)?;
+    unpack_tar(&mut archive, dest_dir)?;
 
     // Set executable permissions for extracted files
     self.set_executable_permissions_recursive(dest_dir).await?;
@@ -884,7 +884,7 @@ impl Extractor {
     let xz_decoder = lzma_rust2::XzReader::new(BufReader::new(counted), true);
     let mut archive = tar::Archive::new(xz_decoder);
 
-    archive.unpack(dest_dir)?;
+    unpack_tar(&mut archive, dest_dir)?;
 
     // Set executable permissions for extracted files
     self.set_executable_permissions_recursive(dest_dir).await?;
@@ -1508,6 +1508,29 @@ impl Extractor {
 // Global singleton instance
 static EXTRACTOR: std::sync::LazyLock<Extractor> = std::sync::LazyLock::new(Extractor::new);
 
+/// AppleDouble entries (`._name`, `__MACOSX/`) a Mac's tar adds for extended
+/// attributes. bsdtar folds them back into attributes; written as files inside
+/// a signed bundle they break its seal, and macOS calls the app damaged.
+pub(crate) fn is_apple_double(path: &Path) -> bool {
+  path.components().any(|part| {
+    let part = part.as_os_str().to_string_lossy();
+    part.starts_with("._") || part == "__MACOSX"
+  })
+}
+
+fn unpack_tar<R: std::io::Read>(
+  archive: &mut tar::Archive<R>,
+  dest_dir: &Path,
+) -> std::io::Result<()> {
+  for entry in archive.entries()? {
+    let mut entry = entry?;
+    if !is_apple_double(&entry.path()?) {
+      entry.unpack_in(dest_dir)?;
+    }
+  }
+  Ok(())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1982,6 +2005,48 @@ mod tests {
         "Error should be about missing executable/app, not extraction failure: {error_msg}"
       );
     }
+  }
+
+  #[tokio::test]
+  async fn a_tar_xz_made_on_a_mac_leaves_no_apple_double_files() {
+    let temp_dir = TempDir::new().unwrap();
+    let dest_dir = temp_dir.path().join("extracted");
+    let tar_xz_path = temp_dir.path().join("mac.tar.xz");
+    let mut tar_data = Vec::new();
+    {
+      let mut tar = tar::Builder::new(&mut tar_data);
+      for path in [
+        "Core.app/Contents/Info.plist",
+        "Core.app/Contents/._Info.plist",
+        "._Core.app",
+        "__MACOSX/Core.app/._x",
+        "notes.txt",
+      ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_path(path).unwrap();
+        header.set_size(2);
+        header.set_cksum();
+        tar.append(&header, "ok".as_bytes()).unwrap();
+      }
+      tar.finish().unwrap();
+    }
+    let mut writer = lzma_rust2::XzWriter::new(
+      std::io::BufWriter::new(File::create(&tar_xz_path).unwrap()),
+      lzma_rust2::XzOptions::default(),
+    )
+    .unwrap();
+    writer.write_all(&tar_data).unwrap();
+    writer.finish().unwrap().flush().unwrap();
+
+    let _ = Extractor::instance()
+      .extract_tar_xz(&tar_xz_path, &dest_dir, None)
+      .await;
+
+    assert!(dest_dir.join("Core.app/Contents/Info.plist").exists());
+    assert!(dest_dir.join("notes.txt").exists());
+    assert!(!dest_dir.join("Core.app/Contents/._Info.plist").exists());
+    assert!(!dest_dir.join("._Core.app").exists());
+    assert!(!dest_dir.join("__MACOSX").exists());
   }
 
   #[test]

@@ -53,6 +53,46 @@ impl Browser for FuryBrowser {
   }
 }
 
+/// Removes the AppleDouble files (`._name`) Owl 0.34.2 unpacked from the Mac
+/// archive into the core. Inside `Fury.app` they break the bundle's seal and
+/// macOS refuses the app as damaged. `._Fury.app` beside the bundle marks such
+/// a core, so a clean one costs one lookup. Symlinks are not followed.
+pub fn remove_apple_double(executable: &Path) -> std::io::Result<usize> {
+  let Some(app) = executable.ancestors().nth(3) else {
+    return Ok(0);
+  };
+  let Some(install_dir) = app.parent() else {
+    return Ok(0);
+  };
+  let marker = install_dir.join("._Fury.app");
+  if !marker.exists() {
+    return Ok(0);
+  }
+  let removed = remove_apple_double_in(app)?;
+  std::fs::remove_file(marker)?;
+  Ok(removed + 1)
+}
+
+fn remove_apple_double_in(dir: &Path) -> std::io::Result<usize> {
+  let mut removed = 0;
+  for entry in std::fs::read_dir(dir)? {
+    let entry = entry?;
+    let path = entry.path();
+    let kind = entry.file_type()?;
+    if crate::extraction::is_apple_double(Path::new(&entry.file_name())) {
+      if kind.is_dir() {
+        std::fs::remove_dir_all(&path)?;
+      } else {
+        std::fs::remove_file(&path)?;
+      }
+      removed += 1;
+    } else if kind.is_dir() {
+      removed += remove_apple_double_in(&path)?;
+    }
+  }
+  Ok(removed)
+}
+
 /// The first entry of `dir` whose name, less `suffix`, is a Chromium version.
 fn version_named_in(dir: &Path, suffix: &str) -> Option<CoreVersion> {
   std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
@@ -79,6 +119,31 @@ pub fn core_version(executable: &Path) -> Option<CoreVersion> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_core_unpacked_with_apple_double_files_is_cleaned_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("Fury.app/Contents/MacOS/Fury");
+    let helpers = dir.path().join("Fury.app/Contents/Frameworks/Helpers");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&helpers).unwrap();
+    std::fs::write(&exe, b"").unwrap();
+    for junk in [
+      "._Fury.app",
+      "Fury.app/._Contents",
+      "Fury.app/Contents/MacOS/._Fury",
+    ] {
+      std::fs::write(dir.path().join(junk), b"").unwrap();
+    }
+    std::fs::write(helpers.join("._Helper"), b"").unwrap();
+
+    assert_eq!(remove_apple_double(&exe).unwrap(), 4);
+    assert!(exe.is_file());
+    assert!(!dir.path().join("._Fury.app").exists());
+    assert!(!dir.path().join("Fury.app/._Contents").exists());
+    assert!(!helpers.join("._Helper").exists());
+    assert_eq!(remove_apple_double(&exe).unwrap(), 0);
+  }
 
   #[test]
   fn the_version_comes_from_the_core_layout() {

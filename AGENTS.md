@@ -49,7 +49,12 @@ Fork-specific rules:
   `Browser.close` over DevTools so cookies are written, then kills after 8 s. Cookies,
   extensions and the Octo API treat it as Chromium. Existing profiles are not moved to it.
   `fury::live_test` (ignored; `OWL_FURY_CORE=<Fury.app>`) launches a real core headless and
-  checks that.
+  checks that. The Mac archive carries AppleDouble entries (`._*`, a Mac tar's extended
+  attributes); unpacked as files inside `Fury.app` they broke its seal and macOS called it
+  damaged, so tar extraction skips them (`extraction::is_apple_double`) and a core unpacked by
+  0.34.2 is cleaned before launch (`fury::browser::remove_apple_double`). Once macOS has shown
+  "damaged" for a path, launches from it wait until that dialog is answered. A Fury profile
+  always follows its exit, so the exit/fingerprint gate skips it as it does Camoufox.
 - `octo_compat_api.rs` serves an Octo Browser compatible API on `127.0.0.1:58888` (no token,
   loopback only): profile start/stop/active, one-time profiles (`/api/profiles/one_time/start`,
   deleted when their browser stops) plus Octo's automation calls against local data: profiles

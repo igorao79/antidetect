@@ -62,6 +62,11 @@ impl BrowserRunner {
     }
 
     let executable = self.get_browser_executable_path(profile)?;
+    match crate::fury::browser::remove_apple_double(&executable) {
+      Ok(0) => {}
+      Ok(removed) => log::info!("Fury core repaired removed_apple_double={removed}"),
+      Err(e) => log::warn!("Fury core repair failed err=\"{e}\""),
+    }
     let version = crate::fury::browser::core_version(&executable)
       .ok_or_else(|| -> BoxError { crate::backend_error("FURY_CORE_UNREADABLE").into() })?;
 

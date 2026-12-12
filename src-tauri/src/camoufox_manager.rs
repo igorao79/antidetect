@@ -64,15 +64,18 @@ impl CamoufoxConfig {
   }
 }
 
-/// A Camoufox profile whose location is set from the exit at every launch, so
-/// there is no stored location the exit could disagree with. A profile with no
-/// config launches on the default one.
+/// A profile whose location is set from the exit at every launch, so there is
+/// no stored location the exit could disagree with: every Fury profile, and a
+/// Camoufox one unless automatic location is off (no config is the default).
 pub fn profile_location_follows_exit(profile: &crate::profile::BrowserProfile) -> bool {
-  profile.browser == "camoufox"
-    && profile
+  match profile.browser.as_str() {
+    "fury" => true,
+    "camoufox" => profile
       .camoufox_config
       .as_ref()
-      .is_none_or(CamoufoxConfig::location_follows_exit)
+      .is_none_or(CamoufoxConfig::location_follows_exit),
+    _ => false,
+  }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1197,6 +1200,7 @@ mod tests {
       "camoufox",
       Some(Some(address))
     )));
+    assert!(profile_location_follows_exit(&profile("fury", None)));
     assert!(!profile_location_follows_exit(&profile("wayfern", None)));
     assert!(!profile_location_follows_exit(&profile(
       "wayfern",
