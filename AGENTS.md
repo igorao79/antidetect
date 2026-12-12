@@ -137,7 +137,11 @@ Fork-specific rules:
   the profile name/colour change, and removed with the profile; a startup sweep removes clones
   of deleted profiles and of builds that are gone, since an APFS clone keeps the old build's
   blocks. On other platforms the executable stays the shared build; this bundle-name/icon
-  layer and the existing title/badge/colour layer are macOS-only.
+  layer and the existing title/badge/colour layer are macOS-only. A Fury launch runs from
+  such a clone too (`com.owl.fury.<id>`, same cache, `browser_runner/fury.rs`); Fury's core is
+  Developer ID signed with hardened runtime and library validation, so clones are re-signed
+  keeping only the entitlements: with the flags kept, the ad-hoc executable refused the core's
+  own libraries.
 - A configured proxy or VPN is probed live before every launch, even with "Block launches
   without a proxy or VPN" off; the switch additionally blocks a profile that declares no route
   at all. A route no probe can judge passes. A profile whose `proxy_id` or `vpn_id` names one that

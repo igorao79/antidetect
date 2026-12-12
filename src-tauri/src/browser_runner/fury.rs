@@ -44,6 +44,39 @@ async fn exit_place(profile: &BrowserProfile, local_proxy_url: &str) -> ExitPlac
   }
 }
 
+/// The executable a launch runs: on macOS a per-profile clone of `Fury.app`
+/// with the profile's name and icon, so each profile gets its own Dock tile
+/// (`camoufox::profile_app`); elsewhere, or when no clone can be made, the
+/// shared core.
+async fn profile_executable(
+  profile: &BrowserProfile,
+  core: std::path::PathBuf,
+) -> std::path::PathBuf {
+  let profile_for_app = profile.clone();
+  let source = core.clone();
+  match tokio::task::spawn_blocking(move || {
+    crate::camoufox::profile_app::prepare_profile_app(&profile_for_app, &source, || {})
+  })
+  .await
+  {
+    Ok(Ok(path)) => path,
+    Ok(Err(e)) => {
+      log::warn!(
+        "Per-profile app unavailable, using Fury.app profile={} err=\"{e}\"",
+        profile.id
+      );
+      core
+    }
+    Err(e) => {
+      log::warn!(
+        "Per-profile app task failed, using Fury.app profile={} err=\"{e}\"",
+        profile.id
+      );
+      core
+    }
+  }
+}
+
 impl BrowserRunner {
   pub(super) async fn launch_fury_internal(
     &self,
@@ -69,6 +102,7 @@ impl BrowserRunner {
     }
     let version = crate::fury::browser::core_version(&executable)
       .ok_or_else(|| -> BoxError { crate::backend_error("FURY_CORE_UNREADABLE").into() })?;
+    let executable = profile_executable(profile, executable).await;
 
     require_location_database(&app_handle).await?;
 
