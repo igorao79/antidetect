@@ -4,7 +4,12 @@ import type { AppPage } from "@/components/rail-nav";
 import { listAgentChats } from "@/lib/agent-chat";
 import { getAgentConsole } from "@/lib/agent-console";
 import { listAgentBatches, listAgentRoutines } from "@/lib/agent-tasks";
-import { CLOUD_ONLY_PAGES, DONUT_CLOUD, WAYFERN } from "@/lib/cloud-only-pages";
+import {
+  CLOUD_ONLY_PAGES,
+  DONUT_CLOUD,
+  ROUTE_OPTIONAL,
+  WAYFERN,
+} from "@/lib/cloud-only-pages";
 import { COACH_MARK_EXIT_MS } from "@/lib/coach-mark";
 import {
   effectivePlanOf,
@@ -319,7 +324,8 @@ export function useTips({
           (DONUT_CLOUD || (!tip.agent && tip.action.kind !== "agent")) &&
           // Its copy is about importing Chromium profiles, which become
           // Wayfern profiles.
-          (WAYFERN || tip.id !== "importProfiles"),
+          (WAYFERN || tip.id !== "importProfiles") &&
+          (ROUTE_OPTIONAL || tip.id !== "requireRoute"),
       ),
     [entitlements, launcher],
   );

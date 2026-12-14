@@ -81,7 +81,11 @@ import type { PermissionType } from "@/hooks/use-permissions";
 import { usePermissions } from "@/hooks/use-permissions";
 import type { SupportedLanguage } from "@/i18n";
 import { translateBackendError } from "@/lib/backend-errors";
-import { CLOUD_ONLY_SETTINGS, DONUT_CLOUD } from "@/lib/cloud-only-pages";
+import {
+  CLOUD_ONLY_SETTINGS,
+  DONUT_CLOUD,
+  ROUTE_OPTIONAL,
+} from "@/lib/cloud-only-pages";
 import { effectivePlanOf } from "@/lib/entitlements";
 import { INTERFACE_ZOOM_STEPS } from "@/lib/interface-zoom";
 import {
@@ -168,10 +172,14 @@ const SECTIONS: Array<{
     icon: <LuRocket />,
     search: [
       "settings.launches",
-      "settings.privacy.requireRoute",
-      "settings.privacy.requireRouteDescription",
-      "settings.privacy.askRoute",
-      "settings.privacy.askRouteDescription",
+      ...(ROUTE_OPTIONAL
+        ? [
+            "settings.privacy.requireRoute",
+            "settings.privacy.requireRouteDescription",
+            "settings.privacy.askRoute",
+            "settings.privacy.askRouteDescription",
+          ]
+        : []),
       "settings.privacy.consistencyWarning",
       "settings.privacy.consistencyWarningDescription",
       "settings.privacy.vpnExtensionWarning",
@@ -1025,28 +1033,36 @@ export function SettingsDialog({
                       }
                     />
                   </SettingRow>
-                  <SwitchRow
-                    id="settings-require-route"
-                    label={t("settings.privacy.requireRoute")}
-                    description={t("settings.privacy.requireRouteDescription")}
-                    checked={settings.require_route_for_launch ?? false}
-                    onCheckedChange={(v) =>
-                      update({ require_route_for_launch: v })
-                    }
-                  />
-                  <AnimatedDisclosureContent
-                    open={!(settings.require_route_for_launch ?? false)}
-                  >
-                    <SwitchRow
-                      id="settings-ask-route"
-                      label={t("settings.privacy.askRoute")}
-                      description={t("settings.privacy.askRouteDescription")}
-                      checked={settings.ask_route_for_launch ?? false}
-                      onCheckedChange={(v) =>
-                        update({ ask_route_for_launch: v })
-                      }
-                    />
-                  </AnimatedDisclosureContent>
+                  {ROUTE_OPTIONAL && (
+                    <>
+                      <SwitchRow
+                        id="settings-require-route"
+                        label={t("settings.privacy.requireRoute")}
+                        description={t(
+                          "settings.privacy.requireRouteDescription",
+                        )}
+                        checked={settings.require_route_for_launch ?? false}
+                        onCheckedChange={(v) =>
+                          update({ require_route_for_launch: v })
+                        }
+                      />
+                      <AnimatedDisclosureContent
+                        open={!(settings.require_route_for_launch ?? false)}
+                      >
+                        <SwitchRow
+                          id="settings-ask-route"
+                          label={t("settings.privacy.askRoute")}
+                          description={t(
+                            "settings.privacy.askRouteDescription",
+                          )}
+                          checked={settings.ask_route_for_launch ?? false}
+                          onCheckedChange={(v) =>
+                            update({ ask_route_for_launch: v })
+                          }
+                        />
+                      </AnimatedDisclosureContent>
+                    </>
+                  )}
                   <SwitchRow
                     id="settings-consistency-warning"
                     label={t("settings.privacy.consistencyWarning")}

@@ -1,6 +1,6 @@
 //! Brings a session back after the kill switch cut its worker (fork).
 //!
-//! With "Block launches without a proxy or VPN" on, a route that goes Down
+//! The kill switch is always on in the fork, so a route that goes Down
 //! has its local worker stopped (`proxy_manager::stop_worker_for_down_route`):
 //! the browser runs on, but its proxy port answers nothing, so no request
 //! leaves the machine. Upstream left it there until a restart. Here the cut

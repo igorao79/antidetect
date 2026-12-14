@@ -55,6 +55,9 @@ function isolatedEnvironment(root, extra = {}) {
     https_proxy: "",
     all_proxy: "",
     RUST_BACKTRACE: "1",
+    // The suites launch browsers that have no proxy, which only a debug build
+    // allows. A test of that refusal passes "0".
+    OWL_ALLOW_DIRECT_LAUNCH: "1",
     ...extra,
   };
 }

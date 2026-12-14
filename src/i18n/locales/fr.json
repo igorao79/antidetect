@@ -1650,7 +1650,7 @@
     "cameraCrop": "Recadrage (x, y, largeur, hauteur en pixels source)",
     "cameraDescription": "Ce que montre la caméra du profil. Un PNG sert d'image fixe, un clip Y4M ou MJPEG tourne en boucle. Sans source, la caméra renvoie des images noires et n'ouvre jamais la vraie.",
     "generateRandomDescriptionAuto": "Lorsque cette option est activée, une nouvelle empreinte sera générée à chaque lancement du navigateur. L'empreinte générée est sauvegardée pour référence.",
-    "autoLocationDescription": "Configurer automatiquement les informations de localisation en fonction de la configuration du proxy ou de votre connexion si aucun proxy n'est fourni",
+    "autoLocationDescription": "Configurer automatiquement la localisation d’après le proxy ou le VPN par lequel le profil se lance",
     "editingDisabledRunning": "La modification de l'empreinte est désactivée car le profil est en cours d'exécution. Arrêtez le profil pour effectuer des modifications.",
     "editingDisabledRandomized": "La modification de l'empreinte est désactivée car la génération aléatoire d'empreinte est activée. Désactivez l'option ci-dessus pour modifier manuellement la configuration de l'empreinte.",
     "advancedWarning": "Avertissement : Ne modifiez ces paramètres que si vous savez ce que vous faites. Des valeurs incorrectes peuvent casser des sites web, vous faire détecter et provoquer des bugs difficiles à résoudre.",
@@ -3028,7 +3028,7 @@
     "syncArrangeFailed": "Aucune fenêtre n'a pu être déplacée.",
     "extensionPathInvalid": "Ce chemin n'est pas autorisé : il contient « .. ».",
     "systemProxyUnreachable": "Owl n'a pas pu se connecter via le proxy système {{proxy}}. Corrigez ou désactivez le proxy dans les paramètres réseau de votre système, puis réessayez.",
-    "profileRouteRequired": "Ce profil n'a ni proxy ni VPN. Les lancements sans eux sont bloqués dans Réglages, sous Confidentialité.",
+    "profileRouteRequired": "Ce profil n’a ni proxy ni VPN. Attribuez-en un pour le lancer.",
     "profileRouteUnavailable": "Le proxy ou le VPN de ce profil n'est pas disponible : le lancement a été arrêté pour garder votre adresse IP cachée. Attribuez au profil un proxy ou un VPN qui fonctionne.",
     "wayfernLaunchArgsRequiresPro": "Les arguments de lancement personnalisés nécessitent Pro ou une offre supérieure. Effacez les arguments ou passez à une offre supérieure.",
     "wayfernLaunchArgInvalid": "Utilisez --name ou --name=value pour chaque argument. Les caractères de contrôle ne sont pas autorisés.",
@@ -5955,7 +5955,7 @@
     "discard": "Supprimer",
     "kept": "Profil conservé : {{name}}",
     "launch": "Lancer",
-    "routeRequired": "Les lancements sans proxy ni VPN sont bloqués dans Réglages, sous Confidentialité. Choisissez un proxy ou ajoutez-en un."
+    "routeRequired": "Un profil ne se lance que par un proxy ou un VPN. Choisissez un proxy ou ajoutez-en un."
   },
   "routeDiagnosis": {
     "details": "Détails",

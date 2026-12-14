@@ -1444,35 +1444,32 @@ test("settings sections stay on one row that scrolls, drags, and follows the pag
   });
 });
 
-test("the launch kill switch refuses a profile that would connect directly", async () => {
-  await withApp("motion-kill-switch", async (app) => {
-    await resize(app, 1200, 800);
-    const profile = await createProfile(app, "Direct profile");
-    // The launch receipt lives in the inspector.
-    await waitForSelector(app, inspectTrigger(profile.id));
-    await app.clickSelector(inspectTrigger(profile.id));
-    const settings = await app.invoke("get_app_settings");
-    assert.equal(settings.require_route_for_launch, false);
-    assert.equal(settings.record_traffic_domains, true);
-    assert.equal(settings.trash_retention_days, 30);
+test("a profile with no proxy or VPN never launches, whatever the settings file says", async () => {
+  await withApp(
+    "motion-kill-switch",
+    async (app) => {
+      await resize(app, 1200, 800);
+      const profile = await createProfile(app, "Direct profile");
+      // The launch receipt lives in the inspector.
+      await waitForSelector(app, inspectTrigger(profile.id));
+      await app.clickSelector(inspectTrigger(profile.id));
+      const settings = await app.invoke("get_app_settings");
+      assert.equal(settings.require_route_for_launch, false);
+      assert.equal(settings.record_traffic_domains, true);
+      assert.equal(settings.trash_retention_days, 30);
 
-    await app.invoke("save_app_settings", {
-      settings: { ...settings, require_route_for_launch: true },
-    });
-    const error = await app.invokeError("launch_browser_profile", {
-      profile,
-      url: null,
-    });
-    assert.match(String(error), /PROFILE_ROUTE_REQUIRED/);
-    await waitForSelector(
-      app,
-      `${slot("profile-launch-activity")}[data-stage="failed"]`,
-    );
-
-    await app.invoke("save_app_settings", {
-      settings: { ...settings, require_route_for_launch: false },
-    });
-  });
+      const error = await app.invokeError("launch_browser_profile", {
+        profile,
+        url: null,
+      });
+      assert.match(String(error), /PROFILE_ROUTE_REQUIRED/);
+      await waitForSelector(
+        app,
+        `${slot("profile-launch-activity")}[data-stage="failed"]`,
+      );
+    },
+    { extraEnv: { OWL_ALLOW_DIRECT_LAUNCH: "0" } },
+  );
 });
 
 test("profile notes save through the inspector and real launch failures retain a receipt", async () => {

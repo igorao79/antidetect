@@ -39,8 +39,8 @@ export interface ProxyOutage {
   /** Unix seconds of the first "down" verdict of this outage. */
   since: number;
   /**
-   * The backend cut the session's worker (the "Block launches without a
-   * proxy or VPN" switch): the browser runs on with no route.
+   * The backend cut the session's worker (the kill switch): the browser runs
+   * on with no route.
    */
   cut: boolean;
   /** A cut session the backend reconnects once its proxy answers. */

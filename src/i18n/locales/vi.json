@@ -1637,7 +1637,7 @@
     "cameraCrop": "Cắt (x, y, rộng, cao theo pixel nguồn)",
     "cameraDescription": "Nội dung máy ảnh của hồ sơ hiển thị. Tệp PNG được giữ làm ảnh tĩnh, đoạn Y4M hoặc MJPEG phát lặp. Không có nguồn, máy ảnh trả về khung hình tối và không bao giờ mở máy ảnh thật.",
     "generateRandomDescriptionAuto": "Khi bật, vân tay mới sẽ được tạo mỗi khi khởi chạy trình duyệt. Vân tay tạo ra sẽ được lưu để tham khảo.",
-    "autoLocationDescription": "Tự động cấu hình thông tin vị trí dựa trên cấu hình proxy hoặc kết nối của bạn nếu không có proxy",
+    "autoLocationDescription": "Tự động cấu hình thông tin vị trí theo proxy hoặc VPN mà hồ sơ khởi chạy qua đó",
     "editingDisabledRunning": "Chỉnh sửa vân tay bị tắt vì profile đang chạy. Dừng profile để thực hiện thay đổi.",
     "editingDisabledRandomized": "Chỉnh sửa vân tay bị tắt vì tính năng tạo vân tay ngẫu nhiên đang bật. Tắt tùy chọn ở trên để chỉnh sửa thủ công cấu hình vân tay.",
     "advancedWarning": "Cảnh báo: Chỉ chỉnh sửa các tham số này nếu bạn biết mình đang làm gì. Giá trị không đúng có thể khiến trang web bị lỗi, bị phát hiện, và gây ra lỗi khó gỡ.",
@@ -3007,7 +3007,7 @@
     "syncArrangeFailed": "Không cửa sổ nào được di chuyển.",
     "extensionPathInvalid": "Đường dẫn đó không được phép: nó chứa '..'.",
     "systemProxyUnreachable": "Owl không thể kết nối qua proxy hệ thống {{proxy}}. Hãy sửa hoặc tắt proxy trong cài đặt mạng của hệ thống rồi thử lại.",
-    "profileRouteRequired": "Hồ sơ này không có proxy hoặc VPN. Việc khởi chạy khi không có chúng đang bị chặn trong Cài đặt, mục Quyền riêng tư.",
+    "profileRouteRequired": "Hồ sơ này không có proxy hoặc VPN. Hãy gán một cái để khởi chạy.",
     "profileRouteUnavailable": "Proxy hoặc VPN của hồ sơ này không khả dụng, nên việc khởi chạy đã dừng để giữ địa chỉ IP của bạn được ẩn. Hãy gán cho hồ sơ một proxy hoặc VPN hoạt động được.",
     "wayfernLaunchArgsRequiresPro": "Tham số khởi chạy tùy chỉnh yêu cầu gói Pro trở lên. Xóa các tham số hoặc nâng cấp gói của bạn.",
     "wayfernLaunchArgInvalid": "Dùng --name hoặc --name=value cho mỗi tham số. Không cho phép ký tự điều khiển.",
@@ -5895,7 +5895,7 @@
     "discard": "Xóa bỏ",
     "kept": "Đã giữ hồ sơ: {{name}}",
     "launch": "Khởi chạy",
-    "routeRequired": "Khởi chạy không có proxy hay VPN đang bị chặn trong Cài đặt, mục Quyền riêng tư. Hãy chọn hoặc thêm một proxy."
+    "routeRequired": "Hồ sơ chỉ khởi chạy qua proxy hoặc VPN. Hãy chọn một proxy hoặc thêm mới."
   },
   "routeDiagnosis": {
     "details": "Chi tiết",

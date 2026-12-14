@@ -374,8 +374,9 @@ pub struct AppSettings {
   /// A change from free to paid is what earns the paid-plan welcome.
   #[serde(default)]
   pub cloud_plan_memory: std::collections::HashMap<String, String>,
-  /// Refuse every launch that would reach the internet without a proxy or
-  /// VPN: a profile with no route, and one whose proxy or VPN is gone.
+  /// Upstream's switch for refusing launches without a proxy or VPN. The fork
+  /// refuses them always (`launch_gate::route_required`) and reads neither this
+  /// nor `ask_route_for_launch`; both stay so upstream merges stay small.
   #[serde(default)]
   pub require_route_for_launch: bool,
   /// Ask before a launch with no proxy or VPN. `require_route_for_launch`

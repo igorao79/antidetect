@@ -1,6 +1,5 @@
 "use client";
 
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LuTimer, LuTriangleAlert } from "react-icons/lu";
@@ -17,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { ROUTE_OPTIONAL } from "@/lib/cloud-only-pages";
 import type { StoredProxy } from "@/types";
 
 /** The proxy the last quick profile used, so the next one is two clicks. */
@@ -61,7 +61,6 @@ export function QuickProfileDialog({
 }: QuickProfileDialogProps) {
   const { t } = useTranslation();
   const [proxyId, setProxyId] = useState<string | null>(null);
-  const [routeRequired, setRouteRequired] = useState(false);
   const [isProxyFormOpen, setIsProxyFormOpen] = useState(false);
   const [isGeneratorOpen, setIsGeneratorOpen] = useState(false);
 
@@ -78,16 +77,9 @@ export function QuickProfileDialog({
         ? last
         : null,
     );
-    void invoke<{ require_route_for_launch?: boolean }>("get_app_settings")
-      .then((settings) => {
-        setRouteRequired(Boolean(settings.require_route_for_launch));
-      })
-      .catch(() => {
-        setRouteRequired(false);
-      });
   }, [isOpen]);
 
-  const blocked = routeRequired && proxyId === null;
+  const blocked = !ROUTE_OPTIONAL && proxyId === null;
 
   const start = async () => {
     if (blocked || starting) return;

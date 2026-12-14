@@ -178,11 +178,11 @@ fn gate_disabled() -> bool {
     .unwrap_or(false)
 }
 
-/// The kill switch. With "Block launches without a proxy or VPN" on, a launch
-/// that would reach the internet from the machine's own address is refused:
-/// a profile with no route, and a profile whose proxy or VPN is gone or gave
-/// no endpoint. The fingerprint gate below would let the second kind through
-/// whenever the real location happens to match the fingerprint.
+/// The kill switch, always on in the fork: a launch that would reach the
+/// internet from the machine's own address is refused: a profile with no route,
+/// and a profile whose proxy or VPN is gone or gave no endpoint. The
+/// fingerprint gate below would let the second kind through whenever the real
+/// location happens to match the fingerprint.
 pub fn enforce_route_required(profile: &BrowserProfile, has_upstream: bool) -> Result<(), String> {
   let declares_route = profile.proxy_id.is_some() || profile.vpn_id.is_some();
   route_verdict(declares_route, has_upstream, route_required())
@@ -200,23 +200,29 @@ fn route_verdict(declares_route: bool, has_upstream: bool, required: bool) -> Re
 }
 
 pub(crate) fn route_required() -> bool {
-  crate::settings_manager::SettingsManager::instance()
-    .load_settings()
-    .map(|s| s.require_route_for_launch)
-    .unwrap_or(false)
+  let asked = std::env::var(ALLOW_DIRECT_LAUNCH_ENV).ok();
+  !direct_launch_allowed(cfg!(debug_assertions), asked.as_deref())
+}
+
+/// The E2E harness and `scripts/scenarios` drive browsers that have no proxy.
+/// Only a debug build listens: a release build has no way to launch direct.
+const ALLOW_DIRECT_LAUNCH_ENV: &str = "OWL_ALLOW_DIRECT_LAUNCH";
+
+fn direct_launch_allowed(debug_build: bool, asked: Option<&str>) -> bool {
+  debug_build && asked == Some("1")
 }
 
 /// Check the route a profile actually declares before the browser exists. A
-/// configured proxy or VPN is always probed: a dead route must fail the launch
-/// even when the kill switch is off. The kill switch additionally makes a
-/// profile with *no* route block.
+/// configured proxy or VPN is always probed: a dead route must fail the launch.
+/// A profile with no route has nothing to probe; `enforce_route_required`
+/// refuses it.
 ///
 /// A route no probe can judge (cloud-derived, dynamic, a non-reqwest type,
 /// Hysteria2, an unreadable VPN config) passes, because refusing what cannot
 /// be measured would block working profiles. The advisory pre-launch check
 /// still warns about those.
 pub async fn enforce_route_reachable(profile: &BrowserProfile) -> Result<(), String> {
-  if !live_route_check_needed(profile, route_required()) {
+  if !live_route_check_needed(profile) {
     return Ok(());
   }
   let unreachable =
@@ -225,8 +231,8 @@ pub async fn enforce_route_reachable(profile: &BrowserProfile) -> Result<(), Str
   route_reachable_verdict(profile, unreachable)
 }
 
-fn live_route_check_needed(profile: &BrowserProfile, required: bool) -> bool {
-  required || profile.proxy_id.is_some() || profile.vpn_id.is_some()
+fn live_route_check_needed(profile: &BrowserProfile) -> bool {
+  profile.proxy_id.is_some() || profile.vpn_id.is_some()
 }
 
 /// Apply a live check's answer. Separate from the probe so the coded refusal
@@ -259,7 +265,7 @@ fn route_missing(profile: &BrowserProfile) -> bool {
   !declares_route
     && crate::settings_manager::SettingsManager::instance()
       .load_settings()
-      .is_ok_and(|s| s.ask_route_for_launch && !s.require_route_for_launch)
+      .is_ok_and(|s| s.ask_route_for_launch && !route_required())
 }
 
 fn extension_warning_disabled() -> bool {
@@ -622,7 +628,27 @@ mod tests {
   use super::*;
 
   #[test]
-  fn with_the_kill_switch_off_every_launch_passes() {
+  fn a_release_build_never_launches_direct() {
+    assert!(!direct_launch_allowed(false, Some("1")));
+    assert!(!direct_launch_allowed(false, None));
+  }
+
+  #[test]
+  fn a_debug_build_launches_direct_only_when_asked() {
+    assert!(direct_launch_allowed(true, Some("1")));
+    assert!(!direct_launch_allowed(true, Some("0")));
+    assert!(!direct_launch_allowed(true, None));
+  }
+
+  #[test]
+  fn a_profile_with_no_route_is_refused_on_a_fresh_install() {
+    let profile = profile_with(r#"{"timezone":"Europe/Berlin"}"#);
+    let error = enforce_route_required(&profile, false).unwrap_err();
+    assert!(error.contains("PROFILE_ROUTE_REQUIRED"), "{error}");
+  }
+
+  #[test]
+  fn a_direct_launch_passes_only_without_the_kill_switch() {
     assert!(route_verdict(false, false, false).is_ok());
     assert!(route_verdict(true, false, false).is_ok());
   }
@@ -667,12 +693,11 @@ mod tests {
   }
 
   #[test]
-  fn a_configured_route_is_checked_without_the_kill_switch() {
+  fn only_a_configured_route_is_probed() {
     let mut profile = profile_with(r#"{"timezone":"Europe/Berlin"}"#);
-    assert!(!live_route_check_needed(&profile, false));
+    assert!(!live_route_check_needed(&profile));
     profile.proxy_id = Some("p-1".to_string());
-    assert!(live_route_check_needed(&profile, false));
-    assert!(live_route_check_needed(&profile, true));
+    assert!(live_route_check_needed(&profile));
   }
 
   #[test]

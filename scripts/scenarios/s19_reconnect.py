@@ -1,8 +1,8 @@
 """A session the kill switch cut comes back by itself once its proxy answers
 from the same place, and stays cut when the proxy comes back from elsewhere.
 
-Needs the dev app with "Block launches without a proxy or VPN" on
-(`require_route_for_launch` in its app_settings.json). The moved-exit half
+Needs the dev app started without OWL_ALLOW_DIRECT_LAUNCH, so the kill switch
+is on. The moved-exit half
 needs SCN_REMOTE_PROXY (an http://user:pass@host:port proxy whose exit is in
 another country than this machine); without it that half is skipped.
 """

@@ -1650,7 +1650,7 @@
     "cameraCrop": "Recorte (x, y, ancho, alto en píxeles del origen)",
     "cameraDescription": "Lo que muestra la cámara del perfil. Un PNG se mantiene como imagen fija; un clip Y4M o MJPEG se reproduce en bucle. Sin origen, la cámara entrega fotogramas oscuros y nunca abre la real.",
     "generateRandomDescriptionAuto": "Cuando está activado, se generará una nueva huella digital cada vez que se inicie el navegador. La huella digital generada se guarda como referencia.",
-    "autoLocationDescription": "Configurar automáticamente la información de ubicación basándose en la configuración del proxy o en su conexión si no se proporciona un proxy",
+    "autoLocationDescription": "Configurar automáticamente la ubicación según el proxy o la VPN con que se inicia el perfil",
     "editingDisabledRunning": "La edición de huellas digitales está desactivada porque el perfil se está ejecutando actualmente. Detenga el perfil para realizar cambios.",
     "editingDisabledRandomized": "La edición de huellas digitales está desactivada porque la generación aleatoria de huellas digitales está activada. Desactive la opción anterior para editar manualmente la configuración de la huella digital.",
     "advancedWarning": "Advertencia: Solo edite estos parámetros si sabe lo que está haciendo. Los valores incorrectos pueden romper sitios web, hacer que lo detecten y provocar errores difíciles de depurar.",
@@ -3028,7 +3028,7 @@
     "syncArrangeFailed": "No se pudo mover ninguna ventana.",
     "extensionPathInvalid": "Esa ruta no está permitida: contiene '..'.",
     "systemProxyUnreachable": "Owl no pudo conectarse a través del proxy del sistema {{proxy}}. Corrige o desactiva el proxy en la configuración de red del sistema e inténtalo de nuevo.",
-    "profileRouteRequired": "Este perfil no tiene proxy ni VPN. Los inicios sin ellos están bloqueados en Ajustes, en Privacidad.",
+    "profileRouteRequired": "Este perfil no tiene proxy ni VPN. Asígnale uno para iniciarlo.",
     "profileRouteUnavailable": "El proxy o la VPN de este perfil no está disponible, así que el inicio se detuvo para mantener oculta tu dirección IP. Asigna al perfil un proxy o una VPN que funcione.",
     "wayfernLaunchArgsRequiresPro": "Los argumentos de inicio personalizados requieren Pro o un plan superior. Borra los argumentos o mejora tu plan.",
     "wayfernLaunchArgInvalid": "Usa --name o --name=value para cada argumento. No se permiten caracteres de control.",
@@ -5955,7 +5955,7 @@
     "discard": "Descartar",
     "kept": "Perfil conservado: {{name}}",
     "launch": "Iniciar",
-    "routeRequired": "Los inicios sin proxy ni VPN están bloqueados en Ajustes, en Privacidad. Elige un proxy o añade uno."
+    "routeRequired": "Un perfil solo se inicia a través de un proxy o una VPN. Elige un proxy o añade uno."
   },
   "routeDiagnosis": {
     "details": "Detalles",

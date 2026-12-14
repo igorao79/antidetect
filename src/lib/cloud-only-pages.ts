@@ -17,6 +17,14 @@ export const DONUT_CLOUD = false;
 export const WAYFERN = false;
 
 /**
+ * A profile launches only through a proxy or VPN, with no setting to allow
+ * otherwise (the backend's `launch_gate::route_required`). Off, the interface
+ * has no "Block launches without a proxy or VPN" or "Ask before a launch"
+ * switch and no tip about them. The upstream code stays for merges.
+ */
+export const ROUTE_OPTIONAL = false;
+
+/**
  * Destinations that only work against Donut's cloud: the cloud Cookie Bot,
  * the remote-control agent console and the account page. They are left out of
  * the rail, the shortcuts and the command palette. The local counterpart of

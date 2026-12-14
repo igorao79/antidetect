@@ -100,6 +100,9 @@ async function waitFor(app, callback, description, timeoutMs = 45_000) {
   return app.waitFor(callback, { description, timeoutMs, intervalMs: 250 });
 }
 
+/** A session whose launches stop at the route check, as a release build's do. */
+const ROUTE_REQUIRED = { extraEnv: { OWL_ALLOW_DIRECT_LAUNCH: "0" } };
+
 test("remote profile changes return after a long outage without another app restart", async () => {
   assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
   const app = appFromEnvironment("sync-remote-return");
@@ -1368,20 +1371,13 @@ function backendCode(error) {
 
 test("one device at a time runs a synced profile: a second launch is refused, take over moves it, expiry frees it", async () => {
   assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
-  const deviceA = appFromEnvironment("sync-lease-a");
-  const deviceB = appFromEnvironment("sync-lease-b");
+  const deviceA = appFromEnvironment("sync-lease-a", ROUTE_REQUIRED);
+  const deviceB = appFromEnvironment("sync-lease-b", ROUTE_REQUIRED);
   try {
     await Promise.all([deviceA.start(), deviceB.start()]);
     await Promise.all([configureSync(deviceA), configureSync(deviceB)]);
     // Every launch below stops at the route check, past the lease, so no
     // browser is needed: PROFILE_ROUTE_REQUIRED means the lease was granted.
-    for (const app of [deviceA, deviceB]) {
-      const settings = await app.invoke("get_app_settings");
-      await app.invoke("save_app_settings", {
-        settings: { ...settings, require_route_for_launch: true },
-      });
-    }
-
     const profile = await createProfile(deviceB, "Leased Profile");
     const profileData = path.join(
       deviceB.dataRoot,
@@ -1522,15 +1518,10 @@ function readCookie(file) {
 test("a launch takes the newest cookie jar another device uploaded before the browser starts", async () => {
   assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
   const deviceA = appFromEnvironment("sync-pull-a");
-  const deviceB = appFromEnvironment("sync-pull-b");
+  const deviceB = appFromEnvironment("sync-pull-b", ROUTE_REQUIRED);
   try {
     await Promise.all([deviceA.start(), deviceB.start()]);
     await Promise.all([configureSync(deviceA), configureSync(deviceB)]);
-    const settings = await deviceB.invoke("get_app_settings");
-    await deviceB.invoke("save_app_settings", {
-      settings: { ...settings, require_route_for_launch: true },
-    });
-
     const profile = await createProfile(deviceA, "Pulled Profile");
     const jar = (app) =>
       path.join(
@@ -1607,7 +1598,7 @@ test("a launch takes the newest cookie jar another device uploaded before the br
 
 test("a proxy set while the profile syncs stays set, and the launch that waits for that sync uses it", async () => {
   assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
-  const app = appFromEnvironment("sync-edit-during-sync");
+  const app = appFromEnvironment("sync-edit-during-sync", ROUTE_REQUIRED);
   let holdKey = null;
   const held = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -1656,11 +1647,6 @@ test("a proxy set while the profile syncs stays set, and the launch that waits f
       syncToken,
     });
     await app.invoke("restart_sync_service");
-    const settings = await app.invoke("get_app_settings");
-    await app.invoke("save_app_settings", {
-      settings: { ...settings, require_route_for_launch: true },
-    });
-
     const profile = await createProfile(app, "Edited While Syncing");
     const data = path.join(
       app.dataRoot,

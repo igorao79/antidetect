@@ -1637,7 +1637,7 @@
     "cameraCrop": "Crop (x, y, width, height in source pixels)",
     "cameraDescription": "What the profile's camera shows. A PNG is held as a still, a Y4M or MJPEG clip plays on a loop. With no source the camera serves dark frames and never opens the real one.",
     "generateRandomDescriptionAuto": "When enabled, a new fingerprint will be generated each time the browser is launched. The generated fingerprint is saved for reference.",
-    "autoLocationDescription": "Automatically configure location information based on proxy configuration or your connection if no proxy provided",
+    "autoLocationDescription": "Automatically configure location information from the proxy or VPN the profile launches through",
     "editingDisabledRunning": "Fingerprint editing is disabled because the profile is currently running. Stop the profile to make changes.",
     "editingDisabledRandomized": "Fingerprint editing is disabled because random fingerprint generation is enabled. Disable the option above to manually edit the fingerprint configuration.",
     "advancedWarning": "Warning: Only edit these parameters if you know what you're doing. Incorrect values may break websites, make them detect you, and lead to hard-to-debug bugs.",
@@ -3007,7 +3007,7 @@
     "syncArrangeFailed": "No window could be moved.",
     "extensionPathInvalid": "That path is not allowed: it contains '..'.",
     "systemProxyUnreachable": "Owl could not connect through the system proxy {{proxy}}. Fix or turn off the proxy in your system network settings, then try again.",
-    "profileRouteRequired": "This profile has no proxy or VPN. Launches without one are blocked in Settings, under Privacy.",
+    "profileRouteRequired": "This profile has no proxy or VPN. Assign one to launch it.",
     "profileRouteUnavailable": "The proxy or VPN of this profile is not available, so the launch was stopped to keep your IP address hidden. Assign a working proxy or VPN to the profile.",
     "wayfernLaunchArgsRequiresPro": "Custom launch arguments require Pro or a higher plan. Clear the arguments or upgrade your plan.",
     "wayfernLaunchArgInvalid": "Use --name or --name=value for each argument. Control characters are not permitted.",
@@ -5895,7 +5895,7 @@
     "discard": "Discard",
     "kept": "Profile kept: {{name}}",
     "launch": "Launch",
-    "routeRequired": "Launches without a proxy or VPN are blocked in Settings, under Privacy. Pick a proxy or add one."
+    "routeRequired": "A profile launches only through a proxy or VPN. Pick a proxy or add one."
   },
   "routeDiagnosis": {
     "details": "Details",

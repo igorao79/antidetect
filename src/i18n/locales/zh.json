@@ -1637,7 +1637,7 @@
     "cameraCrop": "裁剪（源像素的 x、y、宽、高）",
     "cameraDescription": "配置文件的摄像头所显示的内容。PNG 作为静止画面保持，Y4M 或 MJPEG 片段循环播放。没有来源时，摄像头输出黑帧，绝不会打开真实摄像头。",
     "generateRandomDescriptionAuto": "启用后，每次启动浏览器时将生成新的指纹。生成的指纹会保存以供参考。",
-    "autoLocationDescription": "根据代理配置或您的连接（未提供代理时）自动配置位置信息",
+    "autoLocationDescription": "根据启动配置文件所用的代理或 VPN 自动配置位置信息",
     "editingDisabledRunning": "指纹编辑已禁用，因为配置文件正在运行中。停止配置文件后才能进行更改。",
     "editingDisabledRandomized": "指纹编辑已禁用，因为已启用随机指纹生成。禁用上方选项后才能手动编辑指纹配置。",
     "advancedWarning": "警告：仅在了解自己操作的情况下编辑这些参数。错误的值可能导致网站无法正常工作、被检测到，并引发难以调试的问题。",
@@ -3007,7 +3007,7 @@
     "syncArrangeFailed": "没有窗口被移动。",
     "extensionPathInvalid": "该路径不允许使用：它包含“..”。",
     "systemProxyUnreachable": "Owl 无法通过系统代理 {{proxy}} 连接。请在系统网络设置中修正或关闭该代理，然后重试。",
-    "profileRouteRequired": "此配置文件没有代理或 VPN。设置的“隐私”中已阻止在没有它们的情况下启动。",
+    "profileRouteRequired": "此配置文件没有代理或 VPN。请指定一个后再启动。",
     "profileRouteUnavailable": "此配置文件的代理或 VPN 不可用，为隐藏您的 IP 地址已停止启动。为该配置文件分配可用的代理或 VPN。",
     "wayfernLaunchArgsRequiresPro": "自定义启动参数需要 Pro 或更高套餐。清除参数或升级套餐。",
     "wayfernLaunchArgInvalid": "每个参数使用 --name 或 --name=value 格式。不允许使用控制字符。",
@@ -5895,7 +5895,7 @@
     "discard": "丢弃",
     "kept": "已保留配置文件:{{name}}",
     "launch": "启动",
-    "routeRequired": "设置的“隐私”中禁止在没有代理或 VPN 的情况下启动。请选择或添加一个代理。"
+    "routeRequired": "配置文件只能通过代理或 VPN 启动。请选择或添加一个代理。"
   },
   "routeDiagnosis": {
     "details": "详情",

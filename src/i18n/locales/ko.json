@@ -1637,7 +1637,7 @@
     "cameraCrop": "자르기 (원본 픽셀 기준 x, y, 너비, 높이)",
     "cameraDescription": "프로필의 카메라가 보여 주는 내용입니다. PNG는 정지 화면으로 유지되고 Y4M 또는 MJPEG 클립은 반복 재생됩니다. 소스가 없으면 카메라는 어두운 프레임을 제공하며 실제 카메라를 열지 않습니다.",
     "generateRandomDescriptionAuto": "활성화하면 브라우저가 실행될 때마다 새 핑거프린트가 생성됩니다. 생성된 핑거프린트는 참조용으로 저장됩니다.",
-    "autoLocationDescription": "프록시 구성을 기반으로 위치 정보를 자동으로 구성하거나 프록시가 제공되지 않은 경우 연결을 기반으로 합니다",
+    "autoLocationDescription": "프로필을 실행할 때 사용하는 프록시나 VPN을 기준으로 위치 정보를 자동으로 구성합니다",
     "editingDisabledRunning": "프로필이 현재 실행 중이므로 핑거프린트 편집을 사용할 수 없습니다. 변경하려면 프로필을 중지하세요.",
     "editingDisabledRandomized": "무작위 핑거프린트 생성이 활성화되어 있으므로 핑거프린트 편집을 사용할 수 없습니다. 위의 옵션을 비활성화하여 핑거프린트 구성을 수동으로 편집하세요.",
     "advancedWarning": "경고: 이 매개변수가 무엇인지 알고 있는 경우에만 편집하세요. 잘못된 값은 웹사이트를 중단시키고, 사용자를 감지하며, 디버그하기 어려운 버그를 일으킬 수 있습니다.",
@@ -3007,7 +3007,7 @@
     "syncArrangeFailed": "옮겨진 창이 없습니다.",
     "extensionPathInvalid": "그 경로는 사용할 수 없습니다. '..'이 포함되어 있습니다.",
     "systemProxyUnreachable": "시스템 프록시 {{proxy}}를 통해 연결하지 못했습니다. 시스템 네트워크 설정에서 프록시를 수정하거나 끈 다음 다시 시도하세요.",
-    "profileRouteRequired": "이 프로필에는 프록시나 VPN이 없습니다. 설정의 개인정보 보호에서 이 경우의 실행이 차단되어 있습니다.",
+    "profileRouteRequired": "이 프로필에는 프록시나 VPN이 없습니다. 실행하려면 하나를 지정하세요.",
     "profileRouteUnavailable": "이 프로필의 프록시나 VPN을 사용할 수 없어 IP 주소를 숨기기 위해 실행을 중단했습니다. 작동하는 프록시나 VPN을 프로필에 지정하세요.",
     "wayfernLaunchArgsRequiresPro": "사용자 지정 실행 인수에는 Pro 이상의 요금제가 필요합니다. 인수를 지우거나 요금제를 업그레이드하세요.",
     "wayfernLaunchArgInvalid": "각 인수에 --name 또는 --name=value를 사용하세요. 제어 문자는 허용되지 않습니다.",
@@ -5895,7 +5895,7 @@
     "discard": "삭제",
     "kept": "프로필을 보관했습니다: {{name}}",
     "launch": "실행",
-    "routeRequired": "프록시나 VPN 없는 실행은 설정의 개인정보 보호에서 차단되어 있습니다. 프록시를 선택하거나 추가하세요."
+    "routeRequired": "프로필은 프록시나 VPN을 통해서만 실행됩니다. 프록시를 선택하거나 추가하세요."
   },
   "routeDiagnosis": {
     "details": "자세히",

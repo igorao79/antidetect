@@ -657,16 +657,15 @@ async function startSyncInfrastructure(runRoot, options, records) {
   records.push(s3);
   await waitForPort(s3Port, 30_000, s3);
 
+  // The fork keeps the NestJS server; upstream rewrote its own in Rust.
   const syncRoot = path.join(projectRoot, "donut-sync");
-  run("cargo", ["build", "--locked"], syncRoot);
-  const syncBinary = path.join(
-    syncRoot,
-    "target",
-    "debug",
-    `donut-sync${executableSuffix}`,
-  );
+  // `nest build` is incremental: with a stale build info it emits nothing,
+  // though it has just emptied `dist`.
+  await rm(path.join(syncRoot, "tsconfig.build.tsbuildinfo"), { force: true });
+  run("pnpm", ["build"], syncRoot);
+  const syncMain = path.join(syncRoot, "dist", "main.js");
   // Started outside the project, so no developer .env reaches it.
-  const sync = startProcess("donut-sync", syncBinary, [], {
+  const sync = startProcess("donut-sync", process.execPath, [syncMain], {
     cwd: runRoot,
     runRoot,
     verbose: options.verbose,
@@ -674,6 +673,8 @@ async function startSyncInfrastructure(runRoot, options, records) {
       ...process.env,
       PORT: String(syncPort),
       SYNC_TOKEN: syncToken,
+      DATA_DIR: path.join(runRoot, "sync-data"),
+      STORAGE: "s3",
       S3_ENDPOINT: `http://127.0.0.1:${s3Port}`,
       S3_REGION: "us-east-1",
       S3_ACCESS_KEY_ID: "minioadmin",

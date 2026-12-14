@@ -1637,7 +1637,7 @@
     "cameraCrop": "Zuschnitt (x, y, Breite, Höhe in Quellpixeln)",
     "cameraDescription": "Was die Kamera des Profils zeigt. Ein PNG wird als Standbild gezeigt, ein Y4M- oder MJPEG-Clip läuft in Schleife. Ohne Quelle liefert die Kamera dunkle Bilder und öffnet nie die echte Kamera.",
     "generateRandomDescriptionAuto": "Wenn aktiviert, wird bei jedem Browserstart ein neuer Fingerprint erzeugt. Der erzeugte Fingerprint wird zur Nachverfolgung gespeichert.",
-    "autoLocationDescription": "Standortinformationen automatisch anhand der Proxy-Konfiguration oder, ohne Proxy, anhand Ihrer Verbindung konfigurieren",
+    "autoLocationDescription": "Standortinformationen automatisch anhand des Proxys oder VPN konfigurieren, über den das Profil startet",
     "editingDisabledRunning": "Die Bearbeitung des Fingerprints ist deaktiviert, da das Profil gerade läuft. Stoppen Sie das Profil, um Änderungen vorzunehmen.",
     "editingDisabledRandomized": "Die Bearbeitung des Fingerprints ist deaktiviert, da die zufällige Fingerprint-Erzeugung aktiv ist. Deaktivieren Sie die Option oben, um die Fingerprint-Konfiguration manuell zu bearbeiten.",
     "advancedWarning": "Warnung: Bearbeiten Sie diese Parameter nur, wenn Sie wissen, was Sie tun. Falsche Werte können Websites beschädigen, zu Ihrer Erkennung führen und schwer auffindbare Fehler verursachen.",
@@ -3007,7 +3007,7 @@
     "syncArrangeFailed": "Es konnte kein Fenster verschoben werden.",
     "extensionPathInvalid": "Dieser Pfad ist nicht erlaubt: Er enthält „..“.",
     "systemProxyUnreachable": "Owl konnte keine Verbindung über den System-Proxy {{proxy}} herstellen. Korrigieren oder deaktivieren Sie den Proxy in den Netzwerkeinstellungen Ihres Systems und versuchen Sie es erneut.",
-    "profileRouteRequired": "Dieses Profil hat keinen Proxy und kein VPN. Starts ohne diese sind unter Einstellungen > Datenschutz blockiert.",
+    "profileRouteRequired": "Dieses Profil hat weder Proxy noch VPN. Weisen Sie eines zu, um es zu starten.",
     "profileRouteUnavailable": "Der Proxy oder das VPN dieses Profils ist nicht verfügbar. Der Start wurde gestoppt, damit Ihre IP-Adresse verborgen bleibt. Weisen Sie dem Profil einen funktionierenden Proxy oder ein VPN zu.",
     "wayfernLaunchArgsRequiresPro": "Eigene Startargumente erfordern Pro oder einen höheren Tarif. Entferne die Argumente oder wechsle deinen Tarif.",
     "wayfernLaunchArgInvalid": "Verwende --name oder --name=value für jedes Argument. Steuerzeichen sind nicht zulässig.",
@@ -5898,7 +5898,7 @@
     "discard": "Verwerfen",
     "kept": "Profil behalten: {{name}}",
     "launch": "Starten",
-    "routeRequired": "Starts ohne Proxy oder VPN sind in den Einstellungen unter Datenschutz gesperrt. Wähle einen Proxy oder füge einen hinzu."
+    "routeRequired": "Ein Profil startet nur über einen Proxy oder ein VPN. Wählen Sie einen Proxy oder fügen Sie einen hinzu."
   },
   "routeDiagnosis": {
     "details": "Details",

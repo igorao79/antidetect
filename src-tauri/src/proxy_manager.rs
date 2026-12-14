@@ -3829,10 +3829,11 @@ enum RouteDownAction {
   Recovered,
 }
 
-/// Only the kill switch ("Block launches without a proxy or VPN") cuts a live
-/// session whose route went Down. Without it a flaky or rotating proxy keeps
-/// its worker, the browser keeps working once the route answers again, and the
-/// `proxy-health-changed` event alone tells the person.
+/// Only the kill switch cuts a live session whose route went Down, and it is
+/// always on in the fork (`launch_gate::route_required`). Where a debug build
+/// is run with it off, a flaky or rotating proxy keeps its worker, the browser
+/// keeps working once the route answers again, and the `proxy-health-changed`
+/// event alone tells the person.
 fn route_down_action(down: bool, kill_switch: bool) -> RouteDownAction {
   match (down, kill_switch) {
     (false, _) => RouteDownAction::Recovered,
