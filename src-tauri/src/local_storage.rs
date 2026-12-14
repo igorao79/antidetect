@@ -381,7 +381,7 @@ pub fn export_storage_state(profile_id: &str, include_cookies: bool) -> Result<S
   let origins = read(profile_id)?;
   let cookies: Vec<serde_json::Value> = if include_cookies {
     crate::cookie_manager::CookieManager::read_cookies(profile_id)
-      .map_err(|e| crate::backend_error_with_detail("COOKIE_DB_UNAVAILABLE", e))?
+      .map_err(|e| crate::coded_failure("COOKIE_DB_UNAVAILABLE", e))?
       .domains
       .iter()
       .flat_map(|domain| domain.cookies.iter().map(playwright_cookie))

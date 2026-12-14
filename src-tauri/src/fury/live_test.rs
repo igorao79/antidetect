@@ -6,6 +6,9 @@
 
 use super::config::{launch_config, ExitPlace, FuryConfig};
 use super::process::{self, LaunchRequest};
+use crate::cookie_manager::{CookieManager, CookieWriteMode, UnifiedCookie};
+use crate::profile::manager::ProfileManager;
+use crate::profile::BrowserProfile;
 use futures_util::{SinkExt, StreamExt};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -66,13 +69,9 @@ async fn page_socket(
   panic!("Fury's DevTools endpoint never listed a page");
 }
 
-async fn probe(port: u16) -> serde_json::Value {
+async fn cdp(port: u16, method: &str, params: serde_json::Value) -> serde_json::Value {
   let mut socket = page_socket(port).await;
-  let call = serde_json::json!({
-    "id": 1,
-    "method": "Runtime.evaluate",
-    "params": { "expression": PROBE, "returnByValue": true },
-  });
+  let call = serde_json::json!({ "id": 1, "method": method, "params": params });
   socket
     .send(tokio_tungstenite::tungstenite::Message::text(
       call.to_string(),
@@ -85,16 +84,24 @@ async fn probe(port: u16) -> serde_json::Value {
       continue;
     };
     if reply["id"] == 1 {
-      let text = reply["result"]["result"]["value"]
-        .as_str()
-        .unwrap_or_else(|| panic!("probe failed: {reply}"));
-      return serde_json::from_str(text).unwrap();
+      assert!(reply["error"].is_null(), "{method} failed: {reply}");
+      return reply["result"].clone();
     }
   }
-  panic!("the page socket closed before the probe answered");
+  panic!("the page socket closed before {method} answered");
 }
 
-async fn run_once(config: &FuryConfig, profile_path: &str, place: &ExitPlace) -> serde_json::Value {
+async fn probe(port: u16) -> serde_json::Value {
+  let params = serde_json::json!({ "expression": PROBE, "returnByValue": true });
+  let result = cdp(port, "Runtime.evaluate", params).await;
+  let text = result["result"]["value"]
+    .as_str()
+    .unwrap_or_else(|| panic!("probe failed: {result}"));
+  serde_json::from_str(text).unwrap()
+}
+
+/// A running headless core and its DevTools port.
+async fn start(config: &FuryConfig, profile_path: &str, place: &ExitPlace) -> (u16, u32) {
   let executable = executable().unwrap();
   let version = super::browser::core_version(&executable).expect("core version");
   let launch = launch_config(config, place, &version).expect("launch config");
@@ -119,24 +126,137 @@ async fn run_once(config: &FuryConfig, profile_path: &str, place: &ExitPlace) ->
   })
   .await
   .expect("launch");
+  (port, running.pid)
+}
 
-  let seen = probe(port).await;
-  assert_eq!(
-    process::find_by_profile(profile_path).map(|found| found.pid),
-    Some(running.pid),
-    "the running core is found again by its profile folder"
-  );
-
+async fn stop(port: u16, profile_path: &str) {
   process::close_gracefully(port)
     .await
     .expect("Browser.close");
   for _ in 0..40 {
     if process::find_by_profile(profile_path).is_none() {
-      return seen;
+      return;
     }
     tokio::time::sleep(Duration::from_millis(250)).await;
   }
   panic!("Fury did not exit after Browser.close");
+}
+
+async fn run_once(config: &FuryConfig, profile_path: &str, place: &ExitPlace) -> serde_json::Value {
+  let (port, pid) = start(config, profile_path, place).await;
+  let seen = probe(port).await;
+  assert_eq!(
+    process::find_by_profile(profile_path).map(|found| found.pid),
+    Some(pid),
+    "the running core is found again by its profile folder"
+  );
+  stop(port, profile_path).await;
+  seen
+}
+
+const COOKIE_HOST: &str = ".example.test";
+
+/// The browser's own view of its cookies, as `name=value`.
+async fn browser_cookies(port: u16) -> Vec<String> {
+  let result = cdp(port, "Network.getAllCookies", serde_json::json!({})).await;
+  let mut cookies: Vec<String> = result["cookies"]
+    .as_array()
+    .expect("cookies")
+    .iter()
+    .map(|c| {
+      format!(
+        "{}={}",
+        c["name"].as_str().unwrap(),
+        c["value"].as_str().unwrap()
+      )
+    })
+    .collect();
+  cookies.sort();
+  cookies
+}
+
+fn owl_cookies(profile_id: &str) -> Vec<String> {
+  let mut cookies: Vec<String> = CookieManager::read_cookies(profile_id)
+    .expect("read cookies")
+    .domains
+    .into_iter()
+    .flat_map(|domain| domain.cookies)
+    .map(|c| format!("{}={}", c.name, c.value))
+    .collect();
+  cookies.sort();
+  cookies
+}
+
+fn owl_writes(db_path: &std::path::Path, name: &str, value: &str) {
+  let cookie = UnifiedCookie {
+    name: name.to_string(),
+    value: value.to_string(),
+    domain: COOKIE_HOST.to_string(),
+    path: "/".to_string(),
+    expires: 2_000_000_000,
+    is_secure: true,
+    is_http_only: true,
+    same_site: 0,
+    creation_time: 1_700_000_000,
+    last_accessed: 1_700_000_000,
+  };
+  CookieManager::write_chrome_cookies(db_path, &[cookie], CookieWriteMode::Merge).expect("write");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+#[ignore = "needs a Fury core: set OWL_FURY_CORE"]
+async fn a_core_and_owl_read_the_cookies_each_other_wrote() {
+  // Owl opens what Fury sealed on macOS only.
+  if !cfg!(target_os = "macos") {
+    return;
+  }
+  let Some(_) = executable() else {
+    panic!("set OWL_FURY_CORE");
+  };
+  let data = tempfile::tempdir().unwrap();
+  let _guard = crate::app_dirs::set_test_data_dir(data.path().to_path_buf());
+  let profile = BrowserProfile {
+    id: uuid::Uuid::new_v4(),
+    name: "live cookies".to_string(),
+    browser: "fury".to_string(),
+    ..Default::default()
+  };
+  let manager = ProfileManager::instance();
+  manager.save_profile(&profile).unwrap();
+  let id = profile.id.to_string();
+  let dir = profile.get_profile_data_path(&manager.get_profiles_dir());
+  let path = dir.to_string_lossy().to_string();
+  let db_path = CookieManager::wayfern_cookie_path(&dir);
+  let config = FuryConfig::new_profile();
+  let place = ExitPlace {
+    timezone: Some("Europe/Berlin".to_string()),
+    locale: Some("de-DE".to_string()),
+    coordinates: Some((52.52, 13.40)),
+  };
+
+  // Imported into a profile that never ran, the way Owl creates its store.
+  CookieManager::create_empty_chrome_cookies_db(&db_path).unwrap();
+  owl_writes(&db_path, "imported", "from-owl");
+
+  let (port, _) = start(&config, &path, &place).await;
+  assert_eq!(browser_cookies(port).await, ["imported=from-owl"]);
+  let params = serde_json::json!({
+    "name": "made", "value": "by-fury", "domain": COOKIE_HOST, "path": "/",
+    "secure": true, "httpOnly": true, "expires": 2_000_000_000u64,
+  });
+  cdp(port, "Network.setCookie", params).await;
+  stop(port, &path).await;
+
+  assert_eq!(owl_cookies(&id), ["imported=from-owl", "made=by-fury"]);
+
+  // Over a row the core itself sealed.
+  owl_writes(&db_path, "made", "over-owl");
+
+  let (port, _) = start(&config, &path, &place).await;
+  let seen = browser_cookies(port).await;
+  stop(port, &path).await;
+  assert_eq!(seen, ["imported=from-owl", "made=over-owl"]);
 }
 
 #[tokio::test]

@@ -2824,6 +2824,7 @@
     "droppedFileUnreadable": "Không đọc được tệp đã thả.",
     "droppedFileNotText": "Tệp đã thả không phải tệp văn bản.",
     "cookieDbUnavailable": "Không thể đọc cookie: kho cookie không khả dụng.",
+    "cookieDecryptFailed": "Không thể giải mã giá trị cookie ({{count}}), nên chưa xuất hoặc sao chép gì.",
     "cookieImportBrowserRunning": "Không thể nhập cookie khi trình duyệt đang chạy. Hãy đóng trình duyệt và thử lại.",
     "cookieImportProfileProtected": "Không thể nhập cookie vào hồ sơ được bảo vệ bằng mật khẩu. Hãy gỡ mật khẩu trước.",
     "cookieImportRemoteSession": "Không thể nhập cookie khi một phiên từ xa đang giữ hồ sơ này. Hãy đợi quá trình đồng bộ hoàn tất.",

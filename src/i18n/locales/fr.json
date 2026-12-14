@@ -2845,6 +2845,7 @@
     "droppedFileUnreadable": "Impossible de lire le fichier déposé.",
     "droppedFileNotText": "Le fichier déposé n'est pas un fichier texte.",
     "cookieDbUnavailable": "Impossible de lire les cookies: le magasin de cookies est indisponible.",
+    "cookieDecryptFailed": "Impossible de déchiffrer des valeurs de cookies ({{count}}) : rien n'a été exporté ni copié.",
     "cookieImportBrowserRunning": "Impossible d'importer des cookies pendant que le navigateur est ouvert. Fermez-le et réessayez.",
     "cookieImportProfileProtected": "Impossible d'importer des cookies dans un profil protégé par mot de passe. Retirez d'abord le mot de passe.",
     "cookieImportRemoteSession": "Impossible d'importer des cookies tant qu'une session distante détient ce profil. Attendez la fin de la synchronisation.",

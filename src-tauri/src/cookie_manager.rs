@@ -102,6 +102,23 @@ pub mod chrome_decrypt {
       .find_map(|plaintext| cookie_value(&plaintext, host_key))
   }
 
+  /// Whether `key` opens the record to a value that is not text, told apart
+  /// from a wrong key by the host hash in front of the value.
+  pub fn holds_bytes(encrypted: &[u8], host_key: &str, key: &EncryptionKey) -> bool {
+    let Some((tag, ciphertext)) = encrypted.split_at_checked(3) else {
+      return false;
+    };
+    let Some(primary) = os_crypt::key_for_tag(&key.contents, tag) else {
+      return false;
+    };
+    let expected: [u8; HOST_HASH_LEN] = Sha256::digest(host_key.as_bytes()).into();
+    primary
+      .with_fallbacks()
+      .iter()
+      .filter_map(|candidate| candidate.decrypt(ciphertext))
+      .any(|plaintext| plaintext.starts_with(&expected))
+  }
+
   /// Strip the SHA-256(host_key) integrity prefix if present. Older cookies
   /// (pre-M100) didn't have this prefix, so we fall back to the raw bytes
   /// when the first 32 bytes don't match the expected hash.
@@ -299,6 +316,11 @@ impl CookieManager {
     profile: &BrowserProfile,
     profiles_dir: &Path,
   ) -> Option<chrome_decrypt::EncryptionKey> {
+    // Fury keeps no `os_crypt_key`: on macOS it seals with the mock keychain.
+    if cfg!(target_os = "macos") && profile.browser == "fury" {
+      let password = crate::fury::process::MOCK_KEYCHAIN_PASSWORD.to_vec();
+      return chrome_decrypt::EncryptionKey::from_contents(password);
+    }
     let profile_data_path = profile.get_profile_data_path(profiles_dir);
     chrome_decrypt::get_encryption_key(&profile_data_path)
   }
@@ -413,7 +435,7 @@ impl CookieManager {
   /// `host_key/top_frame_site_key/name/path` unique index. Chromium's cookie
   /// store migration code will upgrade this forward when Wayfern first
   /// launches the profile.
-  fn create_empty_chrome_cookies_db(path: &Path) -> Result<(), String> {
+  pub(crate) fn create_empty_chrome_cookies_db(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
       std::fs::create_dir_all(parent)
         .map_err(|e| format!("Failed to create cookie directory: {e}"))?;
@@ -558,7 +580,10 @@ impl CookieManager {
       )
       .map_err(|e| format!("Failed to prepare statement: {e}"))?;
 
-    let cookies = stmt
+    // `None` is a row whose value no key here opens. A value that opens but
+    // is not text has no place in a `UnifiedCookie` and is left out.
+    let mut not_text = 0;
+    let rows = stmt
       .query_map([], |row| {
         let name: String = row.get(0)?;
         let plaintext_value: String = row.get(1)?;
@@ -570,22 +595,26 @@ impl CookieManager {
         let samesite: i32 = row.get(7)?;
         let creation_utc: i64 = row.get(8)?;
         let last_access_utc: i64 = row.get(9)?;
-        let encrypted_value: Vec<u8> = row.get(10)?;
+        // TEXT in a row Chromium's version 24 migration sealed, else BLOB.
+        let encrypted_value = row.get_ref(10)?.as_bytes()?;
 
         // Use plaintext value if available, otherwise decrypt encrypted_value.
         // Decryption needs the host_key (domain) to verify and strip the
         // SHA-256 integrity prefix Chromium prepends before encryption.
-        let value = if !plaintext_value.is_empty() {
-          plaintext_value
-        } else if !encrypted_value.is_empty() {
-          encryption_key
-            .and_then(|key| chrome_decrypt::decrypt(&encrypted_value, &domain, key))
-            .unwrap_or_default()
+        let value = if !plaintext_value.is_empty() || encrypted_value.is_empty() {
+          Some(plaintext_value)
         } else {
-          String::new()
+          encryption_key.and_then(|key| chrome_decrypt::decrypt(encrypted_value, &domain, key))
         };
 
-        Ok(UnifiedCookie {
+        if value.is_none()
+          && encryption_key
+            .is_some_and(|key| chrome_decrypt::holds_bytes(encrypted_value, &domain, key))
+        {
+          not_text += 1;
+        }
+
+        Ok(value.map(|value| UnifiedCookie {
           name,
           value,
           domain,
@@ -596,11 +625,28 @@ impl CookieManager {
           same_site: samesite,
           creation_time: Self::chrome_time_to_unix(creation_utc),
           last_accessed: Self::chrome_time_to_unix(last_access_utc),
-        })
+        }))
       })
       .map_err(|e| format!("Failed to query cookies: {e}"))?
       .collect::<Result<Vec<_>, _>>()
       .map_err(|e| format!("Failed to collect cookies: {e}"))?;
+
+    // An empty value in its place would be exported and written over a login.
+    let total = rows.len();
+    let cookies: Vec<UnifiedCookie> = rows.into_iter().flatten().collect();
+    let sealed = total - cookies.len() - not_text;
+    if sealed > 0 {
+      return Err(
+        serde_json::json!({
+          "code": "COOKIE_DECRYPT_FAILED",
+          "params": { "count": sealed.to_string() }
+        })
+        .to_string(),
+      );
+    }
+    if not_text > 0 {
+      log::warn!("Cookies left out, value is not text count={not_text}");
+    }
 
     Ok(cookies)
   }
@@ -863,7 +909,7 @@ impl CookieManager {
   /// The whole write runs in one transaction, so a row that fails cannot leave
   /// half a paste applied — the half that would matter is the half holding the
   /// login.
-  fn write_chrome_cookies(
+  pub(crate) fn write_chrome_cookies(
     db_path: &Path,
     cookies: &[UnifiedCookie],
     mode: CookieWriteMode,
@@ -1764,6 +1810,140 @@ mod tests {
 
   fn open(hex: &str, key: &chrome_decrypt::EncryptionKey) -> Option<String> {
     chrome_decrypt::decrypt(&unhex(hex), SYNTHETIC_COOKIE_HOST, key)
+  }
+
+  // Sealed outside this code base with the key of Chromium's mock keychain,
+  // PBKDF2("mock_password", "saltysalt", 1003), which Fury runs with on macOS.
+  const MOCK_KEYCHAIN_HEX: &str = "763130e7e9f564a2f58ef8dfa0b0dfd1b2bdffae02e276eb86576b7de5f2bb1e1c1c65ff004d047bfb4564ccab90fd058a70aa677cd7e11c7cf021ad95f4826c79865f";
+  /// The same key sealing an empty value.
+  const MOCK_KEYCHAIN_EMPTY_HEX: &str = "763130e7e9f564a2f58ef8dfa0b0dfd1b2bdffae02e276eb86576b7de5f2bb1e1c1c65633b750930a9650cea642a31e59c95d9";
+
+  /// A saved profile of `browser` whose cookie store holds these sealed rows,
+  /// as the browser itself would have written them. No `os_crypt_key` file.
+  fn profile_with_sealed_cookies(browser: &str, rows: &[(&str, &str)]) -> BrowserProfile {
+    let profile = BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: "sealed cookies".to_string(),
+      browser: browser.to_string(),
+      ..Default::default()
+    };
+    let manager = ProfileManager::instance();
+    manager.save_profile(&profile).unwrap();
+    let db_path = CookieManager::wayfern_cookie_path(
+      &profile.get_profile_data_path(&manager.get_profiles_dir()),
+    );
+    CookieManager::create_empty_chrome_cookies_db(&db_path).unwrap();
+    let conn = Connection::open(&db_path).unwrap();
+    for (name, hex) in rows {
+      conn
+        .execute(
+          "INSERT INTO cookies (creation_utc, host_key, top_frame_site_key, name, value,
+             encrypted_value, path, expires_utc, is_secure, is_httponly, last_access_utc)
+           VALUES (0, ?1, '', ?2, '', ?3, '/', 0, 1, 1, 0)",
+          params![SYNTHETIC_COOKIE_HOST, name, unhex(hex)],
+        )
+        .unwrap();
+    }
+    profile
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  #[serial_test::serial]
+  fn a_fury_profile_reads_the_cookies_its_browser_sealed() {
+    let data = tempfile::TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(data.path().to_path_buf());
+    let profile = profile_with_sealed_cookies(
+      "fury",
+      &[
+        ("sid", MOCK_KEYCHAIN_HEX),
+        ("blank", MOCK_KEYCHAIN_EMPTY_HEX),
+      ],
+    );
+
+    let read = CookieManager::read_cookies(&profile.id.to_string()).unwrap();
+
+    let mut values: Vec<(String, String)> = read
+      .domains
+      .into_iter()
+      .flat_map(|domain| domain.cookies)
+      .map(|cookie| (cookie.name, cookie.value))
+      .collect();
+    values.sort();
+    assert_eq!(
+      values,
+      [
+        ("blank".to_string(), String::new()),
+        ("sid".to_string(), SYNTHETIC_COOKIE_VALUE.to_string()),
+      ]
+    );
+  }
+
+  #[test]
+  #[serial_test::serial]
+  fn a_cookie_that_cannot_be_decrypted_fails_the_read_instead_of_reading_empty() {
+    let data = tempfile::TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(data.path().to_path_buf());
+    let profile =
+      profile_with_sealed_cookies("wayfern", &[("sid", SYNTHETIC_ENCRYPTED_COOKIE_HEX)]);
+
+    let error = CookieManager::export_cookies(&profile.id.to_string(), "json").unwrap_err();
+
+    let error: Value = serde_json::from_str(&error).unwrap();
+    assert_eq!(error["code"], "COOKIE_DECRYPT_FAILED");
+    assert_eq!(error["params"]["count"], "1");
+  }
+
+  // Chromium's version 24 migration writes the value it seals as TEXT.
+  #[test]
+  fn a_sealed_value_stored_as_text_reads_like_a_blob() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let db_path = dir.path().join("Cookies");
+    CookieManager::create_empty_chrome_cookies_db(&db_path).unwrap();
+    Connection::open(&db_path)
+      .unwrap()
+      .execute(
+        "INSERT INTO cookies (creation_utc, host_key, top_frame_site_key, name, value,
+           encrypted_value, path, expires_utc, is_secure, is_httponly, last_access_utc)
+         VALUES (0, ?1, '', 'sid', '', CAST(?2 AS TEXT), '/', 0, 1, 1, 0)",
+        params![SYNTHETIC_COOKIE_HOST, synthetic_encrypted_cookie()],
+      )
+      .unwrap();
+
+    let read = CookieManager::read_chrome_cookies(&db_path, Some(&password_key())).unwrap();
+
+    assert_eq!(read[0].value, SYNTHETIC_COOKIE_VALUE);
+  }
+
+  /// `v10`, password file, a value that is not UTF-8 (ff fe 41).
+  const V10_NOT_TEXT_HEX: &str = "763130d83b9fd3e6d1b1c793769f55251f5e9d1193be72c0c08ea32e2cf068a85d9d0b69549b15462b03f518c40f27af6f07c2";
+
+  // Chromium keeps such values and never drops the row, so it must not take
+  // every other cookie of the profile down with it.
+  #[test]
+  fn a_value_that_is_not_text_is_left_out_and_the_rest_still_read() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let db_path = dir.path().join("Cookies");
+    CookieManager::create_empty_chrome_cookies_db(&db_path).unwrap();
+    let conn = Connection::open(&db_path).unwrap();
+    for (name, hex) in [
+      ("binary", V10_NOT_TEXT_HEX),
+      ("sid", SYNTHETIC_ENCRYPTED_COOKIE_HEX),
+    ] {
+      conn
+        .execute(
+          "INSERT INTO cookies (creation_utc, host_key, top_frame_site_key, name, value,
+             encrypted_value, path, expires_utc, is_secure, is_httponly, last_access_utc)
+           VALUES (0, ?1, '', ?2, '', ?3, '/', 0, 1, 1, 0)",
+          params![SYNTHETIC_COOKIE_HOST, name, unhex(hex)],
+        )
+        .unwrap();
+    }
+
+    let read = CookieManager::read_chrome_cookies(&db_path, Some(&password_key())).unwrap();
+
+    let names: Vec<&str> = read.iter().map(|cookie| cookie.name.as_str()).collect();
+    assert_eq!(names, ["sid"]);
   }
 
   #[test]

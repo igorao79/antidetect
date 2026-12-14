@@ -2824,6 +2824,7 @@
     "droppedFileUnreadable": "无法读取拖放的文件。",
     "droppedFileNotText": "拖放的文件不是文本文件。",
     "cookieDbUnavailable": "无法读取 Cookie。Cookie 存储不可用。",
+    "cookieDecryptFailed": "无法解密 Cookie 值（{{count}} 个），因此未导出或复制任何内容。",
     "cookieImportBrowserRunning": "浏览器运行时无法导入 Cookie。关闭浏览器后重试。",
     "cookieImportProfileProtected": "无法将 Cookie 导入密码保护的配置文件。先移除密码。",
     "cookieImportRemoteSession": "远程会话正在占用此配置文件，无法导入 Cookie。等待同步完成。",

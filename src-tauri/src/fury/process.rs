@@ -65,6 +65,10 @@ fn headless_screen_info(config: &serde_json::Value) -> Option<String> {
   ))
 }
 
+/// The keychain password `--use-mock-keychain` gives Chromium on macOS. Fury
+/// seals its cookies with it, so reading them back needs the same one.
+pub const MOCK_KEYCHAIN_PASSWORD: &[u8] = b"mock_password";
+
 fn launch_args(request: &LaunchRequest) -> Vec<String> {
   let mut args = vec![
     format!("--user-data-dir={}", request.profile_path),

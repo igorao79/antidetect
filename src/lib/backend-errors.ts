@@ -114,6 +114,7 @@ export type BackendErrorCode =
   | "DROPPED_FILE_UNREADABLE"
   | "DROPPED_FILE_NOT_TEXT"
   | "COOKIE_DB_UNAVAILABLE"
+  | "COOKIE_DECRYPT_FAILED"
   | "COOKIE_IMPORT_BROWSER_RUNNING"
   | "COOKIE_IMPORT_PROFILE_PROTECTED"
   | "COOKIE_IMPORT_REMOTE_SESSION"
@@ -757,6 +758,10 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.droppedFileNotText");
     case "COOKIE_DB_UNAVAILABLE":
       return t("backendErrors.cookieDbUnavailable");
+    case "COOKIE_DECRYPT_FAILED":
+      return t("backendErrors.cookieDecryptFailed", {
+        count: parsed.params?.count ?? "?",
+      });
     case "COOKIE_IMPORT_BROWSER_RUNNING":
       return t("backendErrors.cookieImportBrowserRunning");
     case "COOKIE_IMPORT_PROFILE_PROTECTED":

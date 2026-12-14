@@ -47,7 +47,12 @@ Fork-specific rules:
   this computer's, `proxy` follows the exit's country, a tag stays), and `fury-platform` hands it
   to the core in an inherited file (`--fury-fp-fd=3`), never in argv. A stop asks for
   `Browser.close` over DevTools so cookies are written, then kills after 8 s. Cookies,
-  extensions and the Octo API treat it as Chromium. Existing profiles are not moved to it.
+  extensions and the Octo API treat it as Chromium. Its cookies have no `os_crypt_key`: on
+  macOS the core seals them with the mock keychain's password, which `cookie_manager.rs` uses
+  to open them (not on Windows yet, where reading them fails), and its schema migration stores
+  sealed values as TEXT. A value that cannot be opened fails the read, export or copy
+  (`COOKIE_DECRYPT_FAILED`) instead of coming out empty; one that opens to something other than
+  text is left out and counted in the log. Existing profiles are not moved to it.
   `fury::live_test` (ignored; `OWL_FURY_CORE=<Fury.app>`) launches a real core headless and
   checks that. The Mac archive carries AppleDouble entries (`._*`, a Mac tar's extended
   attributes); unpacked as files inside `Fury.app` they broke its seal and macOS called it

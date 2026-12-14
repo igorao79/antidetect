@@ -2824,6 +2824,7 @@
     "droppedFileUnreadable": "The dropped file could not be read.",
     "droppedFileNotText": "The dropped file is not a text file.",
     "cookieDbUnavailable": "Could not read cookies: the cookie store is unavailable.",
+    "cookieDecryptFailed": "Couldn't decrypt cookie values ({{count}}), so nothing was exported or copied.",
     "cookieImportBrowserRunning": "Cannot import cookies while the browser is running. Close it and try again.",
     "cookieImportProfileProtected": "Cannot import cookies into a password-protected profile. Remove the password first.",
     "cookieImportRemoteSession": "Cannot import cookies while a remote session owns this profile. Wait for it to finish syncing.",

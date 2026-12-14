@@ -2824,6 +2824,7 @@
     "droppedFileUnreadable": "ドロップしたファイルを読み込めませんでした。",
     "droppedFileNotText": "ドロップしたファイルはテキストファイルではありません。",
     "cookieDbUnavailable": "Cookie を読み取れません。Cookie ストアを利用できません。",
+    "cookieDecryptFailed": "Cookieの値を復号できませんでした（{{count}}件）。エクスポートもコピーも行っていません。",
     "cookieImportBrowserRunning": "ブラウザの実行中は Cookie をインポートできません。ブラウザを閉じてから再試行してください。",
     "cookieImportProfileProtected": "パスワード保護されたプロファイルには Cookie をインポートできません。先にパスワードを解除してください。",
     "cookieImportRemoteSession": "リモートセッションがこのプロファイルを使用している間は Cookie をインポートできません。同期の完了をお待ちください。",

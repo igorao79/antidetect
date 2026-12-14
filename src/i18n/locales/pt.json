@@ -2845,6 +2845,7 @@
     "droppedFileUnreadable": "Não foi possível ler o arquivo solto.",
     "droppedFileNotText": "O arquivo solto não é um arquivo de texto.",
     "cookieDbUnavailable": "Não foi possível ler os cookies: o repositório de cookies está indisponível.",
+    "cookieDecryptFailed": "Não foi possível descriptografar valores de cookies ({{count}}), por isso nada foi exportado nem copiado.",
     "cookieImportBrowserRunning": "Não é possível importar cookies enquanto o navegador está em execução. Feche-o e tente novamente.",
     "cookieImportProfileProtected": "Não é possível importar cookies para um perfil protegido por senha. Remova a senha primeiro.",
     "cookieImportRemoteSession": "Não é possível importar cookies enquanto uma sessão remota controla este perfil. Aguarde a sincronização terminar.",

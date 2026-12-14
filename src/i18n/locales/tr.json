@@ -2824,6 +2824,7 @@
     "droppedFileUnreadable": "Bırakılan dosya okunamadı.",
     "droppedFileNotText": "Bırakılan dosya bir metin dosyası değil.",
     "cookieDbUnavailable": "Çerezler okunamadı: çerez deposu kullanılamıyor.",
+    "cookieDecryptFailed": "Çerez değerlerinin şifresi çözülemedi ({{count}}), bu yüzden hiçbir şey dışa aktarılmadı veya kopyalanmadı.",
     "cookieImportBrowserRunning": "Tarayıcı çalışırken çerezler içe aktarılamaz. Tarayıcıyı kapatıp yeniden deneyin.",
     "cookieImportProfileProtected": "Parola korumalı bir profile çerez içe aktarılamaz. Önce parolayı kaldırın.",
     "cookieImportRemoteSession": "Bu profili bir uzak oturum kullanırken çerezler içe aktarılamaz. Eşitlemenin bitmesini bekleyin.",
