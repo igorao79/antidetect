@@ -19,6 +19,17 @@ export interface Invite {
   expiresAt: string;
 }
 
+/** A device's hold on a synced profile while its browser runs. */
+export interface LeaseRecord {
+  token: string;
+  deviceId: string;
+  deviceName: string | null;
+  /** The member who took it; null for the server's own SYNC_TOKEN. */
+  account: string | null;
+  /** Milliseconds since the epoch. */
+  expiresAt: number;
+}
+
 /** A key scripts use for the server's API. The key itself is never stored. */
 export interface ApiKey {
   id: string;
@@ -53,8 +64,8 @@ function secret(): string {
 
 /**
  * Who belongs to this server: members with their personal tokens, the
- * invites that let someone join, which member first shared each profile, and
- * the API keys scripts use. Tokens, invite codes and keys are stored only as
+ * invites that let someone join, which member first shared each profile, the
+ * leases devices hold on profiles, and the API keys scripts use. Tokens, invite codes and keys are stored only as
  * SHA-256 hashes.
  */
 export class WorkspaceStore {
@@ -86,6 +97,14 @@ export class WorkspaceStore {
       CREATE TABLE IF NOT EXISTS profile_owners (
         profile_id TEXT PRIMARY KEY,
         member_id TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS leases (
+        root TEXT PRIMARY KEY,
+        token TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        device_name TEXT,
+        account TEXT,
+        expires_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS api_keys (
         id TEXT PRIMARY KEY,
@@ -239,7 +258,40 @@ export class WorkspaceStore {
     this.db
       .prepare("UPDATE members SET revoked_at = ? WHERE id = ?")
       .run(new Date().toISOString(), id);
+    this.db.prepare("DELETE FROM leases WHERE account = ?").run(id);
     return "removed";
+  }
+
+  lease(root: string): LeaseRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT token, device_id AS deviceId, device_name AS deviceName,
+                account, expires_at AS expiresAt
+         FROM leases WHERE root = ?`,
+      )
+      .get(root);
+    return (row as unknown as LeaseRecord | undefined) ?? null;
+  }
+
+  saveLease(root: string, lease: LeaseRecord): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO leases
+         (root, token, device_id, device_name, account, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        root,
+        lease.token,
+        lease.deviceId,
+        lease.deviceName,
+        lease.account,
+        lease.expiresAt,
+      );
+  }
+
+  deleteLease(root: string): void {
+    this.db.prepare("DELETE FROM leases WHERE root = ?").run(root);
   }
 
   createApiKey(name: string, createdBy: string | null): CreatedApiKey {

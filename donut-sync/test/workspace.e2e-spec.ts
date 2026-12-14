@@ -402,6 +402,14 @@ describe("Owl server with members (disk storage)", () => {
       ["POST", "/v1/objects/list"],
       ["POST", "/v1/objects/presign-download"],
       ["POST", "/v1/profile-locks/p9"],
+      ["POST", "/v1/locks/acquire"],
+      ["POST", "/v1/locks/status"],
+      // Routes match whatever the case, so the refusal has to as well.
+      ["POST", "/V1/objects/list"],
+      ["POST", "/v1/Objects/presign-download"],
+      ["POST", "/V1/api-keys"],
+      ["POST", "/V1/locks/acquire"],
+      ["POST", "/V1/profile-locks/p9"],
       ["GET", "/v1/api-keys"],
       ["POST", "/v1/api-keys"],
     ] as const) {
@@ -421,6 +429,90 @@ describe("Owl server with members (disk storage)", () => {
     await call("POST", "/v1/objects/delete-prefix", owner, {
       prefix: "profiles/p9/",
     });
+  });
+
+  it("leases a synced profile to one device at a time", async () => {
+    const join = async (name: string) => {
+      const invite = await call("POST", "/v1/invites", owner, {});
+      const joined = await call("POST", "/v1/join", undefined, {
+        code: invite.body.code,
+        name,
+      });
+      return {
+        token: joined.body.token as string,
+        id: (joined.body.member as { id: string }).id,
+      };
+    };
+    const petr = await join("Petr");
+    const lease = (route: string, token: string, body: object) =>
+      call("POST", `/v1/locks/${route}`, token, {
+        profileRoot: "profiles/p6/",
+        ...body,
+      });
+    const laptop = { deviceId: "laptop-1", deviceName: "Laptop" };
+
+    const first = await lease("acquire", petr.token, laptop);
+    expect(first).toEqual({
+      status: 200,
+      body: { token: expect.any(String), expiresAt: expect.any(String) },
+    });
+    const refused = await lease("acquire", owner, {
+      deviceId: "desk-1",
+      deviceName: "Desk",
+      force: true,
+    });
+    expect(refused).toEqual({
+      status: 409,
+      body: {
+        code: "PROFILE_LEASE_HELD",
+        holder: laptop,
+        expiresAt: first.body.expiresAt,
+        sameAccount: false,
+      },
+    });
+    expect((await lease("status", petr.token, {})).body).toEqual({
+      held: true,
+      holder: laptop,
+      expiresAt: first.body.expiresAt,
+      sameAccount: true,
+    });
+    expect(
+      (await lease("renew", petr.token, { token: first.body.token })).status,
+    ).toBe(200);
+
+    // Petr's other computer takes it over; the laptop learns it on renew.
+    const taken = await lease("acquire", petr.token, {
+      deviceId: "desk-2",
+      force: true,
+    });
+    expect(taken.status).toBe(200);
+    const lost = await lease("renew", petr.token, { token: first.body.token });
+    expect(lost.status).toBe(409);
+    expect(lost.body).toMatchObject({
+      code: "PROFILE_LEASE_LOST",
+      holder: { deviceId: "desk-2", deviceName: null },
+    });
+    expect(
+      (await lease("release", petr.token, { token: first.body.token })).body,
+    ).toEqual({ released: false });
+
+    for (const bad of [
+      { deviceId: "has spaces" },
+      { deviceId: "a", ttlSeconds: -1 },
+      { deviceId: "a", profileRoot: "profiles/../x/" },
+    ]) {
+      expect(await lease("acquire", owner, bad)).toEqual({
+        status: 400,
+        body: { code: "LEASE_INVALID" },
+      });
+    }
+    expect((await call("POST", "/v1/locks/status", undefined, {})).status).toBe(
+      401,
+    );
+
+    // A removed member's leases go with them.
+    await call("DELETE", `/v1/members/${petr.id}`, owner);
+    expect((await lease("status", owner, {})).body).toEqual({ held: false });
   });
 
   it("reports this server as its storage endpoint", async () => {

@@ -147,9 +147,15 @@ Fork-specific rules:
   Developer ID signed with hardened runtime and library validation, so clones are re-signed
   keeping only the entitlements: with the flags kept, the ad-hoc executable refused the core's
   own libraries.
-- A configured proxy or VPN is probed live before every launch, even with "Block launches
-  without a proxy or VPN" off; the switch additionally blocks a profile that declares no route
-  at all. A route no probe can judge passes. A profile whose `proxy_id` or `vpn_id` names one that
+- A profile launches only through a proxy or VPN: one with no route is refused
+  (`PROFILE_ROUTE_REQUIRED`), and no setting allows it. Upstream's "Block launches without a
+  proxy or VPN" switch is therefore always on (`launch_gate::route_required`), with what it
+  does to live sessions (below); its rows, the "Ask before a launch" one and the tip about it
+  are hidden by `ROUTE_OPTIONAL` in `src/lib/cloud-only-pages.ts`, and the two settings fields
+  are kept unread for merges. Only a debug build run with `OWL_ALLOW_DIRECT_LAUNCH=1` launches
+  direct (the E2E harness and `scripts/scenarios` need it; a test of the refusal passes `0`).
+  A configured proxy or VPN is probed live before every launch; a route no probe can judge
+  passes. A profile whose `proxy_id` or `vpn_id` names one that
   is no longer stored never launches direct: every launch path refuses with
   `PROFILE_PROXY_MISSING` / `PROFILE_VPN_MISSING` (`browser_runner.rs`), and deleting a proxy or
   VPN that profiles use is refused with `ENTITY_IN_USE` everywhere, as the Network page already
@@ -241,7 +247,7 @@ Fork-specific rules:
   `profile/clone_copies.rs`; a Camoufox clone gets new noise seeds; cookies, logins and tabs
   are copied with the folder). "Quick profile" beside New creates and launches a temporary
   Camoufox profile (a small dialog picks its proxy first, remembering the last one in
-  `owl.quickProfileProxy`, and says up front when launches without a route are blocked) and asks on stop whether to keep it (`profile/quick.rs`: temporary and not
+  `owl.quickProfileProxy`; it cannot start without one) and asks on stop whether to keep it (`profile/quick.rs`: temporary and not
   ephemeral, unlike the local API's one-time profiles; `quick-profile-prompt.tsx`).
 - Profile tasks (`profile_tasks.rs`, `profile-tasks-section.tsx`, device only, not synced):
   to-dos with an optional due time in a profile's details, a system notification when one
@@ -294,7 +300,12 @@ Fork-specific rules:
   invite codes stored as SHA-256, `POST /v1/join`, `/v1/me`, `/v1/members`, `/v1/invites`,
   disk transfers at `/v1/blob/<key>` signed by the server, and profile locks at
   `/v1/profile-locks` in the Donut cloud's lock protocol, in memory with a 120 s TTL and
-  announced on the subscribe stream as `lock` events. `team_lock.rs` sends its calls through
+  announced on the subscribe stream as `lock` events. It also serves upstream's device leases
+  (`/v1/locks/{acquire,renew,release,status}`, `workspace/leases.*`, the protocol of upstream's
+  Rust server): one device at a time runs a synced profile, and the app pulls the newest copy
+  before a launch only once it holds the lease, so without them a launch could open an older
+  cookie jar. They are stored in `owl.db`: a session whose lease vanished in a restart would
+  count as taken over and lose its changes. `team_lock.rs` sends its calls through
   `workspace::lock_request`, so a joined server's locks work like the cloud's. A profile shared
   there carries `shared_by` (member id and name) in its synced metadata; only that member or
   the owner turns its sharing off or deletes it (`workspace::may_unshare`, and the server
@@ -308,7 +319,8 @@ Fork-specific rules:
   `workspace-api-keys/` so it can be copied again and checked). A key acts as the owner for
   members, invites, `GET /v1/profiles` (the shared profiles read from their synced
   `metadata.json`, with `shared_by` and who has each open) and `GET /v1/profile-locks`; the
-  auth guard refuses it for `/v1/objects*` (synced data), `/v1/api-keys` and taking a lock.
+  auth guard refuses it for `/v1/objects*` (synced data), `/v1/api-keys`, `/v1/locks` and
+  taking a lock, comparing the path lower-cased, since routes match in any case.
 - An app syncs with one Owl server at a time and keeps every server it joined
   (`workspace_servers.rs`, `workspace-server-list.tsx`, "Add server" on the Server tab):
   `workspaces.json` lists them, each member token sealed in its own file under
@@ -545,7 +557,9 @@ running dev app):
   picked in the create dialog because it is the engine the harness registers), and the fork's
   own surfaces have tests there (Cookie Robot, SSH proxy form, profile series, command
   contracts). Three ui tests ask for a 900 px tall window and cannot pass on a 1280x832
-  display; `browser` needs `WAYFERN_TEST_TOKEN`, `network` and `sync` need Docker.
+  display; `browser` needs `WAYFERN_TEST_TOKEN` and `network` needs Docker. `sync` starts the
+  fork's NestJS server over an rclone S3, without Docker, and one of its tests fails for what
+  only upstream's Rust server has: restore points.
 - After a browser exits, `profile/after_exit.rs` drops an ephemeral profile's data, applies
   clear-on-close and deletes a temporary profile, on a stop and when the user closes the
   window. Wayfern has the same steps inline in `browser_runner.rs`.
