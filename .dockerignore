@@ -2,6 +2,7 @@
 # from the repository root). Everything else stays out of the build context.
 *
 !donut-sync/package.json
+!donut-sync/package-lock.json
 !donut-sync/tsconfig.json
 !donut-sync/tsconfig.build.json
 !donut-sync/src/
