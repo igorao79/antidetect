@@ -109,7 +109,7 @@ fi
 
 profile=()
 [ -n "$domain" ] && [ "$web" = caddy ] && profile=(--profile https)
-compose "${profile[@]}" up -d --build --remove-orphans
+compose ${profile[@]+"${profile[@]}"} up -d --build --remove-orphans
 
 healthy=""
 for _ in $(seq 1 90); do
@@ -134,8 +134,30 @@ if [ "$web" = nginx ]; then
     site=/etc/nginx/conf.d/owl-server.conf
     enabled=""
   fi
-  # Written once: certbot adds its HTTPS lines to it, and an update keeps them.
-  if [ ! -f "$site" ]; then
+  # A configuration nginx already refuses is not ours to repair or replace.
+  if ! nginx -t > /dev/null 2>&1; then
+    nginx -t 2>&1 | tail -n 3 || true
+    echo "OWL_ERROR nginx_config"
+    exit 7
+  fi
+  # Until the new site has its certificate, the one it replaces can come back.
+  before="$site.before" written=""
+  rm -f "$before"
+  undo_site() {
+    if [ -z "$written" ]; then
+      return
+    elif [ -f "$before" ]; then
+      mv "$before" "$site"
+    else
+      rm -f "$site" ${enabled:+"$enabled"}
+    fi
+    ! nginx -t > /dev/null 2>&1 || systemctl reload nginx || true
+  }
+  # Written once for a domain: certbot adds its HTTPS lines to it, and an
+  # update keeps them.
+  if ! grep -qE "server_name[^;]*[[:space:]]${domain//./\\.}[;[:space:]]" "$site" 2> /dev/null; then
+    [ ! -f "$site" ] || cp -p "$site" "$before"
+    written=1
     cat > "$site" << EOF
 # Owl server, added by Owl (workspace_deploy.sh). Remove it with the server.
 server {
@@ -159,14 +181,14 @@ $listen6
 }
 EOF
   fi
-  [ -n "$enabled" ] && ln -sf "$site" "$enabled"
+  [ -z "$enabled" ] || ln -sf "$site" "$enabled"
   remember "nginx-site $site"
-  [ -n "$enabled" ] && remember "nginx-site $enabled"
+  [ -z "$enabled" ] || remember "nginx-site $enabled"
   # Never leave nginx with a configuration it refuses: the other sites on
   # this machine keep running whatever happens here.
   if ! nginx -t > /dev/null 2>&1; then
-    rm -f "$site" ${enabled:+"$enabled"}
     nginx -t 2>&1 | tail -n 3 || true
+    undo_site
     echo "OWL_ERROR nginx_config"
     exit 7
   fi
@@ -181,9 +203,11 @@ EOF
   fi
   if ! certbot --nginx -d "$domain" --non-interactive --agree-tos \
     --register-unsafely-without-email --redirect --keep-until-expiring; then
+    undo_site
     echo "OWL_ERROR certificate"
     exit 8
   fi
+  rm -f "$before"
   remember "certificate $domain"
 fi
 

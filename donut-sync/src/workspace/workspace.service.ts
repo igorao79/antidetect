@@ -4,6 +4,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from "@nestjs/common";
+import { Subject } from "rxjs";
 import { dataDir, inviteLink, publicUrlConfigured } from "./server-config.js";
 import { WorkspaceStore } from "./workspace.store.js";
 
@@ -12,6 +13,8 @@ import { WorkspaceStore } from "./workspace.store.js";
 export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger("Owl");
   private storeInstance: WorkspaceStore | null = null;
+  /** The id of each member as they are removed, to end what they have open. */
+  readonly memberRemoved = new Subject<string>();
 
   get store(): WorkspaceStore {
     this.storeInstance ??= new WorkspaceStore(dataDir());

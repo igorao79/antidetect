@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -51,6 +51,7 @@ export interface CreatedInvite extends Invite {
   code: string;
 }
 
+export const DATABASE_FILE = "owl.db";
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_NAME_LENGTH = 64;
 
@@ -62,6 +63,61 @@ function secret(): string {
   return randomBytes(24).toString("base64url");
 }
 
+/** What each version of the database adds, in order. Append; never edit one
+ * that shipped. The first also adopts databases from before versions. */
+const MIGRATIONS = [
+  `
+  CREATE TABLE IF NOT EXISTS members (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS invites (
+    id TEXT PRIMARY KEY,
+    code_hash TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_by TEXT,
+    revoked_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS profile_owners (
+    profile_id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS leases (
+    root TEXT PRIMARY KEY,
+    token TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    device_name TEXT,
+    account TEXT,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT
+  );
+  `,
+];
+
+function hasContent(path: string): boolean {
+  return existsSync(path) && statSync(path).size > 0;
+}
+
+function hasProfiles(directory: string): boolean {
+  const profiles = join(directory, "objects", "profiles");
+  return existsSync(profiles) && readdirSync(profiles).length > 0;
+}
+
 /**
  * Who belongs to this server: members with their personal tokens, the
  * invites that let someone join, which member first shared each profile, the
@@ -71,51 +127,49 @@ function secret(): string {
 export class WorkspaceStore {
   private readonly db: DatabaseSync;
 
-  constructor(directory: string) {
+  constructor(
+    directory: string,
+    { allowNew = false }: { allowNew?: boolean } = {},
+  ) {
     mkdirSync(directory, { recursive: true });
-    this.db = new DatabaseSync(join(directory, "owl.db"));
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS members (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        role TEXT NOT NULL,
-        token_hash TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL,
-        revoked_at TEXT
+    const path = join(directory, DATABASE_FILE);
+    if (!allowNew && !hasContent(path) && hasProfiles(directory)) {
+      // A new database would let whoever reads the log first own them.
+      throw new Error(
+        `${path} is missing, but this server holds shared profiles. Restore the database from a backup, or start over with \`node dist/cli new-database\`.`,
       );
-      CREATE TABLE IF NOT EXISTS invites (
-        id TEXT PRIMARY KEY,
-        code_hash TEXT NOT NULL UNIQUE,
-        role TEXT NOT NULL,
-        created_by TEXT,
-        created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL,
-        used_by TEXT,
-        revoked_at TEXT
+    }
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    this.migrate();
+  }
+
+  private migrate(): void {
+    const { user_version: version } = this.db
+      .prepare("PRAGMA user_version")
+      .get() as { user_version: number };
+    if (version > MIGRATIONS.length) {
+      this.db.close();
+      throw new Error(
+        "The members database comes from a newer Owl server. Update this server.",
       );
-      CREATE TABLE IF NOT EXISTS profile_owners (
-        profile_id TEXT PRIMARY KEY,
-        member_id TEXT NOT NULL
+    }
+    for (let next = version; next < MIGRATIONS.length; next++) {
+      this.db.exec(
+        `BEGIN IMMEDIATE; ${MIGRATIONS[next]} PRAGMA user_version = ${next + 1}; COMMIT;`,
       );
-      CREATE TABLE IF NOT EXISTS leases (
-        root TEXT PRIMARY KEY,
-        token TEXT NOT NULL,
-        device_id TEXT NOT NULL,
-        device_name TEXT,
-        account TEXT,
-        expires_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS api_keys (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        key_hash TEXT NOT NULL UNIQUE,
-        created_by TEXT,
-        created_at TEXT NOT NULL,
-        last_used_at TEXT,
-        revoked_at TEXT
-      );
-    `);
+    }
+  }
+
+  /** Throws when the database cannot be read. */
+  check(): void {
+    this.db.prepare("SELECT count(*) FROM members").get();
+    this.db.prepare("SELECT count(*) FROM leases").get();
+  }
+
+  /** A whole copy of the database, taken while the server runs. */
+  copyTo(path: string): void {
+    this.db.prepare("VACUUM INTO ?").run(path);
   }
 
   close(): void {
@@ -239,6 +293,14 @@ export class WorkspaceStore {
     return (row as unknown as Member | undefined) ?? null;
   }
 
+  isMember(id: string): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM members WHERE id = ? AND revoked_at IS NULL")
+        .get(id),
+    );
+  }
+
   listMembers(): Member[] {
     return this.db
       .prepare(
@@ -320,12 +382,19 @@ export class WorkspaceStore {
       .all() as unknown as ApiKey[];
   }
 
+  /** Revoke a key, and the invites it made that nobody used yet. */
   revokeApiKey(id: string): boolean {
+    const now = new Date().toISOString();
     const result = this.db
       .prepare(
         "UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
       )
-      .run(new Date().toISOString(), id);
+      .run(now, id);
+    this.db
+      .prepare(
+        "UPDATE invites SET revoked_at = ? WHERE created_by = ? AND used_by IS NULL AND revoked_at IS NULL",
+      )
+      .run(now, `api:${id}`);
     return Number(result.changes) > 0;
   }
 

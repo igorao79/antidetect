@@ -1,7 +1,11 @@
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { AppModule } from "./app.module.js";
-import { configureBodyParsing } from "./http-setup.js";
+import {
+  configureBodyParsing,
+  configureConnections,
+  stopGracefully,
+} from "./http-setup.js";
 
 const INSECURE_DEFAULT_TOKENS = new Set([
   "secret-sync-token",
@@ -25,21 +29,24 @@ function validateEnv() {
 }
 
 async function bootstrap() {
+  // Members, tokens' hashes and profiles are nobody else's on this machine.
+  process.umask(0o077);
   validateEnv();
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
   });
   configureBodyParsing(app);
-
-  app.enableCors({
-    origin: "*",
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-  });
+  configureConnections(app);
 
   const port = process.env.PORT ?? 3929;
   await app.listen(port);
   console.log(`Owl server running on port ${port}`);
+
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => {
+      void stopGracefully(app).finally(() => process.exit(0));
+    });
+  }
 }
 void bootstrap();

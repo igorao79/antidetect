@@ -11,12 +11,14 @@ import {
 } from "../workspace/workspace.controller.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
 import { InternalController } from "./internal.controller.js";
+import { RestorePointsController } from "./restore-points.controller.js";
 import { SyncController } from "./sync.controller.js";
 import { SyncService } from "./sync.service.js";
 
 @Module({
   controllers: [
     SyncController,
+    RestorePointsController,
     InternalController,
     BlobController,
     JoinController,
