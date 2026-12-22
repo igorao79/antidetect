@@ -1,6 +1,7 @@
 import {
   createReadStream,
   createWriteStream,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -65,6 +66,29 @@ describe("a server's backup", () => {
       size: 4,
       metadata: { "updated-at": "5" },
     });
+  });
+
+  it("lets two run at once and touches nothing it did not make", async () => {
+    const stale = join(server, "backup-1700000000000");
+    mkdirSync(stale);
+    writeFileSync(join(server, "backup-2026.tar"), "the operator's own");
+    const sizes = await Promise.all(
+      ["one.tar", "two.tar"].map(async (name) => {
+        const output = createWriteStream(join(dir, name));
+        await writeBackup(server, output);
+        output.end();
+        await finished(output);
+        return restoreBackup(
+          join(dir, `from-${name}`),
+          createReadStream(join(dir, name)),
+        );
+      }),
+    );
+    expect(sizes).toEqual([null, null]);
+    expect(members(join(dir, "from-one.tar"))).toEqual(["Ivan"]);
+    expect(readdirSync(server).filter((n) => n.startsWith("backup-"))).toEqual([
+      "backup-2026.tar",
+    ]);
   });
 
   it("keeps what a restore replaces", async () => {

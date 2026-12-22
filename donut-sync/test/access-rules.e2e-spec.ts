@@ -144,6 +144,74 @@ describe("Owl server: the rules of sharing", () => {
       }
     });
 
+    it("marks it deleted before a file goes, also on a full disk", async () => {
+      const id = await share(olga.token);
+      const told: string[] = [];
+      const watching = server.objects.changes.subscribe(({ type, key }) =>
+        told.push(`${type} ${key}`),
+      );
+      const { hasRoom } = server.objects;
+      server.objects.hasRoom = async () => false;
+      try {
+        const answer = await post("/v1/objects/delete-prefix", olga, {
+          prefix: `profiles/${id}/`,
+          tombstoneKey: tombstone(id),
+        });
+        expect(answer.body).toEqual({
+          deletedCount: 3,
+          tombstoneCreated: true,
+        });
+      } finally {
+        server.objects.hasRoom = hasRoom;
+        watching.unsubscribe();
+      }
+      expect(told[0]).toBe(`change ${tombstone(id)}`);
+      expect(told).toHaveLength(4);
+    });
+
+    it("can be finished when it broke off", async () => {
+      const id = await share(olga.token);
+      const root = { profileRoot: `profiles/${id}/` };
+      await post("/v1/objects/snapshots/create", olga, root);
+      const remove = () =>
+        post("/v1/objects/delete-prefix", olga, {
+          prefix: root.profileRoot,
+          tombstoneKey: tombstone(id),
+        });
+      server.objects.delete = async () => {
+        throw new Error("The disk is away");
+      };
+      try {
+        expect((await remove()).status).toBe(500);
+      } finally {
+        // Back to the class's own.
+        Reflect.deleteProperty(server.objects, "delete");
+      }
+      // Whoever looks now sees a deleted profile, not one to upload again.
+      expect(await server.exists(tombstone(id))).toBe(true);
+      expect(await remove()).toMatchObject({
+        status: 200,
+        body: { deletedCount: 3 },
+      });
+      expect(await server.objects.listAll(`snapshots/profiles/${id}/`)).toEqual(
+        [],
+      );
+    });
+
+    it("lets a member share a copy of one that left the server long ago", async () => {
+      // Servers before this one never forgot who had shared a profile.
+      const id = randomUUID();
+      server.store.recordProfileOwner(id, petr.id);
+      const cleared = await post("/v1/objects/delete", olga, {
+        key: tombstone(id),
+      });
+      expect(cleared.status).toBe(200);
+      for (const name of ["metadata.json", "manifest.json"]) {
+        await server.upload(olga.token, `profiles/${id}/${name}`, "{}");
+      }
+      expect(server.store.profileOwner(id)).toBe(olga.id);
+    });
+
     it("still lets a member work in it: write, and delete a file inside", async () => {
       const id = await share(olga.token);
       const file = `profiles/${id}/files/cookies.sqlite`;

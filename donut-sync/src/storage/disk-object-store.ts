@@ -237,6 +237,10 @@ export class DiskObjectStore {
     }
   }
 
+  /**
+   * An upload, as a stream, leaves room for the database. What the server
+   * itself notes down, such as a deletion mark, may use that room.
+   */
   async put(
     key: string,
     body: Buffer | string | Readable,
@@ -244,11 +248,14 @@ export class DiskObjectStore {
     metadata?: Record<string, string>,
   ): Promise<string> {
     DiskObjectStore.segments(key);
-    if (!(await this.hasRoom())) throw new DiskFullError("The disk is full");
+    const inMemory = typeof body === "string" || Buffer.isBuffer(body);
+    if (!inMemory && !(await this.hasRoom())) {
+      throw new DiskFullError("The disk is full");
+    }
     const tmp = join(this.tmpDir, randomUUID());
     const hash = createHash("md5");
     try {
-      if (typeof body === "string" || Buffer.isBuffer(body)) {
+      if (inMemory) {
         const bytes = typeof body === "string" ? Buffer.from(body) : body;
         hash.update(bytes);
         await writeFile(tmp, bytes, { flush: true });

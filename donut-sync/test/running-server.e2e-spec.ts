@@ -123,6 +123,18 @@ describe("Owl server: running it", () => {
     });
   });
 
+  it("ends an event stream it cannot fill, so the app connects again", async () => {
+    server.objects.listAll = async () => {
+      throw new Error("EMFILE: too many open files");
+    };
+    const stream = await fetch(`${server.base}/v1/objects/subscribe`, {
+      headers: { authorization: `Bearer ${olga.token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    expect(stream.status).toBe(200);
+    await expect(stream.text()).resolves.toBeDefined();
+  });
+
   it("says it is not ready when its database cannot be read", async () => {
     expect((await server.call("GET", "/readyz")).status).toBe(200);
     server.store.check = () => {

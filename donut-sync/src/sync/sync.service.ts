@@ -27,6 +27,7 @@ import {
   type Observable,
   Subject,
   takeUntil,
+  tap,
 } from "rxjs";
 import type { UserContext } from "../auth/user-context.interface.js";
 import { DiskObjectStore } from "../storage/disk-object-store.js";
@@ -78,6 +79,11 @@ function unshares(key: string): string | null {
     /^profiles\/([^/]+)\/metadata\.json$/.exec(key) ??
     /^tombstones\/profiles\/([^/]+)\.json$/.exec(key);
   return match ? match[1] : null;
+}
+
+/** The member a transfer link is given to. Cloud users are not members. */
+function memberOf(ctx: UserContext): string | undefined {
+  return ctx.mode === "self-hosted" ? ctx.sub : undefined;
 }
 
 /** Only this metadata key is meaningful to sync (LWW conflict resolution).
@@ -245,16 +251,57 @@ export class SyncService implements OnModuleInit {
    * On a server with members, a profile comes off the server only by the
    * member who shared it or by the owner.
    */
-  private assertMayUnshare(ctx: UserContext, profileId: string | null): void {
+  private async assertMayUnshare(
+    ctx: UserContext,
+    profileId: string | null,
+  ): Promise<void> {
     if (ctx.mode !== "self-hosted" || ctx.role !== "member" || !profileId) {
       return;
     }
-    const sharer = this.workspace.store.profileOwner(profileId);
-    if (sharer && sharer !== ctx.sub) {
+    const { store } = this.workspace;
+    const sharer = store.profileOwner(profileId);
+    if (!sharer || sharer === ctx.sub) return;
+    // Earlier servers kept the sharer of a profile that had left them.
+    if (await this.holdsAny(`profiles/${profileId}/`)) {
       throw new ForbiddenException(
         "Only the member who shared this profile or the owner can remove it",
       );
     }
+    store.forgetProfileOwner(profileId);
+  }
+
+  /** Whether anything is stored under a prefix. */
+  private async holdsAny(prefix: string): Promise<boolean> {
+    const { Contents } = await this.s3Client.send(
+      new ListObjectsV2Command({
+        Bucket: this.bucket,
+        Prefix: prefix,
+        MaxKeys: 1,
+      }),
+    );
+    return Boolean(Contents?.length);
+  }
+
+  /**
+   * Mark something as deleted. Always before its files go: the other way
+   * round, a deletion that breaks off leaves a profile that looks new to the
+   * members who still have it, and their apps put it back.
+   */
+  private async writeTombstone(
+    ctx: UserContext,
+    key: string,
+    body: object,
+  ): Promise<void> {
+    const scopedKey = this.scopeKey(ctx, key);
+    this.validateKeyAccess(ctx, scopedKey);
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: scopedKey,
+        Body: JSON.stringify(body),
+        ContentType: "application/json",
+      }),
+    );
   }
 
   async onModuleInit() {
@@ -522,7 +569,7 @@ export class SyncService implements OnModuleInit {
     this.validateKeyAccess(ctx, key);
 
     if (dto.key.startsWith("tombstones/")) {
-      this.assertMayUnshare(ctx, unshares(dto.key));
+      await this.assertMayUnshare(ctx, unshares(dto.key));
     }
 
     // Check profile limit for cloud users
@@ -550,7 +597,7 @@ export class SyncService implements OnModuleInit {
     );
     const url = await this.presign(command, {
       expiresIn,
-      member: ctx.sub,
+      member: memberOf(ctx),
       // The AWS presigner otherwise hoists user metadata into the query string.
       // The client echoes the response metadata as headers, so those headers
       // must remain in the request and be covered by SignedHeaders.
@@ -592,7 +639,10 @@ export class SyncService implements OnModuleInit {
       Key: key,
     });
 
-    const url = await this.presign(command, { expiresIn, member: ctx.sub });
+    const url = await this.presign(command, {
+      expiresIn,
+      member: memberOf(ctx),
+    });
 
     return {
       url,
@@ -607,13 +657,21 @@ export class SyncService implements OnModuleInit {
     const key = this.scopeKey(ctx, dto.key);
     this.validateKeyAccess(ctx, key);
 
-    this.assertMayUnshare(ctx, unshares(dto.key));
+    await this.assertMayUnshare(ctx, unshares(dto.key));
     if (dto.tombstoneKey) {
-      this.assertMayUnshare(ctx, unshares(dto.tombstoneKey));
+      await this.assertMayUnshare(ctx, unshares(dto.tombstoneKey));
     }
 
     let deleted = false;
     let tombstoneCreated = false;
+
+    if (dto.tombstoneKey) {
+      await this.writeTombstone(ctx, dto.tombstoneKey, {
+        id: key,
+        deleted_at: dto.deletedAt || new Date().toISOString(),
+      });
+      tombstoneCreated = true;
+    }
 
     try {
       await this.s3Client.send(
@@ -625,24 +683,6 @@ export class SyncService implements OnModuleInit {
       deleted = true;
     } catch {
       deleted = false;
-    }
-
-    if (dto.tombstoneKey) {
-      const scopedTombstoneKey = this.scopeKey(ctx, dto.tombstoneKey);
-      const tombstoneData = JSON.stringify({
-        id: key,
-        deleted_at: dto.deletedAt || new Date().toISOString(),
-      });
-
-      await this.s3Client.send(
-        new PutObjectCommand({
-          Bucket: this.bucket,
-          Key: scopedTombstoneKey,
-          Body: tombstoneData,
-          ContentType: "application/json",
-        }),
-      );
-      tombstoneCreated = true;
     }
 
     // Report profile usage after delete if key is under profiles/
@@ -774,7 +814,7 @@ export class SyncService implements OnModuleInit {
         const key = this.scopeKey(ctx, item.key);
         this.validateKeyAccess(ctx, key);
         if (item.key.startsWith("tombstones/")) {
-          this.assertMayUnshare(ctx, unshares(item.key));
+          await this.assertMayUnshare(ctx, unshares(item.key));
         }
 
         const command = new PutCmd({
@@ -785,7 +825,7 @@ export class SyncService implements OnModuleInit {
 
         const url = await this.presign(command, {
           expiresIn,
-          member: ctx.sub,
+          member: memberOf(ctx),
         });
 
         return {
@@ -852,7 +892,7 @@ export class SyncService implements OnModuleInit {
 
         const url = await this.presign(command, {
           expiresIn,
-          member: ctx.sub,
+          member: memberOf(ctx),
         });
 
         return {
@@ -883,9 +923,9 @@ export class SyncService implements OnModuleInit {
     // On a server with members, a whole profile comes off the server only by
     // the member who shared it or by the owner.
     const profileId = profileIdOf(prefix);
-    this.assertMayUnshare(ctx, profileId);
+    await this.assertMayUnshare(ctx, profileId);
     if (dto.tombstoneKey) {
-      this.assertMayUnshare(ctx, unshares(dto.tombstoneKey));
+      await this.assertMayUnshare(ctx, unshares(dto.tombstoneKey));
     }
     // A member names one entity's own folder (`profiles/<id>/`,
     // `extensions/<id>/file/`): anything shorter, or without its slash, also
@@ -900,6 +940,19 @@ export class SyncService implements OnModuleInit {
     let deletedCount = 0;
     let tombstoneCreated = false;
     let continuationToken: string | undefined;
+
+    if (dto.tombstoneKey && (await this.holdsAny(prefix))) {
+      await this.writeTombstone(ctx, dto.tombstoneKey, {
+        prefix: dto.prefix,
+        deleted_at: dto.deletedAt || new Date().toISOString(),
+      });
+      tombstoneCreated = true;
+    }
+    // Before the files: while any is left, the app asks for this again.
+    const wholeProfile = dto.prefix === `profiles/${profileIdOf(dto.prefix)}/`;
+    if (wholeProfile) {
+      await this.restorePoints.removeAll(this.scopeOf(ctx), dto.prefix);
+    }
 
     // Paginate through all objects with the prefix
     do {
@@ -936,33 +989,9 @@ export class SyncService implements OnModuleInit {
       continuationToken = listResponse.NextContinuationToken;
     } while (continuationToken);
 
-    if (dto.prefix === `profiles/${profileIdOf(dto.prefix)}/`) {
-      await this.restorePoints.removeAll(this.scopeOf(ctx), dto.prefix);
-      // Off the server: whoever shares it next is its sharer.
-      if (ctx.mode === "self-hosted") {
-        this.workspace.store.forgetProfileOwner(profileId as string);
-      }
-    }
-
-    // Create tombstone if requested
-    if (dto.tombstoneKey && deletedCount > 0) {
-      const scopedTombstoneKey = this.scopeKey(ctx, dto.tombstoneKey);
-      this.validateKeyAccess(ctx, scopedTombstoneKey);
-      const tombstoneData = JSON.stringify({
-        prefix: dto.prefix,
-        deleted_at: dto.deletedAt || new Date().toISOString(),
-        deleted_count: deletedCount,
-      });
-
-      await this.s3Client.send(
-        new PutObjectCommand({
-          Bucket: this.bucket,
-          Key: scopedTombstoneKey,
-          Body: tombstoneData,
-          ContentType: "application/json",
-        }),
-      );
-      tombstoneCreated = true;
+    // Off the server: whoever shares it next is its sharer.
+    if (wholeProfile && ctx.mode === "self-hosted") {
+      this.workspace.store.forgetProfileOwner(profileId as string);
     }
 
     // Report profile usage after prefix delete if prefix is under profiles/
@@ -996,10 +1025,15 @@ export class SyncService implements OnModuleInit {
           pollIntervalMs,
           this.logger,
         );
+    // Without its changes a stream would only look alive: end it whole, and
+    // the app connects again.
+    const over = new Subject<void>();
     const ping$ = interval(30000).pipe(map(() => ({ type: "ping" as const })));
-    return merge(changes$, ping$, this.changeSubject.asObservable()).pipe(
-      takeUntil(this.stopping),
-    );
+    return merge(
+      changes$.pipe(tap({ complete: () => over.next() })),
+      ping$,
+      this.changeSubject.asObservable(),
+    ).pipe(takeUntil(merge(this.stopping, over)));
   }
 
   /** End every open event stream, so the server can stop. */

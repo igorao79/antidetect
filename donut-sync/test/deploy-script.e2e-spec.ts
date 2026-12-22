@@ -18,7 +18,7 @@ const SCRIPT = join(process.cwd(), "../src-tauri/src/workspace_deploy.sh");
 const STUBS: Record<string, string> = {
   docker: `case "$*" in
   *owner-link*) echo "owl://join?server=x&code=y" ;;
-  *"ps -q caddy"*) cat "$ROOT/caddy" 2> /dev/null ;;
+  *"--profile https ps -q caddy"*) cat "$ROOT/caddy" 2> /dev/null ;;
 esac`,
   ss: `echo "LISTEN 0 511 0.0.0.0:80 users:((\\"$(cat "$ROOT/holder")\\",pid=1,fd=6))"`,
   // Refuses a configuration that carries the word "broken".

@@ -23,6 +23,12 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     if (this.store.hasOwner()) return;
+    if (this.store.hasOwnerInvite()) {
+      this.logger.log(
+        "No owner yet. The owner link given out earlier still works; `node dist/cli owner-link` prints a new one.",
+      );
+      return;
+    }
     const invite = this.store.createInvite("owner", null);
     if (!publicUrlConfigured()) {
       this.logger.warn(

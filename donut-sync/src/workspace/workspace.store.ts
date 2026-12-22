@@ -221,6 +221,17 @@ export class WorkspaceStore {
     return invite;
   }
 
+  /** Whether an owner link given out earlier still works. */
+  hasOwnerInvite(): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT 1 AS found FROM invites WHERE role = 'owner' AND used_by IS NULL
+         AND revoked_at IS NULL AND expires_at > ? LIMIT 1`,
+      )
+      .get(new Date().toISOString());
+    return Boolean(row);
+  }
+
   /** Invites that can still be used, newest first. Owner invites are not listed. */
   listInvites(): Invite[] {
     return this.db

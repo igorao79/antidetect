@@ -13,7 +13,9 @@ import {
   configureConnections,
   stopGracefully,
 } from "./../src/http-setup.js";
+import type { DiskObjectStore } from "./../src/storage/disk-object-store.js";
 import { SyncModule } from "./../src/sync/sync.module.js";
+import { SyncService } from "./../src/sync/sync.service.js";
 import { WorkspaceService } from "./../src/workspace/workspace.service.js";
 import type { WorkspaceStore } from "./../src/workspace/workspace.store.js";
 
@@ -32,6 +34,8 @@ export interface OwlServer {
   base: string;
   dataDir: string;
   store: WorkspaceStore;
+  /** The files on its disk. */
+  readonly objects: DiskObjectStore;
   owner: Person;
   call(
     method: string,
@@ -133,6 +137,11 @@ export async function startOwlServer(
     base,
     dataDir,
     store,
+    get objects() {
+      const { disk } = app.get(SyncService);
+      if (!disk) throw new Error("This server keeps no files on disk");
+      return disk.store;
+    },
     owner,
     call,
     member: (name) => admit("member", name),

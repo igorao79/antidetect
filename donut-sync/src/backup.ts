@@ -15,7 +15,10 @@ import { DATABASE_FILE, WorkspaceStore } from "./workspace/workspace.store.js";
 /** Everything a server is: the rest of the data directory is temporary. */
 const FOLDERS = ["objects", "meta"];
 const SECRET = "blob-secret";
-const COPY_PREFIX = "backup-";
+/** A backup's working copy, named by when it began. */
+const WORKING_COPY = /^backup-(\d{13})$/;
+/** No backup takes this long: a copy this old is of one that broke off. */
+const STALE_COPY_MS = 24 * 60 * 60 * 1000;
 const STATE = [
   DATABASE_FILE,
   `${DATABASE_FILE}-wal`,
@@ -66,6 +69,19 @@ function linkTree(from: string, to: string): void {
   }
 }
 
+/** An empty folder of this backup's own; another may run at the same time. */
+function newWorkingCopy(directory: string): string {
+  for (let stamp = Date.now(); ; stamp++) {
+    const copy = join(directory, `backup-${stamp}`);
+    try {
+      mkdirSync(copy, { mode: 0o700 });
+      return copy;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
 /** Write the whole server as a tar archive, also while it runs. */
 export async function writeBackup(
   directory: string,
@@ -75,12 +91,12 @@ export async function writeBackup(
     throw new Error(`${directory} holds no Owl server`);
   }
   for (const name of readdirSync(directory)) {
-    if (name.startsWith(COPY_PREFIX)) {
+    const began = WORKING_COPY.exec(name)?.[1];
+    if (began && Date.now() - Number(began) > STALE_COPY_MS) {
       rmSync(join(directory, name), { recursive: true, force: true });
     }
   }
-  const copy = join(directory, `${COPY_PREFIX}${Date.now()}`);
-  mkdirSync(copy, { mode: 0o700 });
+  const copy = newWorkingCopy(directory);
   try {
     const store = new WorkspaceStore(directory);
     try {

@@ -39,7 +39,7 @@ if [ -n "$domain" ]; then
       nginx) web=nginx ;;
       docker-proxy)
         # Caddy from an earlier install, or somebody else's container.
-        if [ -z "$(compose ps -q caddy 2> /dev/null || true)" ]; then
+        if [ -z "$(compose --profile https ps -q caddy 2> /dev/null || true)" ]; then
           echo "OWL_ERROR ports_busy docker"
           exit 6
         fi

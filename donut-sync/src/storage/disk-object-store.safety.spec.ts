@@ -149,7 +149,10 @@ describe("DiskObjectStore", () => {
 
   it("refuses to fill the disk, and leaves nothing behind", async () => {
     const full = new DiskObjectStore(dir, Number.MAX_SAFE_INTEGER);
-    await expect(full.put("a", "x")).rejects.toThrow(DiskFullError);
+    const upload = Readable.from([Buffer.from("x")]);
+    await expect(full.put("a", upload)).rejects.toThrow(DiskFullError);
+    // What the server itself notes down, such as a deletion mark, still fits.
+    await expect(full.put("tombstones/a", "x")).resolves.toBeDefined();
     await expect(full.assertWritable()).rejects.toThrow(DiskFullError);
     await expect(store.assertWritable()).resolves.toBeUndefined();
     expect(temporary()).toEqual([]);

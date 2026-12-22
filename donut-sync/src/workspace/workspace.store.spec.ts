@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WorkspaceService } from "./workspace.service.js";
 import { API_KEY_PREFIX, WorkspaceStore } from "./workspace.store.js";
 
 describe("WorkspaceStore", () => {
@@ -27,6 +28,19 @@ describe("WorkspaceStore", () => {
     // A second owner invite cannot make a second owner.
     const late = store.createInvite("owner", null);
     expect(store.join(late.code, "Mallory")).toBeNull();
+  });
+
+  it("keeps the owner link given out when the server starts again", () => {
+    process.env.DATA_DIR = dir;
+    const service = new WorkspaceService();
+    try {
+      const { code } = store.createInvite("owner", null);
+      service.onModuleInit();
+      expect(store.join(code, "Ivan")?.member.role).toBe("owner");
+    } finally {
+      service.onModuleDestroy();
+      delete process.env.DATA_DIR;
+    }
   });
 
   it("only the newest owner invite is valid", () => {
