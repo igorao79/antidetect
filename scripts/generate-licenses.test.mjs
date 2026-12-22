@@ -155,8 +155,8 @@ test("generated inventory includes the bundled sidecar and Tauri opener", async 
     ),
   );
   assert.ok(
-    inventory.some(
-      (entry) => entry.name === "Geist" && entry.license === "OFL-1.1",
+    inventory.some((entry) =>
+      entry.name.startsWith("GeoLite2 data created by MaxMind"),
     ),
   );
   assert.ok(

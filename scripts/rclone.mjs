@@ -9,7 +9,7 @@
 // port to accept connections.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, renameSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { windowsExtractionInvocation } from "../src-tauri/download-xray.mjs";
@@ -55,7 +55,9 @@ export async function ensureRclone(cacheDir, download, log) {
   const binName = isWindows ? "rclone.exe" : "rclone";
   const bin = path.join(cacheDir, binName);
   if (existsSync(bin)) {
-    return bin;
+    const version = spawnSync(bin, ["version"], { encoding: "utf8" });
+    if (version.stdout?.startsWith(`rclone ${RCLONE_VERSION}\n`)) return bin;
+    rmSync(bin, { force: true });
   }
 
   log("Downloading rclone binary...");

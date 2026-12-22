@@ -48,10 +48,13 @@ tunnel or a path prefix in front of the app.
 
 Requires Python 3.10 or newer. **No runtime dependencies:** the client talks to
 a loopback server on the same machine, so `http.client` from the standard
-library is enough. That keeps `pip install donutbrowser` from dragging anything
-into an automation environment, and it sidesteps a real trap — `urllib.request`
+library is enough. That keeps the client from dragging anything into an
+automation environment, and it sidesteps a real trap — `urllib.request`
 honours `http_proxy` from the environment, which would send calls meant for the
 local app through whatever proxy the shell happens to have set.
+
+Install it from this folder. It is not published on PyPI, so a package found
+there under this name is not ours.
 
 ```bash
 cd sdk/python
