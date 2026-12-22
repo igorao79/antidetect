@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "donutbrowser"
-version = "0.34.6"
+version = "0.34.7"
 dependencies = [
  "aes",
  "aes-gcm",
