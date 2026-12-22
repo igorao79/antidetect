@@ -3972,9 +3972,10 @@ test("a proxy's expiry is typed as a date or days, or picked in the calendar", a
     const saved = await app.waitFor(
       async () =>
         (await app.invoke("get_stored_proxies")).find(
-          (proxy) => proxy.name === "E2E Expiry",
+          // The form stores the proxy first and its date right after.
+          (proxy) => proxy.name === "E2E Expiry" && proxy.expires_at,
         ) ?? null,
-      { description: "the proxy to be stored" },
+      { description: "the proxy to be stored with its date" },
     );
     assert.equal(
       saved.expires_at,
@@ -7813,36 +7814,46 @@ test("a toast never covers a coach mark, and a failed GeoIP download ends its to
         payload: { stage: "downloading", percentage: 0, message: "" },
       });
       await app.waitForText(en.browserDownload.toast.geoipDownloading);
-      const [toast] = await settledToasts(app);
       const rect = await app.session.command("GET", "/window/rect");
       const chrome = rect.height - free.viewport.height;
-      const height = Math.ceil(
-        free.cardBox.bottom +
-          (free.viewport.height - toast.bottom) +
-          (toast.bottom - toast.top) / 2,
-      );
-      await app.session.command("POST", "/window/rect", {
-        width: rect.width,
-        height: height + chrome,
-      });
-      const [lowered] = await settledToasts(app);
-      assert.ok(
-        boxesOverlap(free.cardBox, lowered),
-        `the card's place under its column is under the toast: ${JSON.stringify({ card: free.cardBox, toast: lowered })}`,
-      );
-
-      const clear = await app.waitFor(
-        async () => {
-          const geometry = await coachMarkGeometry(app);
-          const toasts = await settledToasts(app);
-          return geometry?.anchor === "column-dns" &&
-            toasts.length > 0 &&
-            !toasts.some((each) => boxesOverlap(geometry.cardBox, each))
-            ? geometry
-            : null;
-        },
-        { description: "the card clear of the toast" },
-      );
+      const lowerOnto = async (geometry) => {
+        const [toast] = await settledToasts(app);
+        const height = Math.ceil(
+          geometry.cardBox.bottom +
+            (geometry.viewport.height - toast.bottom) +
+            (toast.bottom - toast.top) / 2,
+        );
+        await app.session.command("POST", "/window/rect", {
+          width: rect.width,
+          height: height + chrome,
+        });
+        const [lowered] = await settledToasts(app);
+        assert.ok(
+          boxesOverlap(geometry.cardBox, lowered),
+          `the card's place under its column is under the toast: ${JSON.stringify({ card: geometry.cardBox, toast: lowered })}`,
+        );
+      };
+      const clearOfToast = () =>
+        app.waitFor(
+          async () => {
+            const geometry = await coachMarkGeometry(app);
+            const toasts = await settledToasts(app);
+            return geometry?.anchor === "column-dns" &&
+              toasts.length > 0 &&
+              !toasts.some((each) => boxesOverlap(geometry.cardBox, each))
+              ? geometry
+              : null;
+          },
+          { description: "the card clear of the toast" },
+        );
+      await lowerOnto(free);
+      let clear = await clearOfToast();
+      // A low window shortens the card's picture, which may be enough for it
+      // to stay under its column. Then the window goes lower still.
+      if (clear.side === "bottom") {
+        await lowerOnto(clear);
+        clear = await clearOfToast();
+      }
       assert.notEqual(clear.side, "bottom");
       assert.equal(
         await takesClick(app, '[data-slot="tip-coach-dismiss"]'),

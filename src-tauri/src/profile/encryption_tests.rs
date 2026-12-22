@@ -347,7 +347,7 @@ fn test_key_cache_lifecycle() {
 }
 
 #[test]
-fn test_unlock_helper() {
+fn a_folder_opens_with_whichever_salt_sealed_it() {
   let work = TempDir::new().unwrap();
   let plain = work.path().join("plain");
   let enc = work.path().join("enc");
@@ -358,13 +358,44 @@ fn test_unlock_helper() {
   let key = derive_profile_key("correct horse", &salt).unwrap();
   encrypt_profile_dir(&key, &plain, &enc, &[]).unwrap();
 
-  let id = uuid::Uuid::new_v4();
-  drop_cached_key(&id);
-  assert!(unlock(id, "wrong", &salt, &enc).is_err());
-  assert!(!has_cached_key(&id));
-  assert!(unlock(id, "correct horse", &salt, &enc).is_ok());
-  assert!(has_cached_key(&id));
-  drop_cached_key(&id);
+  let salts = [generate_salt(), salt.clone()];
+  assert_eq!(
+    open_with_any("correct horse", &salts, &enc).unwrap(),
+    (key, salt)
+  );
+  assert!(matches!(
+    open_with_any("wrong", &salts, &enc),
+    Err(PasswordError::WrongPassword)
+  ));
+  assert!(matches!(
+    open_with_any("correct horse", &salts[..1], &enc),
+    Err(PasswordError::WrongPassword)
+  ));
+  assert!(matches!(
+    open_with_any("correct horse", &salts, &plain),
+    Err(PasswordError::NotSealed)
+  ));
+}
+
+#[test]
+fn a_seal_after_an_unfinished_change_leaves_no_marker_of_the_other_key() {
+  let (old, new) = (make_key(), make_key());
+  let work = TempDir::new().unwrap();
+  let plain = work.path().join("plain");
+  let enc = work.path().join("enc");
+  std::fs::create_dir_all(&plain).unwrap();
+  std::fs::write(plain.join("x"), b"data").unwrap();
+  encrypt_profile_dir(&old, &plain, &enc, &[]).unwrap();
+  let _unfinished = rekey_profile_dir(&old, &new, &enc).unwrap();
+  assert!(is_changing(&enc));
+
+  let copy = work.path().join("copy");
+  let baseline = decrypt_profile_dir(&old, &enc, &copy).unwrap().baseline;
+  reencrypt_changed_files(&old, &copy, &enc, &[], &baseline).unwrap();
+
+  assert!(!is_changing(&enc));
+  assert!(verify_key_against_dir(&old, &enc).is_ok());
+  assert!(verify_key_against_dir(&new, &enc).is_err());
 }
 
 #[test]

@@ -9,6 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { appFromEnvironment } from "../lib/app.mjs";
 import { TEST_BROWSER_VERSION, TEST_IDENTITY_ID } from "../lib/fixtures.mjs";
+import { serverThatCanGo } from "../lib/sync-relay.mjs";
 
 const syncUrl = process.env.DONUT_E2E_SYNC_URL;
 const syncToken = process.env.DONUT_E2E_SYNC_TOKEN;
@@ -29,6 +30,23 @@ async function remoteKeys(prefix, { url = syncUrl, token = syncToken } = {}) {
   return (await response.json()).objects.map((object) => object.key);
 }
 
+/** Whether an object under `prefix` on the test server says `text`. */
+async function remoteSays(prefix, text) {
+  for (const key of await remoteKeys(prefix)) {
+    const response = await fetch(`${syncUrl}/v1/objects/presign-download`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${syncToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ key, expiresIn: 300 }),
+    });
+    const { url } = await response.json();
+    if ((await (await fetch(url)).text()) === text) return true;
+  }
+  return false;
+}
+
 const waitFor = (app, callback, description, timeoutMs = 60_000) =>
   app.waitFor(callback, { description, timeoutMs, intervalMs: 250 });
 
@@ -37,13 +55,13 @@ async function configureSync(app, url = syncUrl) {
   await app.invoke("restart_sync_service");
 }
 
-const createProfile = (app, name, proxyId = null) =>
+const createProfile = (app, name) =>
   app.invoke("create_browser_profile_new", {
     name,
     browserStr: "wayfern",
     version: TEST_BROWSER_VERSION,
     releaseType: "stable",
-    proxyId,
+    proxyId: null,
     vpnId: null,
     wayfernConfig: { identity_id: TEST_IDENTITY_ID },
     groupId: null,
@@ -101,50 +119,6 @@ async function filesSaying(folder, text) {
   return read.filter((content) => content === text).length;
 }
 
-/** The sync server behind a switch: `away` drops every connection. */
-async function serverThatCanGo() {
-  let away = false;
-  const relay = createServer(async (request, response) => {
-    if (away) {
-      request.socket.destroy();
-      return;
-    }
-    try {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      const body = Buffer.concat(chunks);
-      const upstream = await fetch(`${syncUrl}${request.url}`, {
-        method: request.method,
-        headers: {
-          authorization: request.headers.authorization ?? "",
-          "content-type": "application/json",
-        },
-        ...(body.length ? { body } : {}),
-        signal: AbortSignal.timeout(10_000),
-      });
-      response.writeHead(upstream.status, {
-        "content-type": "application/json",
-      });
-      response.end(await upstream.text());
-    } catch {
-      if (!response.headersSent) response.writeHead(502);
-      response.end();
-    }
-  });
-  await new Promise((resolve) => relay.listen(0, "127.0.0.1", resolve));
-  return {
-    url: `http://127.0.0.1:${relay.address().port}`,
-    setAway(value) {
-      away = value;
-      if (value) relay.closeAllConnections();
-    },
-    async close() {
-      relay.closeAllConnections();
-      await new Promise((resolve) => relay.close(resolve));
-    },
-  };
-}
-
 test("a profile changed on two devices keeps this device's copy and puts the other aside", async () => {
   assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
   const deviceA = appFromEnvironment("sync-two-histories-a");
@@ -187,11 +161,10 @@ test("a profile changed on two devices keeps this device's copy and puts the oth
     );
 
     await deviceB.start();
-    const kept = path.join(deviceB.dataRoot, "data", "local-backups");
     await waitFor(
       deviceB,
-      async () => (await filesSaying(kept, "what A did, longer")) > 0,
-      "A's history is put aside on B",
+      () => remoteSays(`snapshots/profiles/${id}/`, "what A did, longer"),
+      "A's history is put aside as a restore point",
     );
     assert.equal(
       await readFile(preferencesOf(deviceB, id), "utf8"),
@@ -216,7 +189,7 @@ test("a profile changed on two devices keeps this device's copy and puts the oth
 test("a proxy deleted while the server is away does not come back", async () => {
   assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
   const app = appFromEnvironment("sync-owed-delete");
-  const server = await serverThatCanGo();
+  const server = await serverThatCanGo(syncUrl);
   try {
     await app.start();
     await configureSync(app, server.url);
@@ -297,6 +270,12 @@ async function startOwlServer(dataDir) {
       reject(new Error(`The server stopped with ${code}: ${output}`)),
     );
   });
+  // The link is printed a moment before the server listens.
+  const deadline = Date.now() + 30_000;
+  while (!(await fetch(url).catch(() => null))) {
+    if (Date.now() > deadline) throw new Error(`Not listening: ${output}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   return {
     url,
     link,
@@ -321,9 +300,18 @@ test("stopping a profile's sharing takes its proxy off the Owl server, and shari
 
     const own = await createProxy(app, "Only This Profile", "secret");
     const shared = await createProxy(app, "Two Profiles", "secret");
-    const first = await createProfile(app, "First Shared", own.id);
-    const second = await createProfile(app, "Second Shared", shared.id);
-    const third = await createProfile(app, "Third Shared", shared.id);
+    // A new profile is refused a proxy that does not answer, so it comes after.
+    const withProxy = async (name, proxyId) => {
+      const profile = await createProfile(app, name);
+      await app.invoke("update_profile_proxy", {
+        profileId: profile.id,
+        proxyId,
+      });
+      return profile;
+    };
+    const first = await withProxy("First Shared", own.id);
+    const second = await withProxy("Second Shared", shared.id);
+    const third = await withProxy("Third Shared", shared.id);
     const share = (profileId, syncMode) =>
       app.invoke("set_profile_sync_mode", { profileId, syncMode });
     for (const { id } of [first, second, third]) await share(id, "Regular");
@@ -366,5 +354,262 @@ test("stopping a profile's sharing takes its proxy off the Owl server, and shari
   } finally {
     await app.close();
     await owl?.close();
+  }
+});
+
+const profileOn = async (app, id) =>
+  (await app.invoke("list_browser_profiles")).find((item) => item.id === id);
+const opensWith = (app, profileId, password) =>
+  app.invoke("verify_profile_password", { profileId, password }).then(
+    () => true,
+    () => false,
+  );
+/** The marker every seal writes anew, so equal ones mean the same files. */
+const sealOf = async (app, id) => {
+  const marker = path.join(
+    app.dataRoot,
+    "data",
+    "profiles",
+    id,
+    "profile",
+    ".donut-pw-verify",
+  );
+  return (await readFile(marker).catch(() => Buffer.of())).toString("hex");
+};
+
+test("a password set, changed and removed on one device follows to the other", async () => {
+  assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
+  const readable = "readable by anyone";
+  const [first, second] = ["the first password", "the second password"];
+  const deviceA = appFromEnvironment("sync-password-a");
+  const deviceB = appFromEnvironment("sync-password-b");
+  // Asking with a password in a loop would run into the lockout.
+  const sameSeal = (id) => async () =>
+    (await sealOf(deviceA, id)) === (await sealOf(deviceB, id));
+  try {
+    await Promise.all([deviceA.start(), deviceB.start()]);
+    await Promise.all([configureSync(deviceA), configureSync(deviceB)]);
+    const { id } = await createProfile(deviceA, "Sealed Elsewhere");
+    await writePreferences(deviceA, id, readable);
+    await deviceA.invoke("set_profile_sync_mode", {
+      profileId: id,
+      syncMode: "Regular",
+    });
+    await waitFor(
+      deviceA,
+      async () => (await lastSync(deviceA, id)) != null,
+      "device A uploads",
+    );
+    await deviceB.invoke("restart_sync_service");
+    await waitFor(
+      deviceB,
+      async () =>
+        (await readFile(preferencesOf(deviceB, id), "utf8").catch(
+          () => null,
+        )) === readable,
+      "device B downloads",
+    );
+    // A cache never syncs, and says as much about the profile as the rest.
+    const cache = path.join(
+      path.dirname(preferencesOf(deviceB, id)),
+      "Cache",
+      "Cache_Data",
+      "f_000001",
+    );
+    await mkdir(path.dirname(cache), { recursive: true });
+    await writeFile(cache, readable);
+
+    await deviceA.invoke("set_profile_password", {
+      profileId: id,
+      password: first,
+    });
+    await deviceA.invoke("request_profile_sync", { profileId: id });
+    const folderOnB = path.join(deviceB.dataRoot, "data", "profiles", id);
+    await waitFor(
+      deviceB,
+      async () =>
+        (await profileOn(deviceB, id))?.password_protected === true &&
+        (await filesSaying(folderOnB, readable)) === 0,
+      "B holds sealed files only",
+    );
+    await waitFor(deviceB, sameSeal(id), "B has A's password and files");
+    assert.equal(await opensWith(deviceB, id, first), true);
+    assert.equal(await opensWith(deviceB, id, second), false);
+
+    await deviceA.invoke("change_profile_password", {
+      profileId: id,
+      oldPassword: first,
+      newPassword: second,
+    });
+    await deviceA.invoke("request_profile_sync", { profileId: id });
+    await waitFor(deviceB, sameSeal(id), "B follows the changed password");
+    assert.equal(await opensWith(deviceB, id, second), true);
+    assert.equal(await opensWith(deviceB, id, first), false);
+
+    await deviceA.invoke("remove_profile_password", {
+      profileId: id,
+      password: second,
+    });
+    await deviceA.invoke("request_profile_sync", { profileId: id });
+    await waitFor(
+      deviceB,
+      async () =>
+        (await readFile(preferencesOf(deviceB, id), "utf8").catch(
+          () => null,
+        )) === readable,
+      "B gets the readable files back",
+    );
+    // A record from elsewhere never lifts a protection; the person here does.
+    if ((await profileOn(deviceB, id)).password_protected) {
+      await deviceB.invoke("remove_profile_password", {
+        profileId: id,
+        password: second,
+      });
+    }
+    assert.equal((await profileOn(deviceB, id)).password_protected, false);
+    assert.equal(await readFile(preferencesOf(deviceB, id), "utf8"), readable);
+  } catch (error) {
+    await deviceA.capture("failure-a");
+    await deviceB.capture("failure-b");
+    throw error;
+  } finally {
+    await Promise.all([deviceA.close(), deviceB.close()]);
+  }
+});
+
+test("a password changed or set on one device outlives what the other did offline", async () => {
+  assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
+  const [first, second] = ["the first password", "the second password"];
+  const usedOnB = "a sealed file B wrote";
+  const deviceA = appFromEnvironment("sync-password-offline-a");
+  const deviceB = appFromEnvironment("sync-password-offline-b");
+  const server = await serverThatCanGo(syncUrl);
+  const sameSeal = (id) => async () => {
+    const [onA, onB] = await Promise.all([
+      sealOf(deviceA, id),
+      sealOf(deviceB, id),
+    ]);
+    return onA !== "" && onA === onB;
+  };
+  const nameOn = async (app, id) => (await profileOn(app, id))?.name;
+  const syncUp = async (id) => {
+    const before = await lastSync(deviceA, id);
+    await deviceA.invoke("request_profile_sync", { profileId: id });
+    await waitFor(
+      deviceA,
+      async () => (await lastSync(deviceA, id)) !== before,
+      "device A uploads the password",
+    );
+  };
+  // Later than what A did: the record of the last edit wins.
+  const renameOffline = async (id, newName) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await deviceB.invoke("rename_profile", { profileId: id, newName });
+  };
+  try {
+    await Promise.all([deviceA.start(), deviceB.start()]);
+    await Promise.all([
+      configureSync(deviceA),
+      configureSync(deviceB, server.url),
+    ]);
+    const changed = await createProfile(deviceA, "Changed Elsewhere");
+    const set = await createProfile(deviceA, "Set Elsewhere");
+    for (const { id } of [changed, set]) {
+      await writePreferences(deviceA, id, "the same on both");
+    }
+    await deviceA.invoke("set_profile_password", {
+      profileId: changed.id,
+      password: first,
+    });
+    for (const { id } of [changed, set]) {
+      await deviceA.invoke("set_profile_sync_mode", {
+        profileId: id,
+        syncMode: "Regular",
+      });
+    }
+    await waitFor(
+      deviceA,
+      async () =>
+        (await lastSync(deviceA, changed.id)) != null &&
+        (await lastSync(deviceA, set.id)) != null,
+      "device A uploads both",
+    );
+    await deviceB.invoke("restart_sync_service");
+    await waitFor(deviceB, sameSeal(changed.id), "B has the sealed files");
+    await waitFor(
+      deviceB,
+      async () =>
+        (await lastSync(deviceB, changed.id)) != null &&
+        (await lastSync(deviceB, set.id)) != null,
+      "device B is level with A",
+    );
+    assert.equal(await opensWith(deviceB, changed.id, first), true);
+
+    server.setAway(true);
+    await deviceA.invoke("change_profile_password", {
+      profileId: changed.id,
+      oldPassword: first,
+      newPassword: second,
+    });
+    await syncUp(changed.id);
+    await deviceA.invoke("set_profile_password", {
+      profileId: set.id,
+      password: first,
+    });
+    await syncUp(set.id);
+
+    // B renames both, uses the sealed one, and gets a password wrong.
+    await renameOffline(changed.id, "Changed And Renamed");
+    await renameOffline(set.id, "Set And Renamed");
+    assert.equal(await opensWith(deviceB, changed.id, second), false);
+    await writeFile(
+      path.join(
+        deviceB.dataRoot,
+        "data",
+        "profiles",
+        changed.id,
+        "profile",
+        "b".repeat(32),
+      ),
+      usedOnB,
+    );
+
+    server.setAway(false);
+    await deviceB.invoke("restart_sync_service");
+    await waitFor(deviceB, sameSeal(changed.id), "B takes the new password");
+    await waitFor(deviceB, sameSeal(set.id), "B takes the sealed files");
+    const kept = path.join(deviceB.dataRoot, "data", "local-backups");
+    assert.equal(await filesSaying(kept, usedOnB), 1, "B's copy is put aside");
+    assert.equal(
+      await filesSaying(
+        path.join(deviceB.dataRoot, "data", "profiles"),
+        usedOnB,
+      ),
+      0,
+    );
+    await waitFor(
+      deviceA,
+      async () =>
+        (await nameOn(deviceA, changed.id)) === "Changed And Renamed" &&
+        (await nameOn(deviceA, set.id)) === "Set And Renamed",
+      "A gets the names",
+    );
+    await waitFor(
+      deviceB,
+      async () => (await profileOn(deviceB, set.id)).password_protected,
+      "B knows the profile has a password",
+    );
+    for (const app of [deviceA, deviceB]) {
+      assert.equal(await opensWith(app, changed.id, second), true);
+      assert.equal(await opensWith(app, changed.id, first), false);
+      assert.equal(await opensWith(app, set.id, first), true);
+    }
+  } catch (error) {
+    await deviceA.capture("failure-a");
+    await deviceB.capture("failure-b");
+    throw error;
+  } finally {
+    await Promise.all([deviceA.close(), deviceB.close()]);
+    await server.close();
   }
 });

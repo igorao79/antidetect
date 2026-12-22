@@ -419,6 +419,150 @@ fn a_copy_with_changes_waits_for_the_password_set_on_another_device() {
   fresh_test_state(&profile.id);
 }
 
+/// The record another device sent: an edit of its own, with the salt it knew.
+fn record_from_elsewhere(id: &uuid::Uuid, protected: bool, salt: Option<&str>) {
+  ProfileManager::instance()
+    .update_stored(id, |stored| {
+      stored.password_protected = protected;
+      stored.encryption_salt = salt.map(str::to_string);
+      true
+    })
+    .unwrap();
+}
+
+#[test]
+#[serial_test::serial]
+fn a_record_that_brings_an_earlier_salt_back_locks_nobody_out() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (set, store) = protected_profile("renamed-elsewhere");
+  let id = set.id.to_string();
+  let unlock = |password: &str| rt.block_on(unlock_profile(id.clone(), password.into()));
+  let change =
+    |old: &str, new: &str| rt.block_on(change_profile_password(id.clone(), old.into(), new.into()));
+
+  change(PASSWORD, "newpassword!").unwrap();
+  record_from_elsewhere(&set.id, true, set.encryption_salt.as_deref());
+  fresh_test_state(&set.id);
+
+  assert_eq!(
+    parse_err_code(&unlock(PASSWORD).unwrap_err()),
+    Some("INCORRECT_PASSWORD")
+  );
+  unlock("newpassword!").unwrap();
+  prepare_for_launch(&load_profile(&set.id).unwrap()).unwrap();
+  let opened = opened_with(&get_cached_key(&set.id).unwrap(), &store);
+  assert_eq!(opened["Default/Cookies"], b"sqlite-data");
+
+  // The next change, and a removal, go by the salt that opens the files too.
+  change("newpassword!", "third password").unwrap();
+  record_from_elsewhere(&set.id, true, set.encryption_salt.as_deref());
+  rt.block_on(remove_profile_password(id.clone(), "third password".into()))
+    .unwrap();
+  assert_eq!(
+    std::fs::read(store.join("Default/Cookies")).unwrap(),
+    b"sqlite-data"
+  );
+  assert_eq!(seal_salt::read(&profile_root(&set.id)), None);
+  fresh_test_state(&set.id);
+}
+
+#[test]
+#[serial_test::serial]
+fn files_put_back_from_before_a_password_change_open_with_the_earlier_one() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (set, store) = protected_profile("restored");
+  let id = set.id.to_string();
+  let before = TempDir::new().unwrap();
+  let copy = |from: &Path, to: &Path| {
+    crate::profile_importer::ProfileImporter::copy_directory_recursive(from, to).unwrap();
+  };
+  copy(&store, before.path());
+  rt.block_on(change_profile_password(
+    id.clone(),
+    PASSWORD.into(),
+    "newpassword!".into(),
+  ))
+  .unwrap();
+
+  // As a restore point of an app that kept no salt with the files.
+  std::fs::remove_dir_all(&store).unwrap();
+  copy(before.path(), &store);
+  fresh_test_state(&set.id);
+
+  rt.block_on(unlock_profile(id, PASSWORD.into())).unwrap();
+  let root = profile_root(&set.id);
+  assert_eq!(seal_salt::read(&root), set.encryption_salt, "put right");
+  fresh_test_state(&set.id);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_record_without_the_password_of_its_files_gets_it_back() {
+  let _scratch = Scratch::new();
+  let (set, store) = protected_profile("set-elsewhere");
+  assert!(!adopt_seal(&set.id).unwrap());
+
+  record_from_elsewhere(&set.id, false, None);
+  assert!(adopt_seal(&set.id).unwrap());
+  let adopted = load_profile(&set.id).unwrap();
+  assert!(adopted.password_protected);
+  assert_eq!(adopted.encryption_salt, set.encryption_salt);
+  assert_eq!(adopted.updated_at, set.updated_at, "no edit of its own");
+
+  // Readable files need no password.
+  record_from_elsewhere(&set.id, false, None);
+  std::fs::remove_dir_all(&store).unwrap();
+  populate_plaintext_dir(&store);
+  assert!(!adopt_seal(&set.id).unwrap());
+  fresh_test_state(&set.id);
+}
+
+#[test]
+#[serial_test::serial]
+fn encrypted_sync_keeps_the_salt_its_own_key_is_made_from() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let profile = make_profile("encrypted");
+  let synced_with = fresh_salt();
+  let store = profile_full_path(&profile, &ProfileManager::instance().get_profiles_dir());
+  populate_plaintext_dir(&store);
+  ProfileManager::instance()
+    .save_profile(&BrowserProfile {
+      sync_mode: crate::profile::types::SyncMode::Encrypted,
+      encryption_salt: Some(synced_with.clone()),
+      ..profile.clone()
+    })
+    .unwrap();
+  fresh_test_state(&profile.id);
+  let id = profile.id.to_string();
+  let root = profile_root(&profile.id);
+  let salt_file = || std::fs::read(root.join(seal_salt::FILE_NAME)).unwrap();
+  let salt = || load_profile(&profile.id).unwrap().encryption_salt;
+
+  rt.block_on(set_profile_password(id.clone(), PASSWORD.into()))
+    .unwrap();
+  assert_eq!(salt().as_ref(), Some(&synced_with));
+  let set = salt_file();
+  std::thread::sleep(Duration::from_millis(1100));
+  rt.block_on(change_profile_password(
+    id.clone(),
+    PASSWORD.into(),
+    "newpassword!".into(),
+  ))
+  .unwrap();
+  assert_eq!(salt().as_ref(), Some(&synced_with));
+  assert_ne!(salt_file(), set, "another device sees the change");
+  assert!(rt
+    .block_on(unlock_profile(id.clone(), PASSWORD.into()))
+    .is_err());
+  rt.block_on(remove_profile_password(id, "newpassword!".into()))
+    .unwrap();
+  assert_eq!(salt().as_ref(), Some(&synced_with));
+  fresh_test_state(&profile.id);
+}
+
 #[test]
 #[serial_test::serial]
 fn a_password_is_not_set_over_files_sealed_on_another_device() {

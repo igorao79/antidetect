@@ -771,8 +771,8 @@ impl CamoufoxManager {
       },
     };
     prefs.write(&profile_path)?;
-    if prefs.restore && !prefs.in_memory {
-      crate::camoufox::session_files::resume_as_recovery(&profile_path);
+    if !prefs.in_memory {
+      crate::camoufox::session_files::hand_over(&profile_path, prefs.restore);
     }
 
     // Bookmarks are a convenience: a list that cannot be handed over never

@@ -179,6 +179,12 @@ pub fn is_marked(dir: &Path) -> bool {
   dir.join(VERIFY_FILE_NAME).exists() || dir.join(NEXT_VERIFY_FILE_NAME).exists()
 }
 
+/// Whether a change of passwords stopped before it was finished: the folder
+/// holds the files under both, and the record says which one is right.
+pub fn is_changing(dir: &Path) -> bool {
+  dir.join(NEXT_VERIFY_FILE_NAME).exists()
+}
+
 /// Sealed files that lost their marker still count as sealed: nothing may take
 /// them for a browser's own. Hidden files belong to neither.
 pub fn contents(dir: &Path) -> Contents {
@@ -550,6 +556,12 @@ pub fn reencrypt_changed_files(
   }
 
   write_verifier(key, encrypted_dir, VERIFY_FILE_NAME)?;
+  // Whatever another key sealed is gone from the folder, so its marker would
+  // open an empty profile.
+  match std::fs::remove_file(encrypted_dir.join(NEXT_VERIFY_FILE_NAME)) {
+    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+    _ => {}
+  }
   Ok((rewrote, sealed))
 }
 
@@ -706,17 +718,23 @@ pub fn has_cached_key(profile_id: &uuid::Uuid) -> bool {
     .unwrap_or(false)
 }
 
-/// Convenience: derive + verify against the encrypted dir + cache the key on success.
-pub fn unlock(
-  profile_id: uuid::Uuid,
+/// The key `password` makes with the first of `salts` that opens the folder,
+/// and that salt. No salt at all is `InvalidFormat`.
+pub fn open_with_any(
   password: &str,
-  salt: &str,
+  salts: &[String],
   encrypted_dir: &Path,
-) -> PasswordResult<()> {
-  let key = derive_profile_key(password, salt).map_err(PasswordError::Encryption)?;
-  verify_key_against_dir(&key, encrypted_dir)?;
-  cache_key(profile_id, key);
-  Ok(())
+) -> PasswordResult<([u8; 32], String)> {
+  let mut refusal = PasswordError::InvalidFormat;
+  for salt in salts {
+    let key = derive_profile_key(password, salt).map_err(PasswordError::Encryption)?;
+    match verify_key_against_dir(&key, encrypted_dir) {
+      Ok(()) => return Ok((key, salt.clone())),
+      Err(e @ PasswordError::WrongPassword) => refusal = e,
+      Err(e) => return Err(e),
+    }
+  }
+  Err(refusal)
 }
 
 pub fn fresh_salt() -> String {

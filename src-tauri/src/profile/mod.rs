@@ -13,6 +13,7 @@ pub mod password;
 pub mod patch;
 pub mod portable;
 pub mod quick;
+pub mod seal_salt;
 mod sealed_swap;
 pub mod startup;
 pub mod trash;

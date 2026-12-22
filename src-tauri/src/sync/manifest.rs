@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use super::types::{SyncError, SyncResult};
+use crate::profile::seal_salt::FILE_NAME as SALT_FILE_NAME;
 
 /// Default exclude patterns for volatile browser profile files.
 /// Patterns use `**/` prefix to match at any directory depth, since the sync
@@ -95,6 +96,9 @@ pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[
   // regeneration. Keep excluding it so any markers left on disk from
   // prior builds never get uploaded.
   ".last-fp-refresh",
+  // Wrong passwords typed on this computer. Synced, one of them counted as a
+  // change of the profile, and took part in deciding whose copy wins.
+  crate::profile::password::ATTEMPTS_FILE_NAME,
 ];
 
 /// A single file entry in the manifest
@@ -510,7 +514,9 @@ impl Changed {
 }
 
 /// A digest of a manifest's files by path and content. Times are left out:
-/// a copy with the same content is the same copy.
+/// a copy with the same content is the same copy. So is the salt beside sealed
+/// files: another password gives every one of them another name and content,
+/// while a device may write a missing salt file without changing the profile.
 pub fn files_digest(manifest: &SyncManifest) -> String {
   use sha2::Digest;
   hex(files_hasher(manifest).finalize())
@@ -537,6 +543,7 @@ fn files_hasher(manifest: &SyncManifest) -> sha2::Sha256 {
   let mut files: Vec<(&str, &str)> = manifest
     .files
     .iter()
+    .filter(|f| f.path != SALT_FILE_NAME)
     .map(|f| (f.path.as_str(), f.hash.as_str()))
     .collect();
   files.sort_unstable();
@@ -596,6 +603,7 @@ pub fn save_synced(
   if let Some(parent) = path.parent() {
     fs::create_dir_all(parent)?;
   }
+  let seals = seals_of(local, remote_manifest);
   let (local, remote) = (files_digest(local), files_digest(remote_manifest));
   let text = if local == remote {
     local
@@ -605,7 +613,47 @@ pub fn save_synced(
   let part = path.with_extension("part");
   fs::write(&part, text)?;
   fs::rename(part, path)?;
+  fs::write(synced_seal_path(profile_dir), seals)?;
   note_seen(profile_dir, remote_manifest)
+}
+
+fn synced_seal_path(profile_dir: &Path) -> std::path::PathBuf {
+  profile_dir.join(".donut-sync").join("synced-seal")
+}
+
+/// Which password the files are sealed with, as far as a manifest tells:
+/// none, one an app from before `seal_salt.rs` set, or the salt file's hash.
+fn seal_id(manifest: &SyncManifest) -> &str {
+  if !is_password_sealed(manifest) {
+    return "open";
+  }
+  manifest
+    .files
+    .iter()
+    .find(|file| file.path == SALT_FILE_NAME)
+    .map_or("sealed", |file| file.hash.as_str())
+}
+
+/// Both sides' seals. They differ without a change of password where only one
+/// has the salt file: it counts as no change, so it waits for one to go along.
+fn seals_of(local: &SyncManifest, remote: &SyncManifest) -> String {
+  format!("{}\n{}", seal_id(local), seal_id(remote))
+}
+
+/// Whether the password was set, changed or removed on another device since
+/// the last sync, and not here. The person did that on purpose: when both
+/// copies changed, this device's would bring the earlier password back.
+pub fn resealed_elsewhere(profile_dir: &Path, local: &SyncManifest, remote: &SyncManifest) -> bool {
+  let Ok(synced) = fs::read_to_string(synced_seal_path(profile_dir)) else {
+    return false;
+  };
+  synced
+    .split_once('\n')
+    .is_some_and(|(synced_local, synced_remote)| {
+      synced_local == seal_id(local)
+        && synced_remote != seal_id(remote)
+        && seal_id(local) != seal_id(remote)
+    })
 }
 
 pub fn changed_since_sync(
@@ -619,11 +667,11 @@ pub fn changed_since_sync(
     return Changed::Unknown;
   };
   let synced_remote = sides.next().unwrap_or(synced_local);
-  match (
-    files_digest(local) != synced_local,
-    files_digest(remote) != synced_remote,
-  ) {
+  let (local, remote_files) = (files_digest(local), files_digest(remote));
+  match (local != synced_local, remote_files != synced_remote) {
     (false, false) => Changed::Neither,
+    // Both hold the same files, whatever they held before.
+    (true, true) if local == remote_files => Changed::Neither,
     (true, false) => Changed::Local,
     (_, true) if server_went_back(profile_dir, remote) => {
       log::warn!("The server holds an earlier copy again, this device's is kept");
@@ -1339,6 +1387,69 @@ mod tests {
         .collect(),
       encrypted: false,
     }
+  }
+
+  #[test]
+  fn only_a_password_set_changed_or_removed_elsewhere_outranks_this_copy() {
+    const AT: &str = "2026-01-01T00:00:00Z";
+    const MARKER: &str = "profile/.donut-pw-verify";
+    let open = manifest_at(AT, &[("profile/key4.db", "k")]);
+    let earlier = manifest_at(AT, &[(MARKER, "v"), (SALT_FILE_NAME, "one")]);
+    let used = manifest_at(AT, &[(MARKER, "w"), (SALT_FILE_NAME, "one")]);
+    let changed = manifest_at(AT, &[(MARKER, "x"), (SALT_FILE_NAME, "two")]);
+    let other = manifest_at(AT, &[(MARKER, "y"), (SALT_FILE_NAME, "three")]);
+    let unnamed = manifest_at(AT, &[(MARKER, "z")]);
+    let outranked = |synced: &SyncManifest, local: &SyncManifest, remote: &SyncManifest| {
+      let dir = TempDir::new().unwrap();
+      save_synced(dir.path(), synced, synced).unwrap();
+      resealed_elsewhere(dir.path(), local, remote)
+    };
+
+    assert!(outranked(&earlier, &used, &changed), "changed");
+    assert!(outranked(&open, &open, &changed), "set");
+    assert!(outranked(&earlier, &used, &open), "removed");
+    assert!(outranked(&unnamed, &unnamed, &changed), "an older app's");
+    assert!(!outranked(&earlier, &used, &used), "only used");
+    assert!(!outranked(&earlier, &changed, &used), "changed here");
+    assert!(!outranked(&earlier, &changed, &other), "changed on both");
+    let dir = TempDir::new().unwrap();
+    assert!(!resealed_elsewhere(dir.path(), &used, &changed), "no note");
+
+    // Opening the files wrote the salt file here, and the server has none yet.
+    save_synced(dir.path(), &earlier, &unnamed).unwrap();
+    let used_there = manifest_at(AT, &[(MARKER, "u")]);
+    assert!(!resealed_elsewhere(dir.path(), &used, &used_there), "used");
+    assert!(resealed_elsewhere(dir.path(), &used, &changed), "changed");
+  }
+
+  #[test]
+  fn wrong_passwords_and_a_written_salt_file_change_nothing() {
+    let dir = TempDir::new().unwrap();
+    let write = |path: &str, text: &str| fs::write(dir.path().join(path), text).unwrap();
+    let manifest = || generate_manifest("p", dir.path(), &mut HashCache::default()).unwrap();
+    fs::create_dir_all(dir.path().join("profile")).unwrap();
+    write("profile/.donut-pw-verify", "marker");
+    save_synced(dir.path(), &manifest(), &manifest()).unwrap();
+    let synced = manifest();
+
+    write(crate::profile::password::ATTEMPTS_FILE_NAME, "{}");
+    assert_eq!(manifest().files, synced.files, "never synced");
+    write(SALT_FILE_NAME, "{}");
+    let salted = manifest();
+    assert_eq!(salted.files.len(), synced.files.len() + 1);
+    assert_eq!(
+      changed_since_sync(dir.path(), &salted, &synced),
+      Changed::Neither
+    );
+  }
+
+  #[test]
+  fn two_copies_that_became_the_same_are_no_conflict() {
+    let dir = TempDir::new().unwrap();
+    let before = manifest_at("2026-01-01T00:00:00Z", &[("profile/a", "1")]);
+    let now = manifest_at("2026-01-02T00:00:00Z", &[("profile/a", "2")]);
+    save_synced(dir.path(), &before, &before).unwrap();
+    assert_eq!(changed_since_sync(dir.path(), &now, &now), Changed::Neither);
   }
 
   #[test]

@@ -1,7 +1,7 @@
 use crate::profile::manager::ProfileManager;
 use crate::profile::BrowserProfile;
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -11,6 +11,20 @@ use tauri::AppHandle;
 /// An expiry this large can only be milliseconds: as seconds it would be
 /// the year 5138.
 const MILLISECOND_EXPIRY_FLOOR: i64 = 100_000_000_000;
+
+/// Firefox stores a cookie that set no SameSite as 256, which is -1 in a
+/// `UnifiedCookie`. Taken as it is, every such cookie became a strict one in
+/// the profile it was copied to, and exported logins stopped being sent.
+pub fn same_site_from_firefox(stored: i64) -> i32 {
+  match stored {
+    0..=2 => stored as i32,
+    _ => -1,
+  }
+}
+
+/// Session cookies are written with a lifetime, or they would not outlive the
+/// next launch.
+const SESSION_COOKIE_LIFETIME_SECS: i64 = 30 * 86400;
 
 fn firefox_expiry_scale_for(largest_stored: Option<i64>, schema_version: i64) -> i64 {
   let in_ms = match largest_stored {
@@ -552,7 +566,7 @@ impl CookieManager {
           expires: row.get::<_, i64>(4)? / expiry_scale,
           is_secure: row.get::<_, i32>(5)? != 0,
           is_http_only: row.get::<_, i32>(6)? != 0,
-          same_site: row.get(7)?,
+          same_site: same_site_from_firefox(row.get(7)?),
           creation_time: row.get::<_, i64>(8)? / 1_000_000,
           last_accessed: row.get::<_, i64>(9)? / 1_000_000,
         })
@@ -676,7 +690,7 @@ impl CookieManager {
       .unwrap()
       .as_secs() as i64;
     // Session cookies get 30 days of persistence so they survive restart.
-    let session_cookie_expiry = now + 30 * 86400;
+    let session_cookie_expiry = now + SESSION_COOKIE_LIFETIME_SECS;
 
     for cookie in cookies {
       let expiry = if cookie.expires > 0 {
@@ -728,31 +742,90 @@ impl CookieManager {
           .map_err(|e| format!("Failed to update cookie: {e}"))?;
         replaced += 1;
       } else {
-        let mut names = vec!["name", "value", "host", "path", "expiry"];
-        let mut values: Vec<SqlValue> = vec![
-          SqlValue::Text(cookie.name.clone()),
-          SqlValue::Text(cookie.value.clone()),
-          SqlValue::Text(cookie.domain.clone()),
-          SqlValue::Text(cookie.path.clone()),
-          SqlValue::Integer(expiry),
-        ];
-        for (column, value) in &present {
-          names.push(column);
-          values.push(value.clone());
-        }
-        let sql = format!(
-          "INSERT INTO moz_cookies ({}) VALUES ({})",
-          names.join(", "),
-          vec!["?"; names.len()].join(", ")
-        );
-        conn
-          .execute(&sql, rusqlite::params_from_iter(values))
-          .map_err(|e| format!("Failed to insert cookie: {e}"))?;
+        Self::insert_firefox_cookie(&conn, cookie, expiry, &present)?;
         copied += 1;
       }
     }
 
     Ok((copied, replaced))
+  }
+
+  fn insert_firefox_cookie(
+    conn: &Connection,
+    cookie: &UnifiedCookie,
+    expiry: i64,
+    present: &[&(&str, SqlValue)],
+  ) -> Result<(), String> {
+    let mut names = vec!["name", "value", "host", "path", "expiry"];
+    let mut values: Vec<SqlValue> = vec![
+      SqlValue::Text(cookie.name.clone()),
+      SqlValue::Text(cookie.value.clone()),
+      SqlValue::Text(cookie.domain.clone()),
+      SqlValue::Text(cookie.path.clone()),
+      SqlValue::Integer(expiry),
+    ];
+    for (column, value) in present {
+      names.push(column);
+      values.push(value.clone());
+    }
+    let sql = format!(
+      "INSERT INTO moz_cookies ({}) VALUES ({})",
+      names.join(", "),
+      vec!["?"; names.len()].join(", ")
+    );
+    conn
+      .execute(&sql, rusqlite::params_from_iter(values))
+      .map(|_| ())
+      .map_err(|e| format!("Failed to insert cookie: {e}"))
+  }
+
+  /// Keeps the cookies of a Camoufox profile's last session for a launch that
+  /// does not take the session up again: Firefox forgets them then, and with
+  /// them the logins of many sites. They get the lifetime an imported session
+  /// cookie gets. One the database has is newer than the session file.
+  pub fn keep_session_cookies(profile_dir: &Path) -> Result<usize, String> {
+    let session = crate::camoufox::session_cookies::read_unpartitioned(profile_dir);
+    if session.is_empty() {
+      return Ok(0);
+    }
+    let db_path = profile_dir.join("cookies.sqlite");
+    if !db_path.exists() {
+      Self::create_empty_firefox_cookies_db(&db_path)?;
+    }
+    Self::ensure_firefox_cookie_schema(&db_path)?;
+    let conn = Connection::open(&db_path).map_err(|e| format!("Failed to open database: {e}"))?;
+    let columns = Self::moz_cookie_columns(&conn)?;
+    let now = crate::proxy_manager::now_secs() as i64;
+    let expiry = (now + SESSION_COOKIE_LIFETIME_SECS) * Self::firefox_expiry_scale(&conn)?;
+
+    let mut kept = 0;
+    for cookie in session {
+      let known = conn
+        .query_row(
+          "SELECT 1 FROM moz_cookies
+           WHERE host = ?1 AND name = ?2 AND path = ?3 AND originAttributes = ''",
+          params![&cookie.domain, &cookie.name, &cookie.path],
+          |_| Ok(()),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to look a cookie up: {e}"))?;
+      if known.is_some() {
+        continue;
+      }
+      let cookie = UnifiedCookie {
+        creation_time: now,
+        last_accessed: now,
+        ..cookie
+      };
+      let optional = Self::firefox_optional_values(&cookie, if cookie.is_secure { 2 } else { 1 });
+      let present: Vec<&(&str, SqlValue)> = optional
+        .iter()
+        .filter(|(column, _)| columns.contains(*column))
+        .collect();
+      Self::insert_firefox_cookie(&conn, &cookie, expiry, &present)?;
+      kept += 1;
+    }
+    Ok(kept)
   }
 
   /// Write cookies to a Camoufox profile with the same modes and counts as
@@ -818,8 +891,8 @@ impl CookieManager {
     scheme_map: i32,
   ) -> [(&'static str, SqlValue); FIREFOX_OPTIONAL_COLUMNS.len()] {
     // Firefox knows none (0), lax (1) and strict (2); a pasted cookie with no
-    // SameSite comes as Chromium's -1 and is stored as none, which is what
-    // Firefox does with a cookie that sets no SameSite.
+    // SameSite comes as Chromium's -1 and is stored as none, which Firefox
+    // sends in the same places as a cookie that set no SameSite.
     let same_site = i64::from(cookie.same_site.clamp(0, 2));
     [
       ("originAttributes", SqlValue::Text(String::new())),
@@ -936,7 +1009,7 @@ impl CookieManager {
     // (is_persistent = 0) makes Chromium drop it on the next flush, so the
     // imported account silently signs out on relaunch. Persisting it with a real
     // expiry keeps it alive (expires_utc=0 would otherwise mean 1601-01-01).
-    let session_cookie_expiry = now + 30 * 86400;
+    let session_cookie_expiry = now + SESSION_COOKIE_LIFETIME_SECS;
 
     for cookie in cookies {
       let expires = if cookie.expires > 0 {
@@ -2935,6 +3008,74 @@ mod tests {
     let read = CookieManager::read_firefox_cookies(&db_path).unwrap();
     assert_eq!(read[0].expires, 1_900_000_000, "read back in seconds");
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  /// Firefox 158 stores a cookie that set no SameSite as 256.
+  #[test]
+  fn a_firefox_cookie_without_same_site_never_becomes_strict() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.sqlite");
+    CookieManager::create_empty_firefox_cookies_db(&source).unwrap();
+    Connection::open(&source)
+      .unwrap()
+      .execute(
+        "INSERT INTO moz_cookies (name, value, host, path, expiry, isSecure, isHttpOnly,
+                                  sameSite, creationTime, lastAccessed)
+         VALUES ('sid', 'v', 'shop.test', '/', 1900000000000, 1, 1, 256, 0, 0)",
+        [],
+      )
+      .unwrap();
+
+    let read = CookieManager::read_firefox_cookies(&source).unwrap();
+    assert_eq!(read[0].same_site, -1);
+    let target = dir.path().join("target.sqlite");
+    CookieManager::write_firefox_cookies_with_mode(&target, &read, CookieWriteMode::Merge).unwrap();
+    let stored: i64 = Connection::open(&target)
+      .unwrap()
+      .query_row("SELECT sameSite FROM moz_cookies", [], |row| row.get(0))
+      .unwrap();
+    assert_eq!(stored, 0);
+  }
+
+  #[test]
+  fn session_cookies_are_kept_for_a_launch_without_the_last_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let keep = || CookieManager::keep_session_cookies(dir.path()).unwrap();
+    assert_eq!(keep(), 0);
+    assert!(!dir.path().join("cookies.sqlite").exists());
+
+    let session = r#"{"windows":[],"cookies":[
+      {"host":"shop.test","value":"in","name":"sid","path":"/","sameSite":256,
+       "originAttributes":{"partitionKey":"","userContextId":0}},
+      {"host":"shop.test","value":"other","name":"boxed","path":"/",
+       "originAttributes":{"partitionKey":"","userContextId":2}},
+      {"host":"ads.test","value":"other","name":"split","path":"/",
+       "originAttributes":{"partitionKey":"(https,shop.test)","userContextId":0}}
+    ]}"#;
+    std::fs::write(
+      dir.path().join("sessionstore.jsonlz4"),
+      crate::camoufox::session_cookies::tests::mozlz4(session),
+    )
+    .unwrap();
+    assert_eq!(keep(), 1);
+    let db = dir.path().join("cookies.sqlite");
+    let stored = CookieManager::read_firefox_cookies(&db).unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(
+      (stored[0].name.as_str(), stored[0].value.as_str()),
+      ("sid", "in")
+    );
+    let days = (stored[0].expires - crate::proxy_manager::now_secs() as i64) / 86400;
+    assert!((29..=30).contains(&days), "{days} days");
+
+    // What the browser stored since is newer than the session file.
+    Connection::open(&db)
+      .unwrap()
+      .execute("UPDATE moz_cookies SET value = 'newer'", [])
+      .unwrap();
+    assert_eq!(keep(), 0);
+    let stored = CookieManager::read_firefox_cookies(&db).unwrap();
+    assert_eq!(stored[0].value, "newer");
   }
 
   #[test]

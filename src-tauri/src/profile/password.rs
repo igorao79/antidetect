@@ -9,12 +9,12 @@
 use crate::events;
 use crate::profile::encryption::{
   cache_key, contents, decrypt_profile_dir, drop_cached_key, encrypt_profile_dir, fresh_salt,
-  get_cached_key, has_cached_key, has_changes, is_marked, reencrypt_changed_files,
-  rekey_profile_dir, restore_key_material, sealed_stamp, unlock as unlock_dir,
+  get_cached_key, has_cached_key, has_changes, is_changing, is_marked, open_with_any,
+  reencrypt_changed_files, rekey_profile_dir, restore_key_material, sealed_stamp,
   verify_key_against_dir, Baseline, Contents, FileStamp, PasswordError, BASELINE_FILE_NAME,
   SEALED_EXCLUDE_PATTERNS,
 };
-use crate::profile::{sealed_swap, BrowserProfile, ProfileManager};
+use crate::profile::{seal_salt, sealed_swap, BrowserProfile, ProfileManager};
 use crate::sync::encryption::derive_profile_key;
 use serde_json::json;
 use std::collections::HashMap;
@@ -99,6 +99,10 @@ pub(crate) fn copy_lock(profile_id: &uuid::Uuid) -> Arc<Mutex<()>> {
   guard.entry(*profile_id).or_default().clone()
 }
 
+/// Wrong passwords typed on this computer, beside the profile's files. Never
+/// synced: it says nothing about the profile.
+pub const ATTEMPTS_FILE_NAME: &str = ".unlock-attempts.json";
+
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct FailureRecord {
   count: u32,
@@ -120,10 +124,7 @@ fn now_epoch_secs() -> u64 {
 }
 
 fn lockout_sidecar_path(profile_id: &uuid::Uuid) -> PathBuf {
-  ProfileManager::instance()
-    .get_profiles_dir()
-    .join(profile_id.to_string())
-    .join(".unlock-attempts.json")
+  profile_root(profile_id).join(ATTEMPTS_FILE_NAME)
 }
 
 fn load_persisted_record(profile_id: &uuid::Uuid) -> Option<FailureRecord> {
@@ -250,16 +251,93 @@ fn load_profile(profile_id: &uuid::Uuid) -> Result<crate::profile::BrowserProfil
 /// Saves the salt of a profile's password, or that it has none. An edit like
 /// any other: another device needs the salt along with the files it opens.
 fn store_salt(id: &uuid::Uuid, salt: Option<String>) -> Result<BrowserProfile, String> {
-  ProfileManager::instance()
+  let mut earlier = None;
+  let stored = ProfileManager::instance()
     .update_stored(id, |stored| {
+      if stored.password_protected {
+        earlier.clone_from(&stored.encryption_salt);
+      }
       stored.password_protected = salt.is_some();
       // Encrypted sync derives its key from the same salt.
-      if salt.is_some() || stored.sync_mode != crate::profile::types::SyncMode::Encrypted {
-        stored.encryption_salt = salt;
+      if salt.is_some() || !stored.is_encrypted_sync() {
+        stored.encryption_salt.clone_from(&salt);
       }
       stored.updated_at = Some(crate::proxy_manager::edit_stamp(stored.updated_at));
       true
     })
+    .map_err(err_internal)?;
+  let root = profile_root(id);
+  // The one beside the files last: it is the one that opened them.
+  for earlier in earlier.into_iter().chain(seal_salt::read(&root)) {
+    if salt.as_ref() != Some(&earlier) {
+      seal_salt::remember(&root, &earlier);
+    }
+  }
+  seal_salt::set(&root, salt.as_deref());
+  Ok(stored)
+}
+
+/// The salt for a password set now. Encrypted sync seals what is on the server
+/// with a key made from the record's salt, so there the salt stays: another one
+/// would lock every device out of the server's copy.
+fn salt_for_new_password(profile: &BrowserProfile) -> String {
+  profile
+    .encryption_salt
+    .clone()
+    .filter(|_| profile.is_encrypted_sync())
+    .unwrap_or_else(fresh_salt)
+}
+
+/// The key that opens the profile's files with `password`. The record may name
+/// the salt of another password (`seal_salt.rs`), so every known one is tried.
+/// A wrong password counts as one attempt.
+fn key_for(profile: &BrowserProfile, password: &str) -> Result<[u8; 32], String> {
+  let (root, dir) = (profile_root(&profile.id), profile_data_dir(profile));
+  let record = profile.encryption_salt.as_deref();
+  let changing = is_changing(&dir);
+  let salts = if changing {
+    record.map(str::to_string).into_iter().collect()
+  } else {
+    seal_salt::candidates(&root, record)
+  };
+  if salts.is_empty() {
+    return Err(err_code("PROFILE_MISSING_SALT"));
+  }
+  let (key, salt) = open_with_any(password, &salts, &dir).map_err(|e| refused(profile.id, e))?;
+  if !changing {
+    seal_salt::confirm(&root, record, &salt);
+  }
+  clear_failed_attempts(&profile.id);
+  Ok(key)
+}
+
+/// Marks a profile as password-protected when its files are and its record
+/// does not say so: the password was set on another device, and an edit made
+/// here since kept the record without it. Returns whether it did.
+///
+/// No edit (`updated_at`): every device sees its own files. Sent on, it could
+/// put a password back that another device is just taking off, whose record
+/// arrives before its files.
+pub fn adopt_seal(id: &uuid::Uuid) -> Result<bool, String> {
+  let lock = copy_lock(id);
+  let _copy = lock
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let profile = load_profile(id)?;
+  if profile.password_protected || profile.ephemeral || !is_marked(&profile_data_dir(&profile)) {
+    return Ok(false);
+  }
+  let known = seal_salt::candidates(&profile_root(id), profile.encryption_salt.as_deref());
+  let Some(salt) = known.into_iter().next() else {
+    return Ok(false);
+  };
+  ProfileManager::instance()
+    .update_stored(id, |stored| {
+      stored.password_protected = true;
+      stored.encryption_salt.get_or_insert(salt);
+      true
+    })
+    .map(|_| true)
     .map_err(err_internal)
 }
 
@@ -324,6 +402,12 @@ async fn blocking<T: Send + 'static>(
   crate::profile::manager::run_blocking(work)
     .await
     .map_err(err_internal)?
+}
+
+fn profile_root(id: &uuid::Uuid) -> PathBuf {
+  ProfileManager::instance()
+    .get_profiles_dir()
+    .join(id.to_string())
 }
 
 fn profile_data_dir(profile: &crate::profile::BrowserProfile) -> PathBuf {
@@ -394,7 +478,7 @@ fn set_password_blocking(id: uuid::Uuid, password: &str) -> Result<(), String> {
     std::fs::create_dir_all(&plaintext_dir).map_err(err_internal)?;
   }
 
-  let salt = fresh_salt();
+  let salt = salt_for_new_password(&profile);
   let key = derive_profile_key(password, &salt).map_err(err_internal)?;
 
   // Encrypt into a sibling staging dir, then atomically swap.
@@ -440,19 +524,7 @@ pub async fn verify_profile_password(profile_id: String, password: String) -> Re
     if let Err(secs) = check_lockout(&id) {
       return Err(err_with("LOCKED_OUT", &[("seconds", secs.to_string())]));
     }
-    let salt = profile
-      .encryption_salt
-      .as_deref()
-      .ok_or_else(|| err_code("PROFILE_MISSING_SALT"))?;
-    let key = derive_profile_key(&password, salt).map_err(err_internal)?;
-    let dir = profile_data_dir(&profile);
-    match verify_key_against_dir(&key, &dir) {
-      Ok(()) => {
-        clear_failed_attempts(&id);
-        Ok(())
-      }
-      Err(e) => Err(refused(id, e)),
-    }
+    key_for(&profile, &password).map(|_| ())
   })
   .await
 }
@@ -472,18 +544,8 @@ pub async fn unlock_profile(profile_id: String, password: String) -> Result<(), 
     if let Err(secs) = check_lockout(&id) {
       return Err(err_with("LOCKED_OUT", &[("seconds", secs.to_string())]));
     }
-    let salt = profile
-      .encryption_salt
-      .as_deref()
-      .ok_or_else(|| err_code("PROFILE_MISSING_SALT"))?;
-
-    match unlock_dir(id, &password, salt, &profile_data_dir(&profile)) {
-      Ok(()) => {
-        clear_failed_attempts(&id);
-        Ok(())
-      }
-      Err(e) => Err(refused(id, e)),
-    }
+    cache_key(id, key_for(&profile, &password)?);
+    Ok(())
   })
   .await
 }
@@ -564,18 +626,10 @@ fn change_password_blocking(
     return Err(err_with("LOCKED_OUT", &[("seconds", secs.to_string())]));
   }
 
-  let old_salt = profile
-    .encryption_salt
-    .as_deref()
-    .ok_or_else(|| err_code("PROFILE_MISSING_SALT"))?;
-  let old_key = derive_profile_key(old_password, old_salt).map_err(err_internal)?;
+  let old_key = key_for(&profile, old_password)?;
   let dir = profile_data_dir(&profile);
-  if let Err(e) = verify_key_against_dir(&old_key, &dir) {
-    return Err(refused(id, e));
-  }
-  clear_failed_attempts(&id);
 
-  let new_salt = fresh_salt();
+  let new_salt = salt_for_new_password(&profile);
   let new_key = derive_profile_key(new_password, &new_salt).map_err(err_internal)?;
   let profile = {
     let lock = copy_lock(&id);
@@ -658,15 +712,7 @@ fn remove_password_blocking(
     return Ok(());
   }
 
-  let salt = profile
-    .encryption_salt
-    .as_deref()
-    .ok_or_else(|| err_code("PROFILE_MISSING_SALT"))?;
-  let key = derive_profile_key(password, salt).map_err(err_internal)?;
-  if let Err(e) = verify_key_against_dir(&key, &encrypted_dir) {
-    return Err(refused(id, e));
-  }
-  clear_failed_attempts(&id);
+  let key = key_for(&profile, password)?;
 
   seal_copy(&id, &encrypted_dir, Some(&key), false).map_err(seal_error)?;
   // Debris an earlier erase left; the profile is about to be plaintext where

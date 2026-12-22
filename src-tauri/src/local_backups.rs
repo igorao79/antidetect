@@ -373,6 +373,9 @@ fn snapshot(
   } else {
     return Err(io::ErrorKind::NotFound.into());
   };
+  // Beside the copy as beside the profile. The record names the salt of a
+  // sealed one, but not always the right one.
+  crate::profile::seal_salt::carry(&profiles.join(p.id.to_string()), stage.path())?;
   let row = Snapshot {
     id: Uuid::new_v4(),
     source: p.id,
@@ -403,17 +406,26 @@ pub(crate) fn ready_root() -> io::Result<PathBuf> {
 /// sync about to replace it. It stays until the person removes it.
 pub(crate) async fn keep_copy(profiles: PathBuf, profile: BrowserProfile) -> Result<(), String> {
   let _serial = LOCK.lock().await;
-  tokio::task::spawn_blocking(move || snapshot(&root(), &profiles, &profile, false))
-    .await
-    .map_err(|e| e.to_string())?
-    .map(|row| {
-      log::info!(
-        "Local copy kept before a sync profile={} copy={}",
-        row.source,
-        row.id
-      )
-    })
-    .map_err(|e| e.to_string())
+  tokio::task::spawn_blocking(move || {
+    use crate::profile::encryption::{contents, Contents};
+    let sealed = contents(&profile.get_profile_data_path(&profiles)) == Contents::Sealed;
+    // A password set or removed on another device can be in the record already.
+    let as_it_lies = BrowserProfile {
+      password_protected: sealed,
+      ..profile
+    };
+    snapshot(&root(), &profiles, &as_it_lies, false)
+  })
+  .await
+  .map_err(|e| e.to_string())?
+  .map(|row| {
+    log::info!(
+      "Local copy kept before a sync profile={} copy={}",
+      row.source,
+      row.id
+    )
+  })
+  .map_err(|e| e.to_string())
 }
 
 fn restore(base: &Path, profiles: &Path, row: &Snapshot) -> io::Result<BrowserProfile> {
@@ -440,6 +452,7 @@ fn restore(base: &Path, profiles: &Path, row: &Snapshot) -> io::Result<BrowserPr
   {
     return Err(io::ErrorKind::InvalidData.into());
   }
+  crate::profile::seal_salt::carry(&src, stage.path())?;
   p.id = Uuid::new_v4();
   p.name = format!("{} · {}", p.name, &p.id.simple().to_string()[..6]);
   p.sync_mode = SyncMode::Disabled;
@@ -819,6 +832,40 @@ mod tests {
     assert_eq!(
       fs::read_to_string(opened.join("prefs.js")).unwrap(),
       "fixture"
+    );
+  }
+
+  #[test]
+  fn a_sealed_copy_takes_along_the_salts_that_may_open_it() {
+    use crate::profile::{encryption::encrypt_profile_dir, seal_salt};
+    use crate::sync::encryption::generate_salt;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("snapshots");
+    let profiles = dir.path().join("profiles");
+    let (sealed_with, before) = (generate_salt(), generate_salt());
+    // The record already names the salt of the password set elsewhere.
+    let p = BrowserProfile {
+      id: Uuid::new_v4(),
+      password_protected: true,
+      encryption_salt: Some(generate_salt()),
+      ..Default::default()
+    };
+    let plain = dir.path().join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    fs::write(plain.join("prefs.js"), "fixture").unwrap();
+    encrypt_profile_dir(&[9; 32], &plain, &p.get_profile_data_path(&profiles), &[]).unwrap();
+    let root = profiles.join(p.id.to_string());
+    seal_salt::set(&root, Some(&sealed_with));
+    seal_salt::remember(&root, &before);
+
+    let row = snapshot(&base, &profiles, &p, false).unwrap();
+    let copy = restore(&base, &profiles, &row).unwrap();
+
+    let root = profiles.join(copy.id.to_string());
+    let record = copy.encryption_salt.as_deref();
+    assert_eq!(
+      seal_salt::candidates(&root, record),
+      [sealed_with, p.encryption_salt.unwrap(), before]
     );
   }
 

@@ -18,6 +18,7 @@ import {
   TEST_IDENTITY_ID,
   wireGuardFixture,
 } from "../lib/fixtures.mjs";
+import { serverThatCanGo } from "../lib/sync-relay.mjs";
 
 const syncUrl = process.env.DONUT_E2E_SYNC_URL;
 const syncToken = process.env.DONUT_E2E_SYNC_TOKEN;
@@ -59,12 +60,12 @@ async function downloadRemote(key) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function configureSync(app) {
+async function configureSync(app, url = syncUrl) {
   const saved = await app.invoke("save_sync_settings", {
-    syncServerUrl: syncUrl,
+    syncServerUrl: url,
     syncToken,
   });
-  assert.equal(saved.sync_server_url, syncUrl);
+  assert.equal(saved.sync_server_url, url);
   assert.equal(saved.sync_token, syncToken);
   assert.deepEqual(await app.invoke("get_sync_settings"), saved);
   await app.invoke("restart_sync_service");
@@ -1102,9 +1103,10 @@ test("global config sealing and encrypted profile sync reject a wrong password, 
 test("a synced profile restored from the trash keeps its sync, and a delete made offline is not undone by the next sync", async () => {
   assert.ok(syncUrl && syncToken, "Sync infrastructure was not started");
   const app = appFromEnvironment("sync-trash");
+  const server = await serverThatCanGo(syncUrl);
   try {
     await app.start();
-    await configureSync(app);
+    await configureSync(app, server.url);
 
     const remoteHas = async (key) =>
       (await listRemote(key)).some((object) => object.key === key);
@@ -1196,10 +1198,7 @@ test("a synced profile restored from the trash keeps its sync, and a delete made
     // Deleted while the server cannot be reached: the delete is owed, and the
     // next sync start carries it out instead of downloading the profile back.
     const offline = await syncedProfile("Deleted Offline");
-    await app.invoke("save_sync_settings", {
-      syncServerUrl: "http://127.0.0.1:9",
-      syncToken,
-    });
+    server.setAway(true);
     await app.invoke("delete_profile", { profileId: offline.id });
     await waitFor(
       app,
@@ -1211,10 +1210,7 @@ test("a synced profile restored from the trash keeps its sync, and a delete made
     );
     assert.equal(await remoteHas(manifestKey(offline.id)), true);
 
-    await app.invoke("save_sync_settings", {
-      syncServerUrl: syncUrl,
-      syncToken,
-    });
+    server.setAway(false);
     await restartSync("the reconcile with the owed delete finishes");
     assert.equal(await remoteHas(tombstoneKey(offline.id)), true);
     assert.equal(await remoteHas(manifestKey(offline.id)), false);
@@ -1233,6 +1229,7 @@ test("a synced profile restored from the trash keeps its sync, and a delete made
     throw error;
   } finally {
     await app.close();
+    await server.close();
   }
 });
 

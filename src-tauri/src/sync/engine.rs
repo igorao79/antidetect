@@ -1375,6 +1375,7 @@ impl SyncEngine {
         &local_manifest,
         remote_manifest.as_ref().unwrap_or(&local_manifest),
       );
+      self.follow_seal(profile.id).await;
       let _ = events::emit(
         "profile-sync-status",
         serde_json::json!({
@@ -1608,6 +1609,7 @@ impl SyncEngine {
       .filter(|_| !publishes)
       .unwrap_or(&final_manifest);
     note_synced(&profile_id, &profile_dir, &final_manifest, remote_now);
+    self.follow_seal(profile.id).await;
 
     // Sync associated proxy, group, and VPN
     if pending_session.is_none() {
@@ -1657,8 +1659,9 @@ impl SyncEngine {
   /// Which way a sync goes when this device knows the copy both sides held
   /// after the last sync: toward the side that changed since, `None` when
   /// neither did. When both changed, the local copy is kept and goes up, once
-  /// the remote copy is safe elsewhere (`conflict_copy.rs`). A profile whose
-  /// lease another device took over takes the remote copy.
+  /// the remote copy is safe elsewhere (`conflict_copy.rs`). The remote copy
+  /// is taken instead, and the local one put away, when another device took
+  /// the profile's lease over or gave it another password.
   #[allow(clippy::too_many_arguments)]
   async fn direction_since_sync(
     &self,
@@ -1675,13 +1678,8 @@ impl SyncEngine {
     let changed = super::manifest::changed_since_sync(profile_dir, local, remote);
     if super::lease::was_taken_over(&profile_id) {
       log::info!("Profile sync takes the remote copy, lease was taken over profile={profile_id}");
-      if changed != Changed::Neither
-        && changed != Changed::Remote
-        && !super::conflict_copy::is_kept(profile_dir, local)
-      {
-        let kept = super::conflict_copy::keep_local_copy(profile).await?;
-        super::conflict_copy::note_kept(profile_dir, local);
-        super::conflicts::note_profile_conflict(profile, "remote", kept);
+      if changed != Changed::Neither && changed != Changed::Remote {
+        super::conflict_copy::give_way(profile, profile_dir, local).await?;
       }
       return Ok(Some(DiffBias::PreferRemote));
     }
@@ -1694,6 +1692,13 @@ impl SyncEngine {
       Changed::Neither => Ok(None),
       Changed::Local => Ok(Some(DiffBias::PreferLocal)),
       Changed::Remote => Ok(Some(DiffBias::PreferRemote)),
+      Changed::Both if super::manifest::resealed_elsewhere(profile_dir, local, remote) => {
+        log::warn!(
+          "Profile changed on both sides, its password on another device conflict=kept_remote profile={profile_id}"
+        );
+        super::conflict_copy::give_way(profile, profile_dir, local).await?;
+        Ok(Some(DiffBias::PreferRemote))
+      }
       Changed::Both if super::conflict_copy::is_kept(profile_dir, remote) => {
         Ok(Some(DiffBias::PreferLocal))
       }
@@ -1718,6 +1723,22 @@ impl SyncEngine {
         super::conflicts::note_profile_conflict(profile, "local", kept);
         Ok(Some(DiffBias::PreferLocal))
       }
+    }
+  }
+
+  /// Has the record say what the files that just arrived are: sealed, though
+  /// an edit made here after the password was set elsewhere left that out.
+  async fn follow_seal(&self, id: uuid::Uuid) {
+    let adopted =
+      tokio::task::spawn_blocking(move || crate::profile::password::adopt_seal(&id)).await;
+    match adopted {
+      Ok(Ok(false)) => {}
+      Ok(Ok(true)) => {
+        log::info!("Password set on another device taken over from the files profile={id}");
+        let _ = events::emit("profiles-changed", ());
+      }
+      Ok(Err(e)) => log::warn!("Password of synced files not noted profile={id} err=\"{e}\""),
+      Err(e) => log::warn!("Password of synced files not noted profile={id} err=\"{e}\""),
     }
   }
 
@@ -1876,6 +1897,9 @@ impl SyncEngine {
       .download_profile_metadata(&remote_key, profile.id)
       .await?;
     let mut replaced = false;
+    let profile_root = ProfileManager::instance()
+      .get_profiles_dir()
+      .join(&profile_id);
     let stored = ProfileManager::instance()
       .update_stored(&profile.id, |stored| {
         // An edit saved during the download is newer than what was compared.
@@ -1887,6 +1911,13 @@ impl SyncEngine {
         remote.last_launch = stored.last_launch;
         remote.last_sync = stored.last_sync;
         keep_protection(&mut remote, stored);
+        // The files of a new password come after the record, and until then
+        // these open with the salt it is about to lose.
+        if let Some(salt) = &stored.encryption_salt {
+          if stored.password_protected && remote.encryption_salt.as_ref() != Some(salt) {
+            crate::profile::seal_salt::remember(&profile_root, salt);
+          }
+        }
         *stored = std::mem::take(&mut remote);
         replaced = true;
         true
@@ -3696,6 +3727,7 @@ impl SyncEngine {
       .save_profile(&profile)
       .map_err(|e| SyncError::IoError(format!("Failed to save downloaded profile: {e}")))?;
     note_synced(profile_id, &profile_dir, &local_manifest, &manifest);
+    self.follow_seal(profile.id).await;
     crate::profile::origin::record_in(&profile_dir, crate::profile::origin::Origin::SyncedDown);
 
     let _ = events::emit("profiles-changed", ());
@@ -6227,6 +6259,39 @@ mod tests {
       assert_eq!(kept.updated_at, Some(300));
       assert_eq!(kept.last_launch, Some(77), "device state stays");
       assert_eq!(reconciled.proxy_id, None);
+    }
+
+    /// The files of the new password come after the record. Until they do,
+    /// and in the copy put away when they replace changed ones, the salt the
+    /// record loses is the one that opens the files.
+    #[tokio::test]
+    async fn a_salt_the_record_loses_is_remembered() {
+      let _dirs = isolated();
+      let (old, new) = (encryption::generate_salt(), encryption::generate_salt());
+      let mut local = saved(200, None);
+      local.password_protected = true;
+      local.encryption_salt = Some(old.clone());
+      ProfileManager::instance().save_profile(&local).unwrap();
+      let mut elsewhere = local.clone();
+      elsewhere.encryption_salt = Some(new.clone());
+      elsewhere.updated_at = Some(300);
+      let server = MockServer::start().await;
+      let engine = remote(
+        &server,
+        &local,
+        300,
+        ResponseTemplate::new(200).set_body_bytes(uploaded(&elsewhere)),
+      )
+      .await;
+
+      let reconciled = engine.reconcile_profile_metadata(&local).await.unwrap();
+
+      let root = metadata_file(&local).parent().unwrap().to_path_buf();
+      assert_eq!(reconciled.encryption_salt.as_ref(), Some(&new));
+      assert_eq!(
+        crate::profile::seal_salt::candidates(&root, Some(&new)),
+        [new, old]
+      );
     }
 
     #[tokio::test]

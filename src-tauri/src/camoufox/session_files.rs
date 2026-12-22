@@ -15,11 +15,25 @@ fn recovery_file(profile_path: &Path) -> PathBuf {
   profile_path.join("sessionstore-backups/recovery.jsonlz4")
 }
 
+/// Gets the last session ready for a launch: to be resumed, or, when the
+/// profile starts without its tabs, for its cookies to outlive it.
+pub fn hand_over(profile_path: &Path, restore: bool) {
+  if restore {
+    resume_as_recovery(profile_path);
+    return;
+  }
+  match crate::cookie_manager::CookieManager::keep_session_cookies(profile_path) {
+    Ok(0) => {}
+    Ok(kept) => log::info!("Session cookies kept for a launch without the tabs cookies={kept}"),
+    Err(e) => log::warn!("Session cookies not kept for a launch without the tabs err=\"{e}\""),
+  }
+}
+
 /// Hand the session a clean quit saved to Firefox as the one to recover.
 /// After a clean quit Firefox reopens the tabs and session cookies but drops
 /// their session storage, which it only brings back when it resumes a crashed
 /// session; the clean file is the newest state, so it becomes the recovery one.
-pub fn resume_as_recovery(profile_path: &Path) {
+fn resume_as_recovery(profile_path: &Path) {
   let clean = clean_file(profile_path);
   if !clean.exists() {
     return;

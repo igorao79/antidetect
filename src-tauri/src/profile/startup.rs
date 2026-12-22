@@ -32,11 +32,8 @@ pub fn resolve(
     (None, Mode::Pages) => checked_start_urls(profile.start_urls.clone())?,
     (None, Mode::Session) => Vec::new(),
   };
-  let resumes = if automation {
-    profile.browser == "camoufox"
-  } else {
-    mode == Mode::Session
-  };
+  // An automation run is no choice about the tabs: they are the person's.
+  let resumes = automation || mode == Mode::Session;
   Ok(Startup {
     urls,
     restore: resumes && !profile.ephemeral,
@@ -128,21 +125,18 @@ mod tests {
   }
 
   #[test]
-  fn automation_opens_only_what_it_asked_for() {
-    for mode in [Mode::Pages, Mode::Blank, Mode::Session] {
-      let started = resolve(&profile(Some(mode)), None, LaunchKind::Automation).unwrap();
-      assert!(started.urls.is_empty());
-      assert!(started.restore);
+  fn automation_opens_no_page_of_its_own_and_leaves_the_tabs() {
+    for browser in ["camoufox", "fury"] {
+      for mode in [Mode::Pages, Mode::Blank, Mode::Session] {
+        let profile = BrowserProfile {
+          browser: browser.into(),
+          ..profile(Some(mode))
+        };
+        let started = resolve(&profile, None, LaunchKind::Automation).unwrap();
+        assert!(started.urls.is_empty());
+        assert!(started.restore, "{browser} {mode:?}");
+      }
     }
-    let fury = BrowserProfile {
-      browser: "fury".into(),
-      ..profile(None)
-    };
-    assert!(
-      !resolve(&fury, None, LaunchKind::Automation)
-        .unwrap()
-        .restore
-    );
   }
 
   #[test]

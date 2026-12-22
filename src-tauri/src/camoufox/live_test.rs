@@ -26,7 +26,7 @@ fn executable() -> PathBuf {
 type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
 /// Answers every request itself, as a proxy or as a site: `/login/<n>` sets a
-/// session cookie and a lasting one to `n`.
+/// session cookie and a lasting one to `n`, `/logout` takes both away.
 async fn listener() -> (u16, Seen) {
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let port = listener.local_addr().unwrap().port();
@@ -56,14 +56,15 @@ async fn listener() -> (u16, Seen) {
           let _ = socket.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
           return;
         }
-        let login = target
-          .split_once("/login/")
-          .map(|(_, n)| {
-            format!(
-              "Set-Cookie: sid={n}; Path=/\r\nSet-Cookie: keep={n}; Path=/; Max-Age=86400\r\n"
-            )
-          })
-          .unwrap_or_default();
+        let login = if target.ends_with("/logout") {
+          ["sid", "keep"]
+            .map(|name| format!("Set-Cookie: {name}=; Path=/; Max-Age=0\r\n"))
+            .concat()
+        } else if let Some((_, n)) = target.split_once("/login/") {
+          format!("Set-Cookie: sid={n}; Path=/\r\nSet-Cookie: keep={n}; Path=/; Max-Age=86400\r\n")
+        } else {
+          String::new()
+        };
         let body = "<!doctype html><title>shop</title><p>shop";
         let answer = format!(
           "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{login}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -100,12 +101,23 @@ impl Browser {
     proxy: u16,
     urls: &[&str],
   ) -> Self {
-    super::session_files::resume_as_recovery(profile);
+    Self::start_with(executable, persona, profile, proxy, true, urls).await
+  }
+
+  async fn start_with(
+    executable: &Path,
+    persona: &HashMap<String, Value>,
+    profile: &Path,
+    proxy: u16,
+    restore: bool,
+    urls: &[&str],
+  ) -> Self {
+    super::session_files::hand_over(profile, restore);
     let proxy = LocalProxy::parse(&format!("http://127.0.0.1:{proxy}")).unwrap();
     let mut startup = crate::interface_language::camoufox_prefs(persona, None);
     startup.extend(proxy.prefs());
     let prefs = LaunchPrefs {
-      restore: true,
+      restore,
       proxy: Some(proxy),
       ..Default::default()
     };
@@ -373,4 +385,47 @@ async fn a_link_joins_the_restored_session() {
     .await;
   println!("{tabs:?}");
   browser.quit().await;
+}
+
+/// A profile that starts on a blank tab or its own pages stays logged in.
+#[tokio::test]
+#[ignore = "needs OWL_CAMOUFOX_APP"]
+async fn a_start_without_the_last_tabs_keeps_the_logins() {
+  let executable = executable();
+  let persona = persona(&executable);
+  let (proxy, seen) = listener().await;
+  let dir = tempfile::tempdir().unwrap();
+  let mut browser = Browser::start(&executable, &persona, dir.path(), proxy, &[]).await;
+  let first = browser.tabs().await[0].0.clone();
+  browser.go(&first, "http://shop.test/login/7").await;
+  browser.quit().await;
+
+  // The site logs the person out in the third start, and it stays so.
+  for (page, logged_in) in [
+    ("own/1", true),
+    ("own/2", true),
+    ("logout", true),
+    ("own/3", false),
+  ] {
+    let url = format!("http://shop.test/{page}");
+    let own = [url.as_str()];
+    let mut browser =
+      Browser::start_with(&executable, &persona, dir.path(), proxy, false, &own).await;
+    let tabs = browser.wait_for_tabs(&[page]).await;
+    browser.quit().await;
+
+    assert!(
+      !tabs.iter().any(|(_, url)| url.contains("login")),
+      "{tabs:?}"
+    );
+    let asked = seen.lock().unwrap().clone();
+    let (_, cookies) = asked
+      .iter()
+      .find(|(target, _)| target.ends_with(page))
+      .unwrap();
+    println!("{page}: {cookies}");
+    for cookie in ["sid=7", "keep=7"] {
+      assert_eq!(cookies.contains(cookie), logged_in, "{page}: {cookies}");
+    }
+  }
 }

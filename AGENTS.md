@@ -283,7 +283,13 @@ Fork-specific rules:
 - `profile/startup.rs` resolves interactive startup for Camoufox and Fury. A profile or template
   can request the last session, a blank tab or a list of sites. A profile without a stored mode
   reopens its session, also when it has start URLs; setting start URLs stores the `pages` mode. A
-  link joins the session. A profile gets the shared bookmarks, its group's and its own
+  link joins the session. Automation never touches the tabs. Fury goes on with the last session at
+  every launch (`SessionRestoreInfobar:continue_session`), or cookies that end with it would be
+  lost, so a launch without the tabs drops their list first (`forget_open_tabs`). Camoufox keeps
+  such cookies only with the session, so `session_files::hand_over` stores them in
+  `cookies.sqlite` for 30 days before a launch without the tabs (not those of a container or a
+  site's partition, which a `UnifiedCookie` cannot tell). A profile gets the shared bookmarks,
+  its group's and its own
   (`managed_bookmarks`), in that order. Bulk bookmark actions save a per-profile list for the next
   launch. Camoufox imports it through Places (`camoufox/bookmarks.js`), Fury writes the managed
   folder in Default/Bookmarks. Mod+Shift+P/E/X/B open Quick profile, bulk edit, CSV export and
@@ -309,7 +315,9 @@ Fork-specific rules:
   only the columns the table has, makes new tables in schema 17's columns at version 0 (which
   Firefox checks and adopts), and never alters a table Firefox made (a column added behind its
   migration makes it recreate the database). Pasted cookies without SameSite are stored as
-  none (0). Checked by launching Camoufox and reading the cookie back over BiDi.
+  none (0). Firefox itself stores those as 256, read as -1 (`same_site_from_firefox`): clamped,
+  it made them strict in the profile they were copied to. Checked by launching Camoufox and
+  reading the cookie back over BiDi.
 - Session cookies (`camoufox/session_cookies.rs`). Firefox keeps cookies without an expiry, where
   many logins live, only in the session file (`sessionstore.jsonlz4` after a clean quit,
   `sessionstore-backups/recovery.jsonlz4` while running; mozlz4: `mozLz40\0`, u32 size, one LZ4
@@ -616,6 +624,16 @@ Fork-specific rules:
   profile whose files are sealed while its record knows no password does not launch
   (`refuse_unknown_seal`). A copy with no record of its last sync is never merged with the
   server's when only one of them is sealed: the newer is taken whole (`without_mixing`).
+  The record alone cannot be trusted with the salt: it syncs apart from the files, and a rename on
+  a device that was offline brings an earlier salt back. So the salt also lies beside the sealed
+  files (`.donut-pw-salt`, `profile/seal_salt.rs`), synced and copied with them, this computer
+  remembers the last four in `.donut-sync/earlier-salts`, and a password is tried with each
+  (`key_for`). The file is left out of what counts as a change (`files_digest`). When both copies
+  changed and only the server's got another password (`resealed_elsewhere`), the server's is taken
+  and this one goes to the local copies; a record that lost the password of its files gets it back
+  after the sync (`adopt_seal`), on this computer only: sent on, it could undo a removal under way
+  elsewhere. Wrong passwords are counted per computer and never synced. With
+  encrypted sync a password keeps the record's salt, since the sync key is made from it.
 - "Show window" raises Camoufox and Fury by process (`profile_window.rs`); Wayfern raises its own
   over DevTools.
 - The macOS RAM disk of ephemeral profiles is mounted in an owner-only folder of the app cache
@@ -639,8 +657,8 @@ Fork-specific rules:
   `profile/{after_exit,camoufox,fury}.rs`, `ssh_upstream.rs`, `cookie_robot.rs`,
   `dropped_files.rs`, `octo_compat_api.rs`, `synchronizer_bidi.rs`, `profile_tasks.rs`,
   `profiles_export.rs`, `proxy_expiry.rs`, `proxy_replace.rs`, `proxy_reconnect.rs`,
-  `profile/{quick,clone_copies,edit,bulk_lock,sealed_swap}.rs`, `proxy_generator/`, `workspace.rs`,
-  `workspace_deploy.rs` (with `workspace_deploy.sh` and `build_owl_server.rs`),
+  `profile/{quick,clone_copies,edit,bulk_lock,sealed_swap,seal_salt}.rs`, `proxy_generator/`,
+  `workspace.rs`, `workspace_deploy.rs` (with `workspace_deploy.sh` and `build_owl_server.rs`),
   `workspace_servers.rs`, `workspace_api.rs`, and on the frontend `camoufox-config-dialog.tsx`,
   `shared-camoufox-config-form.tsx`, `cookie-robot-dialog.tsx`, `interface-language-field.tsx`,
   `workspace-page.tsx`, `workspace-share-dialog.tsx`, `workspace-deploy-form.tsx`,

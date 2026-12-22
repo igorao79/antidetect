@@ -833,7 +833,14 @@ async function startXrayInfrastructure(runRoot, options, records) {
         },
       },
     ],
-    outbounds: [{ tag: "direct", protocol: "freedom" }],
+    // As a server Xray keeps clients away from its own computer by default.
+    outbounds: [
+      {
+        tag: "direct",
+        protocol: "freedom",
+        settings: { finalRules: [{ action: "allow" }] },
+      },
+    ],
   };
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, {
     mode: 0o600,

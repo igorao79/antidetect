@@ -70,6 +70,28 @@ async fn page_socket(
 }
 
 async fn cdp(port: u16, method: &str, params: serde_json::Value) -> serde_json::Value {
+  let reply = ask(port, method, params).await;
+  assert!(reply["error"].is_null(), "{method} failed: {reply}");
+  reply["result"].clone()
+}
+
+/// Waits for `address` to be the page in the tab. Asked while it is still on
+/// its way, the blank page before it takes the answer along when it goes.
+async fn loaded(port: u16, address: &str) {
+  let params = serde_json::json!({
+    "expression": "document.readyState === 'complete' && location.href", "returnByValue": true,
+  });
+  for _ in 0..60 {
+    let reply = ask(port, "Runtime.evaluate", params.clone()).await;
+    if reply["result"]["result"]["value"] == address {
+      return;
+    }
+    tokio::time::sleep(Duration::from_millis(250)).await;
+  }
+  panic!("{address} never loaded");
+}
+
+async fn ask(port: u16, method: &str, params: serde_json::Value) -> serde_json::Value {
   let mut socket = page_socket(port).await;
   let call = serde_json::json!({ "id": 1, "method": method, "params": params });
   socket
@@ -84,8 +106,7 @@ async fn cdp(port: u16, method: &str, params: serde_json::Value) -> serde_json::
       continue;
     };
     if reply["id"] == 1 {
-      assert!(reply["error"].is_null(), "{method} failed: {reply}");
-      return reply["result"].clone();
+      return reply;
     }
   }
   panic!("the page socket closed before {method} answered");
@@ -430,6 +451,7 @@ async fn a_core_looks_nothing_up_itself_and_keeps_its_cache_and_session_in_the_p
 
   let log = format!("--log-net-log={}", net_log.display());
   let port = run(false, vec![log, "http://shop.test/first".to_string()]).await;
+  loaded(port, "http://shop.test/first").await;
   let params = serde_json::json!({
     "expression": WEBRTC, "returnByValue": true, "awaitPromise": true,
   });
@@ -455,6 +477,9 @@ async fn a_core_looks_nothing_up_itself_and_keeps_its_cache_and_session_in_the_p
   page_socket(port).await;
   tokio::time::sleep(Duration::from_secs(3)).await;
   let joined = tabs(port).await;
+  // A login that ends with the session.
+  let params = serde_json::json!({ "expression": "document.cookie = 'login=1'" });
+  cdp(port, "Runtime.evaluate", params).await;
   stop(port, &path).await;
   println!("restored with a link {joined:?}");
   for page in ["/first", "/link"] {
@@ -467,8 +492,14 @@ async fn a_core_looks_nothing_up_itself_and_keeps_its_cache_and_session_in_the_p
   let blank = tabs(port).await;
   stop(port, &path).await;
   println!("without restoring {blank:?}");
-  assert!(
-    !blank.iter().any(|url| url.contains("shop.test")),
-    "{blank:?}"
-  );
+  assert_eq!(blank, ["about:blank"]);
+
+  let port = run(false, vec!["http://shop.test/later".to_string()]).await;
+  loaded(port, "http://shop.test/later").await;
+  let params = serde_json::json!({ "expression": "document.cookie", "returnByValue": true });
+  let cookies = cdp(port, "Runtime.evaluate", params).await;
+  let later = tabs(port).await;
+  stop(port, &path).await;
+  assert_eq!(later, ["http://shop.test/later"]);
+  assert_eq!(cookies["result"]["value"], "login=1", "the login stays");
 }

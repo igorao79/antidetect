@@ -2088,6 +2088,10 @@
     "license": "MIT"
   },
   {
+    "name": "ml-dsa",
+    "license": "Apache-2.0 OR MIT"
+  },
+  {
     "name": "ml-kem",
     "license": "Apache-2.0 OR MIT"
   },
@@ -2716,10 +2720,6 @@
     "license": "ISC"
   },
   {
-    "name": "rustversion",
-    "license": "Apache-2.0 OR MIT"
-  },
-  {
     "name": "rusty-leveldb",
     "license": "MIT"
   },
@@ -2973,6 +2973,10 @@
   },
   {
     "name": "ssh-cipher",
+    "license": "Apache-2.0 OR MIT"
+  },
+  {
+    "name": "ssh-derive",
     "license": "Apache-2.0 OR MIT"
   },
   {

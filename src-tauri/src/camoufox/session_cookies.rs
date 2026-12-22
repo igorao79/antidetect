@@ -23,13 +23,31 @@ const MAX_SESSION_BYTES: usize = 256 * 1024 * 1024;
 /// `profile_dir`, from the newer of its two session files. No file, an
 /// unreadable one or one without cookies is no session cookies.
 pub fn read(profile_dir: &Path) -> Vec<UnifiedCookie> {
+  read_where(profile_dir, |_| true)
+}
+
+/// Those that belong to no container and to no site's partition, which a
+/// `UnifiedCookie` cannot say: written back, such a one would be sent where it
+/// never was.
+pub fn read_unpartitioned(profile_dir: &Path) -> Vec<UnifiedCookie> {
+  read_where(profile_dir, |entry| {
+    let attributes = entry.get("originAttributes").and_then(|v| v.as_object());
+    attributes.is_none_or(|attributes| {
+      attributes
+        .values()
+        .all(|value| value.as_str() == Some("") || value.as_i64() == Some(0))
+    })
+  })
+}
+
+fn read_where(profile_dir: &Path, wanted: fn(&serde_json::Value) -> bool) -> Vec<UnifiedCookie> {
   let Some(path) = newest_session_file(profile_dir) else {
     return Vec::new();
   };
   match std::fs::read(&path)
     .map_err(|e| e.to_string())
     .and_then(|bytes| decompress_mozlz4(&bytes))
-    .and_then(|json| cookies_from_session_json(&json))
+    .and_then(|json| cookies_from_session_json(&json, wanted))
   {
     Ok(cookies) => cookies,
     Err(e) => {
@@ -70,12 +88,21 @@ fn decompress_mozlz4(bytes: &[u8]) -> Result<Vec<u8>, String> {
   lz4_flex::block::decompress(&bytes[header..], size).map_err(|e| e.to_string())
 }
 
-fn cookies_from_session_json(json: &[u8]) -> Result<Vec<UnifiedCookie>, String> {
+fn cookies_from_session_json(
+  json: &[u8],
+  wanted: fn(&serde_json::Value) -> bool,
+) -> Result<Vec<UnifiedCookie>, String> {
   let session: serde_json::Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
   let Some(entries) = session.get("cookies").and_then(|c| c.as_array()) else {
     return Ok(Vec::new());
   };
-  Ok(entries.iter().filter_map(session_cookie).collect())
+  Ok(
+    entries
+      .iter()
+      .filter(|entry| wanted(entry))
+      .filter_map(session_cookie)
+      .collect(),
+  )
 }
 
 /// One entry of the session file's `cookies`, which Firefox writes with only
@@ -103,8 +130,7 @@ fn session_cookie(entry: &serde_json::Value) -> Option<UnifiedCookie> {
     same_site: entry
       .get("sameSite")
       .and_then(|v| v.as_i64())
-      .and_then(|v| i32::try_from(v).ok())
-      .unwrap_or(0),
+      .map_or(0, crate::cookie_manager::same_site_from_firefox),
     creation_time: 0,
     last_accessed: 0,
   })
@@ -125,10 +151,10 @@ pub fn merge(mut stored: Vec<UnifiedCookie>, session: Vec<UnifiedCookie>) -> Vec
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
   use super::*;
 
-  fn mozlz4(json: &str) -> Vec<u8> {
+  pub fn mozlz4(json: &str) -> Vec<u8> {
     let mut out = MOZLZ4_MAGIC.to_vec();
     out.extend_from_slice(&(json.len() as u32).to_le_bytes());
     out.extend_from_slice(&lz4_flex::block::compress(json.as_bytes()));
@@ -200,7 +226,7 @@ mod tests {
       creation_time: 0,
       last_accessed: 0,
     }];
-    let session = cookies_from_session_json(SESSION.as_bytes()).unwrap();
+    let session = cookies_from_session_json(SESSION.as_bytes(), |_| true).unwrap();
     let merged = merge(stored, session);
     assert_eq!(merged.len(), 2);
     assert_eq!(merged[0].value, "db");

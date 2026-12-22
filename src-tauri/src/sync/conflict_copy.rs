@@ -77,12 +77,27 @@ fn not_kept(profile: &BrowserProfile, cause: impl std::fmt::Display) -> SyncErro
 
 /// Puts this device's copy in the local backups before the server's replaces
 /// it.
-pub(super) async fn keep_local_copy(profile: &BrowserProfile) -> SyncResult<KeptAt> {
+async fn keep_local_copy(profile: &BrowserProfile) -> SyncResult<KeptAt> {
   let profiles_dir = ProfileManager::instance().get_profiles_dir();
   crate::local_backups::keep_copy(profiles_dir, profile.clone())
     .await
     .map(|()| KeptAt::ThisComputer)
     .map_err(|e| not_kept(profile, e))
+}
+
+/// Lets the server's copy replace this device's, which is put away first.
+pub(super) async fn give_way(
+  profile: &BrowserProfile,
+  profile_dir: &Path,
+  local: &SyncManifest,
+) -> SyncResult<()> {
+  if is_kept(profile_dir, local) {
+    return Ok(());
+  }
+  let kept = keep_local_copy(profile).await?;
+  note_kept(profile_dir, local);
+  super::conflicts::note_profile_conflict(profile, "remote", kept);
+  Ok(())
 }
 
 impl SyncEngine {

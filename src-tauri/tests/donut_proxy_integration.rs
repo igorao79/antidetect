@@ -2443,7 +2443,11 @@ async fn test_xray_cli_contract() -> Result<(), Box<dyn std::error::Error + Send
         "settings": { "clients": [{ "id": client_id }], "decryption": "none" },
         "streamSettings": { "network": "tcp" },
       }],
-      "outbounds": [{ "protocol": "freedom" }],
+      // As a server Xray keeps clients away from its own computer by default.
+      "outbounds": [{
+        "protocol": "freedom",
+        "settings": { "finalRules": [{ "action": "allow" }] },
+      }],
     })
     .to_string(),
   )?;

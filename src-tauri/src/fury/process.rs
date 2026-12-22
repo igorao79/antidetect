@@ -25,7 +25,9 @@ const DISABLED_FEATURES: &str = "DeviceBoundSessions,KeychainKeyProviderUserData
 const DISABLED_FEATURES: &str = "DeviceBoundSessions,DialMediaRouteProvider,DnsOverHttps,AsyncDns,Prefetch,PrefetchProxy,SpeculationRulesPrefetchFuture,NoStatePrefetch,SpareRendererForSitePerProcess,MultipleSpareRPHs,PreloadTopChromeWebUI";
 
 /// Fury's: a TPM-bound Google session cannot move with the profile, and the
-/// last session reopens as the person left it.
+/// last session goes on. Without the second, cookies that end with the session,
+/// where many logins live, would be gone at the next launch. It reopens the
+/// tabs too, whatever the switches say (`forget_open_tabs`).
 const ENABLED_FEATURES: &str =
   "BoundSessionCredentialsKillSwitch,SessionRestoreInfobar:continue_session/true";
 
@@ -131,6 +133,22 @@ fn launch_args(request: &LaunchRequest) -> Vec<String> {
   args
 }
 
+/// Drops the list of open tabs, so that a launch that is not to reopen them
+/// does not. The session's cookies stay, and so do the recently closed tabs.
+fn forget_open_tabs(profile_path: &Path) {
+  let Ok(entries) = std::fs::read_dir(profile_path.join("Default/Sessions")) else {
+    return;
+  };
+  for entry in entries.flatten() {
+    if !entry.file_name().to_string_lossy().starts_with("Session_") {
+      continue;
+    }
+    if let Err(e) = std::fs::remove_file(entry.path()) {
+      log::warn!("Open tabs of the last Fury session not dropped err=\"{e}\"");
+    }
+  }
+}
+
 /// A running Fury main process.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FuryProcess {
@@ -144,6 +162,9 @@ pub async fn launch(request: LaunchRequest<'_>) -> Result<FuryProcess, String> {
   let carrier = fury_platform::Carrier::new(&json, 3)
     .map_err(|e| format!("could not hand the config to Fury: {e}"))?;
 
+  if !request.restore {
+    forget_open_tabs(Path::new(request.profile_path));
+  }
   let mut args = launch_args(&request);
   // Among the switches, before the start page.
   let slot = args.len() - request.urls.len();
@@ -334,6 +355,25 @@ mod tests {
     let args = launch_args(&launch);
     assert!(!args.iter().any(|arg| arg == "--restore-last-session"));
     assert!(args.ends_with(&sites));
+  }
+
+  #[test]
+  fn only_the_open_tabs_are_forgotten() {
+    let profile = tempfile::tempdir().unwrap();
+    forget_open_tabs(profile.path());
+    let sessions = profile.path().join("Default/Sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    for name in ["Session_1", "Session_2", "Tabs_1"] {
+      std::fs::write(sessions.join(name), "").unwrap();
+    }
+
+    forget_open_tabs(profile.path());
+
+    let left: Vec<_> = std::fs::read_dir(&sessions)
+      .unwrap()
+      .map(|entry| entry.unwrap().file_name())
+      .collect();
+    assert_eq!(left, ["Tabs_1"]);
   }
 
   #[test]
