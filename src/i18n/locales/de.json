@@ -825,7 +825,6 @@
       "pasteHint": "Mit {{modKey}}+V aus der Zwischenablage einfügen",
       "wrongFileType": "Legen Sie eine .json- oder .txt-Datei ab",
       "fileReadError": "Die Datei konnte nicht gelesen werden",
-      "fileProcessError": "Die Datei konnte nicht verarbeitet werden",
       "noValidProxies": "In der Datei wurden keine gültigen Proxys gefunden",
       "namePrefix": "Namenspräfix",
       "namePrefixDefault": "Importiert",
@@ -839,7 +838,6 @@
       "importButton": "{{count}} Proxys importieren",
       "continueButton": "Weiter",
       "doneButton": "Fertig",
-      "failed": "Die Proxys konnten nicht importiert werden",
       "plaintextFirstHopCount": "{{count}} davon verwenden einen unverschlüsselten ersten Hop.",
       "cipherUndecidedCount": "Für {{count}} davon ist keine Verschlüsselungsmethode hinterlegt, daher ist noch offen, ob ihr erster Hop verschlüsselt ist."
     },
@@ -962,7 +960,6 @@
     "noAssociatedProfiles": "Dieser Gruppe sind keine Profile zugeordnet.",
     "deleteGroup": "Gruppe löschen",
     "deleteGroupAndProfiles": "Gruppe & Profile löschen",
-    "loadProfilesFailed": "Die Profile konnten nicht geladen werden",
     "unknownGroup": "Unbekannte Gruppe",
     "profileGroupsAriaLabel": "Profilgruppen",
     "loading": "Gruppen werden geladen...",
@@ -1595,7 +1592,7 @@
     "renameProfileFailed": "Das Profil konnte nicht umbenannt werden: {{error}}",
     "killBrowserFailed": "Der Browser konnte nicht beendet werden: {{error}}",
     "deleteSelectedProfilesFailed": "Die ausgewählten Profile konnten nicht gelöscht werden: {{error}}",
-    "cookieCopyUnsupportedBrowser": "Das Kopieren von Cookies funktioniert nur mit Camoufox- und Wayfern-Profilen.",
+    "cookieCopyUnsupportedBrowser": "Cookies lassen sich nur in Camoufox- und Fury-Profile ohne Passwort kopieren",
     "updateSyncSettingsFailed": "Die Sync-Einstellungen konnten nicht aktualisiert werden",
     "cloneProfileFailed": "Das Profil konnte nicht geklont werden: {{error}}",
     "loadSupportedBrowsersFailed": "Die unterstützten Browser konnten nicht geladen werden",
@@ -2278,7 +2275,6 @@
       "importFailed": "Import fehlgeschlagen",
       "importButton": "VPN importieren",
       "doneButton": "Fertig",
-      "failedGeneric": "Die VPN-Konfiguration konnte nicht importiert werden",
       "defaultName": "{{type}}-VPN"
     },
     "management": {
@@ -2298,7 +2294,7 @@
     "title": "Browserprofil importieren",
     "autoDetect": "Automatisch erkennen",
     "manualImport": "Manueller Import",
-    "donutArchive": "Donut-Archiv",
+    "donutArchive": "Owl-Archiv",
     "detectedProfilesTitle": "Erkannte Browserprofile",
     "scanning": "Suche nach Browserprofilen...",
     "noneFound": "Auf Ihrem System wurden keine Browserprofile gefunden.",
@@ -2400,7 +2396,6 @@
     "syncCannotDisable": "Die Synchronisierung kann nicht deaktiviert werden, solange synchronisierte Profile diese Gruppe verwenden",
     "editGroupTooltip": "Gruppe bearbeiten",
     "deleteGroupTooltip": "Gruppe löschen",
-    "loadFailed": "Die Gruppen konnten nicht geladen werden",
     "bulkDelete": {
       "title": "Gruppen löschen",
       "description": "Möchten Sie {{count}} Gruppen wirklich löschen? {{names}}. Die Profile werden nach „Standard“ verschoben.",
@@ -2426,8 +2421,7 @@
     "assignProxyVpnLabel": "Proxy / VPN zuweisen:",
     "noneOption": "Keine",
     "noValidProfiles": "Keine gültigen Profile ausgewählt.",
-    "vpnGroupHeading": "VPNs",
-    "failedFallback": "Proxy/VPN konnte den Profilen nicht zugewiesen werden"
+    "vpnGroupHeading": "VPNs"
   },
   "groupAssignment": {
     "title": "Gruppe zuweisen",
@@ -2441,8 +2435,7 @@
     "failed": "Die Gruppe konnte nicht zugewiesen werden",
     "selectedProfilesLabel": "Ausgewählte Profile:",
     "assignGroupLabel": "Einer Gruppe zuweisen:",
-    "noValidProfiles": "Keine gültigen Profile ausgewählt.",
-    "failedFallback": "Die Gruppe konnte den Profilen nicht zugewiesen werden"
+    "noValidProfiles": "Keine gültigen Profile ausgewählt."
   },
   "profileSelector": {
     "title": "Profil auswählen",
@@ -5468,6 +5461,8 @@
     "title": "Owl-Server",
     "joinTitle": "Einem Server beitreten",
     "joinDescription": "Fügen Sie den Einladungslink des Server-Besitzers ein. Auf dem Server geteilte Profile erscheinen hier, und die Mitglieder nutzen sie abwechselnd.",
+    "joinPrivacy": "Server: {{server}}. Sein Besitzer und alle Mitglieder können lesen, was du dort teilst: Cookies, gespeicherte Logins, Verlauf und Proxys.",
+    "joinInsecure": "Dieser Server ist nicht verschlüsselt (http://). Jeder zwischen dir und ihm kann geteilte Profile und deinen Zugang mitlesen. Bitte den Besitzer, HTTPS einzuschalten.",
     "linkLabel": "Einladungslink",
     "linkPlaceholder": "owl://join?…",
     "nameLabel": "Ihr Name",
@@ -5499,6 +5494,7 @@
       "titleShare": "Auf dem Server teilen",
       "titleUnshare": "Nicht mehr teilen",
       "shareBody": "Alle auf {{server}} sehen „{{profile}}“ und können es öffnen, solange es niemand sonst geöffnet hat.",
+      "shareContents": "Das ganze Profil geht auf den Server: Cookies, gespeicherte Logins, Verlauf und der Proxy samt Passwort. Der Besitzer des Servers und jedes Mitglied können sie jederzeit lesen.",
       "unshareBody": "„{{profile}}“ wird für alle Mitglieder vom Server entfernt. Auf diesem Computer bleibt es erhalten.",
       "sharedBy": "Geteilt von {{name}}",
       "notYours": "{{name}} hat dieses Profil geteilt. Nur diese Person oder der Server-Besitzer kann das Teilen beenden.",

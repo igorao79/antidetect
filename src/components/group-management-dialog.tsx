@@ -175,9 +175,7 @@ export function GroupManagementDialog({
       );
     } catch (err) {
       console.error("Failed to load groups:", err);
-      setError(
-        err instanceof Error ? err.message : t("groupManagement.loadFailed"),
-      );
+      setError(translateBackendError(t, err));
     } finally {
       setIsLoading(false);
     }

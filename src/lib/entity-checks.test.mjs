@@ -4,6 +4,7 @@ import {
   checkFacts,
   checkFilters,
   keepSameFacts,
+  keepSameMap,
   runBulkChecks,
   throttledSubscribe,
 } from "./entity-checks.ts";
@@ -183,4 +184,28 @@ test("a throttled subscription tells once per window, and after the last change"
   stop();
   emit();
   assert.equal(calls, 2);
+});
+
+test("a map with the same values stays the one readers already hold", () => {
+  const before = new Map([["a", "DE"]]);
+  assert.equal(keepSameMap(before, new Map([["a", "DE"]])), before);
+  const moved = new Map([["a", "FR"]]);
+  assert.equal(keepSameMap(before, moved), moved);
+});
+
+test("rows nothing filters come back as the same array", () => {
+  const rows = [{ name: "a" }, { name: "b" }];
+  const filter = {
+    id: "name",
+    label: "",
+    options: [],
+    value: (row) => row.name,
+  };
+  const name = (row) => row.name;
+  assert.equal(filterTableRows(rows, "  ", name, [filter], {}), rows);
+  assert.equal(filterTableRows(rows, "", name, [filter], { name: [] }), rows);
+  const only = { name: ["b"] };
+  assert.equal(filterTableRows(rows, "", name, [filter], only, "name"), rows);
+  assert.deepEqual(filterTableRows(rows, "", name, [filter], only), [rows[1]]);
+  assert.deepEqual(filterTableRows(rows, "A", name, [filter], {}), [rows[0]]);
 });

@@ -37,6 +37,11 @@ export function filterTableRows<T>(
   except?: string,
 ): T[] {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const filtering = filters.some(
+    (filter) => filter.id !== except && values[filter.id]?.length,
+  );
+  // The same array, so nothing that depends on the rows is computed again.
+  if (terms.length === 0 && !filtering) return rows;
   return rows.filter(
     (row) =>
       terms.every((term) =>

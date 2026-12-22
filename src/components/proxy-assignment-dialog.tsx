@@ -37,6 +37,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { translateBackendError } from "@/lib/backend-errors";
 import { orderProxyChoices, sharedProxyId } from "@/lib/proxy-choices";
 import { cn } from "@/lib/utils";
 import type { BrowserProfile, StoredProxy, VpnConfig } from "@/types";
@@ -150,10 +151,7 @@ export function ProxyAssignmentDialog({
       onClose();
     } catch (err) {
       console.error("Failed to assign proxy/VPN to profiles:", err);
-      const errorMessage =
-        err instanceof Error
-          ? err.message
-          : t("proxyAssignment.failedFallback");
+      const errorMessage = translateBackendError(t, err);
       setError(errorMessage);
       toast.error(errorMessage);
     } finally {

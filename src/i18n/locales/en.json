@@ -825,7 +825,6 @@
       "pasteHint": "Paste from clipboard with {{modKey}}+V",
       "wrongFileType": "Drop a .json or .txt file",
       "fileReadError": "Could not read file",
-      "fileProcessError": "Could not process file",
       "noValidProxies": "No valid proxies found in the file",
       "namePrefix": "Name Prefix",
       "namePrefixDefault": "Imported",
@@ -839,7 +838,6 @@
       "importButton": "Import {{count}} Proxies",
       "continueButton": "Continue",
       "doneButton": "Done",
-      "failed": "Could not import proxies",
       "plaintextFirstHopCount": "{{count}} of these use an unencrypted first hop.",
       "cipherUndecidedCount": "{{count}} of these record no cipher, so whether their first hop is encrypted is not decided yet."
     },
@@ -962,7 +960,6 @@
     "noAssociatedProfiles": "This group has no associated profiles.",
     "deleteGroup": "Delete group",
     "deleteGroupAndProfiles": "Delete Group & Profiles",
-    "loadProfilesFailed": "Could not load profiles",
     "unknownGroup": "Unknown Group",
     "profileGroupsAriaLabel": "Profile groups",
     "loading": "Loading groups...",
@@ -1595,7 +1592,7 @@
     "renameProfileFailed": "Could not rename profile: {{error}}",
     "killBrowserFailed": "Could not kill browser: {{error}}",
     "deleteSelectedProfilesFailed": "Could not delete selected profiles: {{error}}",
-    "cookieCopyUnsupportedBrowser": "Cookie copy works only with Camoufox and Wayfern profiles",
+    "cookieCopyUnsupportedBrowser": "Cookies can only be copied into Camoufox and Fury profiles without a password",
     "updateSyncSettingsFailed": "Could not update sync settings",
     "cloneProfileFailed": "Could not clone profile: {{error}}",
     "loadSupportedBrowsersFailed": "Could not load supported browsers",
@@ -2278,7 +2275,6 @@
       "importFailed": "Import Failed",
       "importButton": "Import VPN",
       "doneButton": "Done",
-      "failedGeneric": "Could not import VPN config",
       "defaultName": "{{type}} VPN"
     },
     "management": {
@@ -2298,7 +2294,7 @@
     "title": "Import browser profile",
     "autoDetect": "Auto-detect",
     "manualImport": "Manual import",
-    "donutArchive": "Donut archive",
+    "donutArchive": "Owl archive",
     "detectedProfilesTitle": "Detected browser profiles",
     "scanning": "Scanning for browser profiles...",
     "noneFound": "No browser profiles found on your system.",
@@ -2400,7 +2396,6 @@
     "syncCannotDisable": "Sync cannot be disabled while this group is used by synced profiles",
     "editGroupTooltip": "Edit group",
     "deleteGroupTooltip": "Delete group",
-    "loadFailed": "Could not load groups",
     "bulkDelete": {
       "title": "Delete groups",
       "description": "Are you sure you want to delete {{count}} groups? {{names}}. Profiles will be moved to Default.",
@@ -2426,8 +2421,7 @@
     "assignProxyVpnLabel": "Assign Proxy / VPN:",
     "noneOption": "None",
     "noValidProfiles": "No valid profiles selected.",
-    "vpnGroupHeading": "VPNs",
-    "failedFallback": "Could not assign proxy/VPN to profiles"
+    "vpnGroupHeading": "VPNs"
   },
   "groupAssignment": {
     "title": "Assign Group",
@@ -2441,8 +2435,7 @@
     "failed": "Could not assign group",
     "selectedProfilesLabel": "Selected Profiles:",
     "assignGroupLabel": "Assign to Group:",
-    "noValidProfiles": "No valid profiles selected.",
-    "failedFallback": "Could not assign group to profiles"
+    "noValidProfiles": "No valid profiles selected."
   },
   "profileSelector": {
     "title": "Select Profile",
@@ -5465,6 +5458,8 @@
     "title": "Owl server",
     "joinTitle": "Join a server",
     "joinDescription": "Paste the invite link from the server's owner. Profiles shared on the server appear here, and members take turns in them.",
+    "joinPrivacy": "Server: {{server}}. Its owner and every member can read what you share there: cookies, saved logins, history and proxies.",
+    "joinInsecure": "This server has no encryption (http://). Anyone between you and it can read shared profiles and your access. Ask the owner to turn on HTTPS.",
     "linkLabel": "Invite link",
     "linkPlaceholder": "owl://join?…",
     "nameLabel": "Your name",
@@ -5496,6 +5491,7 @@
       "titleShare": "Share on the server",
       "titleUnshare": "Stop sharing",
       "shareBody": "Everyone on {{server}} will see “{{profile}}” and can open it while nobody else has it open.",
+      "shareContents": "The whole profile goes to the server: cookies, saved logins, history and its proxy with the password. The server's owner and every member can read them at any time.",
       "unshareBody": "“{{profile}}” is removed from the server for every member. It stays on this computer.",
       "sharedBy": "Shared by {{name}}",
       "notYours": "{{name}} shared this profile. Only they or the server owner can stop sharing it.",

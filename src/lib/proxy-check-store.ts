@@ -11,6 +11,7 @@ import {
   type CheckFacts,
   checkFacts,
   keepSameFacts,
+  keepSameMap,
   throttledSubscribe,
 } from "@/lib/entity-checks";
 import {
@@ -122,6 +123,10 @@ function subscribeAny(listener: () => void) {
   };
 }
 
+/** Hundreds of results come at once, at the start and from a bulk check; the
+ * page and its filters hear a few. */
+const subscribeFacts = throttledSubscribe(subscribeAny, 1000);
+
 const readVersion = () => version;
 
 /** Proxy id to the ISO code of the exit its last good check found. */
@@ -149,12 +154,16 @@ function exitCountries(
 export function useProxyCountries(
   proxies: readonly StoredProxy[],
 ): ReadonlyMap<string, string> {
-  const seen = useSyncExternalStore(subscribeAny, readVersion, readVersion);
+  const seen = useSyncExternalStore(subscribeFacts, readVersion, readVersion);
   useEffect(() => {
     for (const proxy of proxies)
       void loadCached(proxy.id, proxyRouteKey(proxy));
   }, [proxies]);
-  return useMemo(() => exitCountries(proxies, seen), [proxies, seen]);
+  const last = useRef<ReadonlyMap<string, string>>(new Map());
+  return useMemo(() => {
+    last.current = keepSameMap(last.current, exitCountries(proxies, seen));
+    return last.current;
+  }, [proxies, seen]);
 }
 
 function proxyFacts(
@@ -173,9 +182,6 @@ function proxyFacts(
   }
   return facts;
 }
-
-/** A bulk check publishes hundreds of results; the filters hear a few. */
-const subscribeFacts = throttledSubscribe(subscribeAny, 1000);
 
 /**
  * What the last check of each proxy found, for the table's filters. Reads
