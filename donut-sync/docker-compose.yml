@@ -5,11 +5,19 @@
 #   docker compose logs owl-server   # the owner's invite link is printed here
 #
 # With a domain name and HTTPS (ports 80 and 443 open, DNS pointing here):
-#   set DOMAIN and PUBLIC_URL=https://<DOMAIN> in .env, then
+#   set DOMAIN, PUBLIC_URL=https://<DOMAIN> and OWL_PORT=127.0.0.1:12342 in
+#   .env, then
 #   docker compose --profile https up -d --build
 #
 # Everything the server keeps (members, invites, shared profiles) lives in the
-# owl-data volume. Back that volume up; deleting it deletes the server.
+# owl-data volume. Back it up (README, "Резервная копия"); deleting the volume
+# deletes the server.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   owl-server:
     build:
@@ -17,6 +25,10 @@ services:
       dockerfile: donut-sync/Dockerfile
     image: owl-server
     restart: unless-stopped
+    logging: *logging
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
     env_file:
       - path: .env
         required: false
@@ -32,6 +44,7 @@ services:
     image: caddy:2
     profiles: ["https"]
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - owl-server
     environment:

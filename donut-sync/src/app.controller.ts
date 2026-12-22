@@ -29,7 +29,9 @@ export class AppController {
     s3: boolean;
     storageEndpoint?: string;
   }> {
-    const s3Ready = await this.syncService.checkS3Connectivity();
+    const s3Ready =
+      (await this.syncService.checkS3Connectivity()) &&
+      this.syncService.databaseReady();
     const storageEndpoint = this.syncService.getDiagnosticStorageEndpoint();
     const diagnostic = storageEndpoint ? { storageEndpoint } : {};
     if (!s3Ready) {

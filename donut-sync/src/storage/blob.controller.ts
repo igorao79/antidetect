@@ -1,9 +1,10 @@
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { Controller, Get, Put, Req, Res } from "@nestjs/common";
+import { Controller, Get, Logger, Put, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { SyncService } from "../sync/sync.service.js";
-import { InvalidKeyError } from "./disk-object-store.js";
+import { WorkspaceService } from "../workspace/workspace.service.js";
+import { DiskFullError, InvalidKeyError } from "./disk-object-store.js";
 import type { BlobOperation } from "./disk-s3-client.js";
 
 const PREFIX = "/v1/blob/";
@@ -28,6 +29,13 @@ function query(req: Request, name: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+const IDLE_UPLOAD_MS = 60_000;
+
+function uploadFailure(error: unknown): number {
+  if (error instanceof InvalidKeyError) return 400;
+  return error instanceof DiskFullError ? 507 : 500;
+}
+
 /**
  * Object transfers on a server that stores objects on its own disk. The URLs
  * are the ones `presign-upload` and `presign-download` hand out, signed by the
@@ -35,7 +43,12 @@ function query(req: Request, name: string): string | undefined {
  */
 @Controller("v1/blob")
 export class BlobController {
-  constructor(private readonly sync: SyncService) {}
+  private readonly logger = new Logger("Transfers");
+
+  constructor(
+    private readonly sync: SyncService,
+    private readonly workspace: WorkspaceService,
+  ) {}
 
   private authorize(
     req: Request,
@@ -44,11 +57,16 @@ export class BlobController {
   ): string | null {
     const disk = this.sync.disk;
     const key = keyOf(req);
+    const member = query(req, "m");
     if (
       !disk ||
       !key ||
       query(req, "op") !== op ||
-      !disk.signer.verify(op, key, query(req, "exp"), query(req, "sig"))
+      !disk.signer.verify(op, key, query(req, "exp"), query(req, "sig"), {
+        m: member,
+        u: query(req, "u"),
+      }) ||
+      (member !== undefined && !this.workspace.store.isMember(member))
     ) {
       res.status(403).end();
       return null;
@@ -65,7 +83,10 @@ export class BlobController {
     // The JSON parser never reads blob transfers (`configureBodyParsing`), so
     // the body is still the request stream.
     const body: Readable = req;
-    const updatedAt = req.header("x-amz-meta-updated-at");
+    // From the link, as signed: with S3 the header has to match it too.
+    const updatedAt = query(req, "u");
+    // However long an upload takes, it may not fall silent.
+    req.setTimeout(IDLE_UPLOAD_MS, () => req.destroy());
     try {
       const etag = await disk.store.put(
         key,
@@ -76,7 +97,12 @@ export class BlobController {
       res.setHeader("ETag", etag);
       res.status(200).end();
     } catch (error) {
-      res.status(error instanceof InvalidKeyError ? 400 : 500).end();
+      if (!req.destroyed || req.complete) {
+        this.logger.error(`Upload not stored key=${key} err="${error}"`);
+      }
+      res.status(uploadFailure(error)).end();
+    } finally {
+      req.setTimeout(0);
     }
   }
 
@@ -102,6 +128,9 @@ export class BlobController {
       "Content-Type",
       head.contentType ?? "application/octet-stream",
     );
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Disposition", "attachment");
+    res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Length", String(head.size));
     res.setHeader("ETag", head.etag);
     res.setHeader("Last-Modified", head.lastModified.toUTCString());

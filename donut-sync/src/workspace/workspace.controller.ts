@@ -35,6 +35,22 @@ function requireOwner(ctx: UserContext): void {
   }
 }
 
+/** A readable name without control characters; empty when there is none. */
+function nameOf(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/\p{Cc}/gu, "")
+    .trim()
+    .slice(0, MAX_NAME_LENGTH);
+}
+
+const PROFILE_ID = /^[\w-]{1,128}$/;
+
+function profileIdOf(id: string): string {
+  if (!PROFILE_ID.test(id)) throw new BadRequestException("Invalid profile id");
+  return id;
+}
+
 /** How many join attempts one address may make per window. */
 const JOIN_ATTEMPTS = 10;
 const JOIN_WINDOW_MS = 60_000;
@@ -66,10 +82,7 @@ export class JoinController {
   @HttpCode(200)
   join(@Body() body: { code?: unknown; name?: unknown }, @Req() req: Request) {
     this.throttle(req.ip ?? "unknown");
-    const name =
-      typeof body?.name === "string"
-        ? body.name.trim().slice(0, MAX_NAME_LENGTH)
-        : "";
+    const name = nameOf(body?.name);
     if (!name) throw new BadRequestException("name is required");
     const code = typeof body?.code === "string" ? body.code.trim() : "";
     const joined = code ? this.workspace.store.join(code, name) : null;
@@ -109,6 +122,15 @@ export class WorkspaceController {
     };
   }
 
+  /** Leave the server: this token stops working at once. */
+  @Delete("me")
+  @HttpCode(204)
+  leave(@Req() req: Request): void {
+    const { sub, apiKey } = userOf(req);
+    if (!sub || apiKey) throw new BadRequestException("Not a member");
+    this.remove(sub);
+  }
+
   @Get("members")
   members() {
     return { members: this.workspace.store.listMembers() };
@@ -118,12 +140,17 @@ export class WorkspaceController {
   @HttpCode(204)
   removeMember(@Param("id") id: string, @Req() req: Request): void {
     requireOwner(userOf(req));
+    this.remove(id);
+  }
+
+  private remove(id: string): void {
     const result = this.workspace.store.removeMember(id);
     if (result === "not_found") throw new NotFoundException();
     if (result === "owner") {
       throw new BadRequestException("The owner cannot be removed");
     }
     this.locks.releaseAllOf(id);
+    this.workspace.memberRemoved.next(id);
   }
 
   @Post("invites")
@@ -192,10 +219,7 @@ export class WorkspaceController {
   createApiKey(@Body() body: { name?: unknown }, @Req() req: Request) {
     const ctx = userOf(req);
     requireOwner(ctx);
-    const name =
-      typeof body?.name === "string"
-        ? body.name.trim().slice(0, MAX_NAME_LENGTH)
-        : "";
+    const name = nameOf(body?.name);
     if (!name) throw new BadRequestException("name is required");
     return this.workspace.store.createApiKey(name, ctx.sub ?? null);
   }
@@ -235,7 +259,7 @@ export class LocksController {
   @HttpCode(200)
   acquire(@Param("id") profileId: string, @Req() req: Request) {
     const { id, name } = this.holder(req);
-    return this.locks.acquire(profileId, id, name);
+    return this.locks.acquire(profileIdOf(profileId), id, name);
   }
 
   @Post(":id/heartbeat")

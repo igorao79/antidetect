@@ -1,0 +1,4 @@
+# Sent to a Linux server as they are, also from an app built on Windows.
+*.sh text eol=lf
+donut-sync/** text=auto eol=lf
+.dockerignore text eol=lf

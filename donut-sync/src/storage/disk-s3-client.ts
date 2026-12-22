@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  CopyObjectCommand,
   CreateBucketCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
@@ -50,6 +51,12 @@ export class DiskS3Client {
         input.Metadata as Record<string, string> | undefined,
       );
       return { ETag: etag };
+    }
+    if (command instanceof CopyObjectCommand) {
+      const [, ...source] = String(input.CopySource).split("/");
+      const from = source.map(decodeURIComponent).join("/");
+      if (!(await this.store.copy(from, key))) throw notFound();
+      return {};
     }
     if (command instanceof HeadObjectCommand) {
       const head = await this.store.head(key);
@@ -117,6 +124,26 @@ export class DiskS3Client {
 
 export type BlobOperation = "get" | "put";
 
+/** What a link says besides its key and time, covered by its signature. */
+export interface BlobClaims {
+  /** The member it was given to: it dies with their membership. */
+  m?: string;
+  /** The `updated-at` the upload was signed for. */
+  u?: string;
+}
+
+const SECRET_HEX = /^[0-9a-f]{64}$/;
+
+/** The stored secret, or null when there is none or the file is damaged. */
+function readSecret(path: string): string | null {
+  try {
+    const value = readFileSync(path, "utf8").trim();
+    return SECRET_HEX.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Signs and checks the URLs that stand in for presigned S3 URLs in disk mode:
  * `<public url>/v1/blob/<key>?exp=<unix seconds>&sig=<hex>&op=get|put`. The
@@ -129,15 +156,23 @@ export class BlobSigner {
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
     const path = join(dataDir, "blob-secret");
-    if (!existsSync(path)) {
-      writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600 });
+    let secret = readSecret(path);
+    if (!secret) {
+      secret = randomBytes(32).toString("hex");
+      writeFileSync(`${path}.new`, secret, { mode: 0o600 });
+      renameSync(`${path}.new`, path);
     }
-    this.secret = Buffer.from(readFileSync(path, "utf8").trim(), "hex");
+    this.secret = Buffer.from(secret, "hex");
   }
 
-  private signature(op: BlobOperation, key: string, exp: number): string {
+  private signature(
+    op: BlobOperation,
+    key: string,
+    exp: number,
+    { m = "", u = "" }: BlobClaims,
+  ): string {
     return createHmac("sha256", this.secret)
-      .update(`${op}\n${key}\n${exp}`)
+      .update(JSON.stringify([op, key, exp, m, u]))
       .digest("hex");
   }
 
@@ -146,14 +181,17 @@ export class BlobSigner {
     op: BlobOperation,
     key: string,
     expiresIn: number,
+    claims: BlobClaims = {},
   ): string {
     const exp = Math.floor(Date.now() / 1000) + expiresIn;
     const path = key.split("/").map(encodeURIComponent).join("/");
     const query = new URLSearchParams({
       op,
       exp: String(exp),
-      sig: this.signature(op, key, exp),
+      sig: this.signature(op, key, exp, claims),
     });
+    if (claims.m) query.set("m", claims.m);
+    if (claims.u) query.set("u", claims.u);
     return `${publicUrl.replace(/\/+$/, "")}/v1/blob/${path}?${query}`;
   }
 
@@ -162,12 +200,13 @@ export class BlobSigner {
     key: string,
     exp: string | undefined,
     sig: string | undefined,
+    claims: BlobClaims = {},
   ): boolean {
     const expires = Number(exp);
     if (!Number.isFinite(expires) || expires < Date.now() / 1000 || !sig) {
       return false;
     }
-    const expected = Buffer.from(this.signature(op, key, expires));
+    const expected = Buffer.from(this.signature(op, key, expires, claims));
     const given = Buffer.from(sig);
     return expected.length === given.length && timingSafeEqual(expected, given);
   }

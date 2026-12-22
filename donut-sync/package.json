@@ -1,10 +1,10 @@
 {
   "name": "donut-sync",
   "version": "0.0.1",
-  "description": "",
+  "description": "The Owl server: shared profiles for people you invite",
   "author": "",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0",
   "scripts": {
     "build": "nest build",
     "start": "nest start",
@@ -70,5 +70,8 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"
+  },
+  "overrides": {
+    "multer": "^2.5.0"
   }
 }

@@ -10,9 +10,10 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { Request } from "express";
-import { map, type Observable } from "rxjs";
+import { filter, map, type Observable, takeUntil } from "rxjs";
 import { AuthGuard } from "../auth/auth.guard.js";
 import type { UserContext } from "../auth/user-context.interface.js";
+import { WorkspaceService } from "../workspace/workspace.service.js";
 import type {
   DeletePrefixRequestDto,
   DeletePrefixResponseDto,
@@ -31,12 +32,16 @@ import type {
   StatRequestDto,
   StatResponseDto,
 } from "./dto/sync.dto.js";
+import * as check from "./request-checks.js";
 import { SyncService } from "./sync.service.js";
 
 @Controller("v1/objects")
 @UseGuards(AuthGuard)
 export class SyncController {
-  constructor(private readonly syncService: SyncService) {}
+  constructor(
+    private readonly syncService: SyncService,
+    private readonly workspace: WorkspaceService,
+  ) {}
 
   private getUserContext(req: Request): UserContext {
     return (req as unknown as Record<string, unknown>).user as UserContext;
@@ -48,7 +53,7 @@ export class SyncController {
     @Body() dto: StatRequestDto,
     @Req() req: Request,
   ): Promise<StatResponseDto> {
-    return this.syncService.stat(dto, this.getUserContext(req));
+    return this.syncService.stat(check.withKey(dto), this.getUserContext(req));
   }
 
   @Post("presign-upload")
@@ -57,7 +62,10 @@ export class SyncController {
     @Body() dto: PresignUploadRequestDto,
     @Req() req: Request,
   ): Promise<PresignUploadResponseDto> {
-    return this.syncService.presignUpload(dto, this.getUserContext(req));
+    return this.syncService.presignUpload(
+      check.uploadRequest(dto),
+      this.getUserContext(req),
+    );
   }
 
   @Post("presign-download")
@@ -66,7 +74,10 @@ export class SyncController {
     @Body() dto: PresignDownloadRequestDto,
     @Req() req: Request,
   ): Promise<PresignDownloadResponseDto> {
-    return this.syncService.presignDownload(dto, this.getUserContext(req));
+    return this.syncService.presignDownload(
+      check.withKey(dto),
+      this.getUserContext(req),
+    );
   }
 
   @Post("delete")
@@ -75,7 +86,10 @@ export class SyncController {
     @Body() dto: DeleteRequestDto,
     @Req() req: Request,
   ): Promise<DeleteResponseDto> {
-    return this.syncService.delete(dto, this.getUserContext(req));
+    return this.syncService.delete(
+      check.deleteRequest(dto),
+      this.getUserContext(req),
+    );
   }
 
   @Post("list")
@@ -84,7 +98,10 @@ export class SyncController {
     @Body() dto: ListRequestDto,
     @Req() req: Request,
   ): Promise<ListResponseDto> {
-    return this.syncService.list(dto, this.getUserContext(req));
+    return this.syncService.list(
+      check.listRequest(dto),
+      this.getUserContext(req),
+    );
   }
 
   @Post("presign-upload-batch")
@@ -93,7 +110,10 @@ export class SyncController {
     @Body() dto: PresignUploadBatchRequestDto,
     @Req() req: Request,
   ): Promise<PresignUploadBatchResponseDto> {
-    return this.syncService.presignUploadBatch(dto, this.getUserContext(req));
+    return this.syncService.presignUploadBatch(
+      check.uploadBatch(dto),
+      this.getUserContext(req),
+    );
   }
 
   @Post("presign-download-batch")
@@ -102,7 +122,10 @@ export class SyncController {
     @Body() dto: PresignDownloadBatchRequestDto,
     @Req() req: Request,
   ): Promise<PresignDownloadBatchResponseDto> {
-    return this.syncService.presignDownloadBatch(dto, this.getUserContext(req));
+    return this.syncService.presignDownloadBatch(
+      check.downloadBatch(dto),
+      this.getUserContext(req),
+    );
   }
 
   @Post("delete-prefix")
@@ -111,13 +134,20 @@ export class SyncController {
     @Body() dto: DeletePrefixRequestDto,
     @Req() req: Request,
   ): Promise<DeletePrefixResponseDto> {
-    return this.syncService.deletePrefix(dto, this.getUserContext(req));
+    return this.syncService.deletePrefix(
+      check.deletePrefixRequest(dto),
+      this.getUserContext(req),
+    );
   }
 
   @Get("subscribe")
   @Sse()
   subscribe(@Req() req: Request): Observable<MessageEvent> {
-    return this.syncService.subscribe(this.getUserContext(req), 5000).pipe(
+    const ctx = this.getUserContext(req);
+    return this.syncService.subscribe(ctx, 5000).pipe(
+      takeUntil(
+        this.workspace.memberRemoved.pipe(filter((id) => id === ctx.sub)),
+      ),
       map((event) => ({
         data: event,
       })),

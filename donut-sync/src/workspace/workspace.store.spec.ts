@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WorkspaceService } from "./workspace.service.js";
 import { API_KEY_PREFIX, WorkspaceStore } from "./workspace.store.js";
 
 describe("WorkspaceStore", () => {
@@ -27,6 +28,19 @@ describe("WorkspaceStore", () => {
     // A second owner invite cannot make a second owner.
     const late = store.createInvite("owner", null);
     expect(store.join(late.code, "Mallory")).toBeNull();
+  });
+
+  it("keeps the owner link given out when the server starts again", () => {
+    process.env.DATA_DIR = dir;
+    const service = new WorkspaceService();
+    try {
+      const { code } = store.createInvite("owner", null);
+      service.onModuleInit();
+      expect(store.join(code, "Ivan")?.member.role).toBe("owner");
+    } finally {
+      service.onModuleDestroy();
+      delete process.env.DATA_DIR;
+    }
   });
 
   it("only the newest owner invite is valid", () => {
@@ -112,5 +126,48 @@ describe("WorkspaceStore", () => {
     expect(store.revokeApiKey(created.id)).toBe(false);
     expect(store.apiKeyByToken(created.key)).toBeNull();
     expect(store.listApiKeys()).toEqual([]);
+  });
+
+  describe("opening the database", () => {
+    const { DatabaseSync } = require("node:sqlite");
+    const versionOf = (path: string) => {
+      const db = new DatabaseSync(path);
+      const { user_version } = db.prepare("PRAGMA user_version").get();
+      db.close();
+      return user_version;
+    };
+
+    it("adopts one from before versions, with its members", () => {
+      const path = join(dir, "owl.db");
+      store.join(store.createInvite("owner", null).code, "Ivan");
+      store.close();
+      const db = new DatabaseSync(path);
+      db.exec("PRAGMA user_version = 0");
+      db.close();
+      store = new WorkspaceStore(dir);
+      expect(store.listMembers()).toHaveLength(1);
+      expect(versionOf(path)).toBe(1);
+    });
+
+    it("refuses one from a newer server", () => {
+      store.close();
+      const db = new DatabaseSync(join(dir, "owl.db"));
+      db.exec("PRAGMA user_version = 99");
+      db.close();
+      expect(() => new WorkspaceStore(dir)).toThrow("newer Owl server");
+      rmSync(join(dir, "owl.db"));
+      store = new WorkspaceStore(dir);
+    });
+
+    it("never starts empty beside profiles that are there, unless told to", () => {
+      store.close();
+      for (const suffix of ["", "-wal", "-shm"]) {
+        rmSync(join(dir, `owl.db${suffix}`), { force: true });
+      }
+      mkdirSync(join(dir, "objects", "profiles", "p1"), { recursive: true });
+      expect(() => new WorkspaceStore(dir)).toThrow("new-database");
+      store = new WorkspaceStore(dir, { allowNew: true });
+      expect(store.hasOwner()).toBe(false);
+    });
   });
 });
