@@ -1513,13 +1513,11 @@ async fn handle_http(
       let mut hyper_response = Response::new(Full::new(body));
       *hyper_response.status_mut() = StatusCode::from_u16(status.as_u16()).unwrap();
 
-      // Copy response headers
+      // `append`, not `insert`: every `Set-Cookie` has to survive.
       for (name, value) in headers.iter() {
-        if let Ok(val) = value.to_str() {
-          hyper_response
-            .headers_mut()
-            .insert(name, val.parse().unwrap());
-        }
+        hyper_response
+          .headers_mut()
+          .append(name.clone(), value.clone());
       }
 
       Ok(hyper_response)
@@ -1546,13 +1544,22 @@ fn direct_http_client() -> reqwest::Client {
   static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
   CLIENT
     .get_or_init(|| {
-      reqwest::Client::builder()
-        .connect_timeout(UPSTREAM_DIAL_TIMEOUT)
-        .read_timeout(PLAIN_HTTP_EXCHANGE_TIMEOUT)
+      forwarding_client_builder()
         .build()
-        .unwrap_or_default()
+        .expect("a client without a proxy or custom TLS always builds")
     })
     .clone()
+}
+
+/// What every client that forwards a browser's plain-HTTP request shares. A
+/// redirect is the browser's to follow: followed here, its next address is
+/// opened by this process, outside the browser's own rules, and cookies set
+/// along the way are lost.
+fn forwarding_client_builder() -> reqwest::ClientBuilder {
+  reqwest::Client::builder()
+    .connect_timeout(UPSTREAM_DIAL_TIMEOUT)
+    .read_timeout(PLAIN_HTTP_EXCHANGE_TIMEOUT)
+    .redirect(reqwest::redirect::Policy::none())
 }
 
 /// Shared per-upstream reqwest clients. A worker serves exactly one upstream,
@@ -1574,25 +1581,32 @@ fn build_reqwest_client_with_proxy(
 ) -> Result<reqwest::Client, Box<dyn std::error::Error>> {
   use reqwest::Proxy;
 
-  let client_builder = reqwest::Client::builder()
-    .connect_timeout(UPSTREAM_DIAL_TIMEOUT)
-    .read_timeout(PLAIN_HTTP_EXCHANGE_TIMEOUT);
-
-  // Parse the upstream URL
+  // Every branch below uses `Proxy::all`: `Proxy::http` covers `http://`
+  // addresses only and sends any other one from this computer's own address.
   let url = Url::parse(upstream_url)?;
   let scheme = url.scheme();
 
   let proxy = match scheme {
-    "http" | "https" => {
-      // Both are a plaintext hop to the proxy. `https` is only a provider
-      // label here; the tunnel path treats it identically to `http`.
-      Proxy::http(upstream_url)?
+    "http" => Proxy::all(upstream_url)?,
+    "https" => {
+      // `https` is only a provider label: the hop to the proxy is plaintext,
+      // as the tunnel path has it. reqwest reads the same word as TLS to the
+      // proxy, which such a proxy does not speak, so every `http://` page
+      // failed through it.
+      let mut plaintext = url.clone();
+      plaintext
+        .set_scheme("http")
+        .map_err(|()| "Proxy address cannot be used over HTTP")?;
+      if url.port().is_none() {
+        let _ = plaintext.set_port(url.port_or_known_default());
+      }
+      Proxy::all(plaintext)?
     }
     "httpstls" => {
       // TLS to the proxy. reqwest spells that `https://`, which is what
       // `reqwest_upstream_url` produces; the scheme rewrite is the whole
       // difference, the endpoint and credentials are unchanged.
-      Proxy::http(crate::proxy_storage::reqwest_upstream_url(upstream_url))?
+      Proxy::all(crate::proxy_storage::reqwest_upstream_url(upstream_url))?
     }
     "socks5" => {
       // Force REMOTE (proxy-side) DNS for plaintext HTTP over a SOCKS5
@@ -1619,7 +1633,7 @@ fn build_reqwest_client_with_proxy(
     }
   };
 
-  Ok(client_builder.proxy(proxy).build()?)
+  Ok(forwarding_client_builder().proxy(proxy).build()?)
 }
 
 /// Handle a single proxy connection (used by both the proxy worker and in-process proxy checks).
@@ -2778,6 +2792,10 @@ pub(crate) async fn tunnel_streams(
     tracker.update_domain_bytes(&domain, final_sent, final_recv);
   }
 }
+
+#[cfg(test)]
+#[path = "proxy_server_plain_http_tests.rs"]
+mod plain_http_tests;
 
 #[cfg(test)]
 mod tests {
