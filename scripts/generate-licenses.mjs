@@ -31,10 +31,10 @@ export const MANUAL_LICENSES = [
     name: "Xray-core",
     license: "MPL-2.0",
   },
-  // Bundled from src/assets/fonts, not a package.
+  // Downloaded at the first start; MaxMind asks for this wording.
   {
-    name: "Geist",
-    license: "OFL-1.1",
+    name: "GeoLite2 data created by MaxMind, available from https://www.maxmind.com",
+    license: "LicenseRef-MaxMind-GeoLite2-EULA",
   },
 ];
 

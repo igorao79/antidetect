@@ -237,7 +237,7 @@ Fork-specific rules:
   E2E stand-in in `e2e/tests/proxy-generator.test.mjs` uses. Every stored proxy has a `note`
   (synced; proxy form, a grey line under the name on Network, row search).
 - Profile table conveniences (fork): pinned profiles stay on top (per device, `localStorage`
-  `owl.pinnedProfiles`, `use-pinned-profiles.ts`) with a Pinned filter; "Check proxies" checks
+  `owl.pinnedProfiles`, `src/lib/pinned-profiles.ts`) with a Pinned filter; "Check proxies" checks
   the selection's proxies without launching (`src/lib/bulk-proxy-check.ts`); a profile can be
   locked against bulk actions (`bulk_locked`, synced metadata, `update_profile_bulk_locked`):
   bulk launch, stop, delete and assignments skip it and say how many; a shared profile open on
@@ -402,15 +402,20 @@ Fork-specific rules:
   and `publish` attaches and checksums it only when it is in `release-out/`) and two disk
   images, `Owl_<v>_aarch64.dmg` and `Owl_<v>_x64.dmg` for Intel Macs
   (cross-compiled as `x86_64-apple-darwin`; the updater picks its own architecture's): two
-  macOS runners run `scripts/release-macos.sh build <target>` side by side, each building,
-  signing and notarizing one image, and a third job runs `release-macos.sh publish`, which
-  writes `SHA256SUMS.txt` for both and publishes only when both built (`tauri build --target`
+  macOS runners run `scripts/release-macos.sh compile <target>` side by side and hand over
+  unsigned images; a build runs the code of every dependency, so these jobs get no secret. Two
+  `sign` jobs, which install nothing, sign, notarize and repack them (`release-macos.sh sign
+  <target>`), and a last job runs `release-macos.sh publish`, which writes `SHA256SUMS.txt`
+  and publishes only when both are signed and the `checks` jobs passed (lint, types, JS and server
+  tests on Linux; clippy and `cargo test --lib` on a Mac; `-f skip_checks=true` publishes without
+  them). The signing jobs use the `release` environment, so its secrets and required reviewers can
+  be set on GitHub. (`tauri build --target`
   hands the triple to the sidecar build as `TAURI_ENV_TARGET_TRIPLE`; the release sidecar build in
   `copy-proxy-binary.mjs` sets `MACOSX_DEPLOYMENT_TARGET` from `minimumSystemVersion` as `tauri
   build` does: without it every crate with C code got other fingerprints and the app build
   compiled the whole crate graph a second time, about 15 minutes), with the signing certificate
   and the API key from the repository's Actions secrets (listed in the workflow). The script
-  also runs on this Mac.
+  also runs on this Mac (`build <target>` does both halves).
   Publishing is public (the repository is public): ask before pushing app changes to
   `main-antidetect` or starting the workflow. Settings → Advanced
   turns the automatic install off (`disable_auto_updates`), and About checks for updates when
@@ -422,8 +427,8 @@ Fork-specific rules:
   ready), then `verifying` and `installing`; the rail button and About draw it as a bar. The tray's "Check for
   updates" brings the window forward and reports the result in a toast
   (`checkForAppUpdatesNow`). A release is signed
-  with the Developer ID certificate in the keychain and notarized (the app by Tauri with its
-  ticket stapled, then the .dmg by `notarytool` and stapled), so macOS opens it without a
+  with the Developer ID certificate in the keychain and notarized (`sign_target`: the sidecars and
+  the app with the hardened runtime and `entitlements.plist`, then the .dmg; both stapled), so macOS opens it without a
   warning and keeps camera and microphone grants across updates; the identity and the App
   Store Connect API key come from `~/.config/owl/release.env`, outside the repository, and the
   script refuses to publish without them. Local builds stay ad-hoc signed (`signingIdentity`
@@ -776,10 +781,10 @@ evidence to the owning suite. `e2e:smoke` fails if command registration and the 
 
 Three log surfaces, in order of usefulness:
 
-- Donut Browser GUI: `~/Library/Logs/com.donutbrowser/DonutBrowser.log` on macOS (newest = active session; older `DonutBrowser_<date>.log` are rotated). The GUI, Tauri, `browser_runner`, `proxy_manager`, and `sync` all log here, and uncaught frontend errors arrive with the `webview` target. Search for `profile=<uuid>` to follow a launch: `Proxy worker started`, then `Browser launched` (or `Browser launch failed` / `Browser launch blocked`), then `Browser stopped` or `Browser exited`. Dev builds write to `DonutBrowserDev.log` instead.
-- donut-proxy worker: `$TMPDIR/donut-proxy-<config_id>.log`. One file per worker process (each profile launch spawns a fresh one); same line shape as the app log, with UTC timestamps. Its first line is `Worker started kind=proxy|vpn id= pid= listen= upstream=<scheme://host:port|direct> ...` (never credentials) and, when it stops on its own, its last is `Worker exiting ... reason=`; a worker the app kills writes no last line, so read the app's `Proxy worker stopped id=<id>` instead. Map a worker to its launch via `Proxy worker started id=<id> ... profile=<uuid>` and `Proxy worker stopped id=<id> ... reason=...` (`browser_exited(<browser pid>)`, `orphan_at_startup`, ...) in DonutBrowser.log. Upstream rejects (status lines like `HTTP/1.1 402 user reached limit`) and tunnel errors are at WARN as `CONNECT tunnel failed err="..." suppressed_30s=N`, at most once per 30s per message, with the destination host replaced by `<target>`. Destinations (accepted CONNECT requests, per-request detail) are at DEBUG or TRACE on purpose, so the log is not a list of visited sites; set `RUST_LOG=donutbrowser_lib::proxy_server=debug` (or `=trace`) in the app's environment to see them; it overrides the INFO default. The worker writes its traffic stats file at most once a minute, and again when it gets SIGTERM.
+- Owl GUI: `~/Library/Logs/com.company.antidetect/Antidetect.log` on macOS (newest = active session; older `Antidetect_<date>.log` are rotated). The GUI, Tauri, `browser_runner`, `proxy_manager`, and `sync` all log here, and uncaught frontend errors arrive with the `webview` target. Search for `profile=<uuid>` to follow a launch: `Proxy worker started`, then `Browser launched` (or `Browser launch failed` / `Browser launch blocked`), then `Browser stopped` or `Browser exited`. Dev builds write to `AntidetectDev.log` instead.
+- donut-proxy worker: `$TMPDIR/donut-proxy-<config_id>.log`. One file per worker process (each profile launch spawns a fresh one); same line shape as the app log, with UTC timestamps. Its first line is `Worker started kind=proxy|vpn id= pid= listen= upstream=<scheme://host:port|direct> ...` (never credentials) and, when it stops on its own, its last is `Worker exiting ... reason=`; a worker the app kills writes no last line, so read the app's `Proxy worker stopped id=<id>` instead. Map a worker to its launch via `Proxy worker started id=<id> ... profile=<uuid>` and `Proxy worker stopped id=<id> ... reason=...` (`browser_exited(<browser pid>)`, `orphan_at_startup`, ...) in Antidetect.log. Upstream rejects (status lines like `HTTP/1.1 402 user reached limit`) and tunnel errors are at WARN as `CONNECT tunnel failed err="..." suppressed_30s=N`, at most once per 30s per message, with the destination host replaced by `<target>`. Destinations (accepted CONNECT requests, per-request detail) are at DEBUG or TRACE on purpose, so the log is not a list of visited sites; set `RUST_LOG=donutbrowser_lib::proxy_server=debug` (or `=trace`) in the app's environment to see them; it overrides the INFO default. The worker writes its traffic stats file at most once a minute, and again when it gets SIGTERM.
 
-Linux/Windows swap `~/Library/Logs/com.donutbrowser/` for the platform-appropriate location (see `app_dirs::app_name()`), but the `$TMPDIR` worker logs are always under the system temp dir.
+Linux/Windows swap `~/Library/Logs/com.company.antidetect/` for the platform-appropriate location (see `app_dirs::app_name()`), but the `$TMPDIR` worker logs are always under the system temp dir.
 
 ### Writing log lines
 

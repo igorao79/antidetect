@@ -33,11 +33,19 @@
 #   scripts/release-macos.sh                 both builds, then publish
 #   scripts/release-macos.sh build <target>  one signed, notarized image in release-out/
 #   scripts/release-macos.sh publish         release what release-out/ holds
+#
+# The build runs the code of every dependency, so the workflow signs on another
+# machine, which has the keys and runs none of that code. The same two halves:
+#
+#   scripts/release-macos.sh compile <target>  an unsigned image in release-out/unsigned/
+#   scripts/release-macos.sh sign <target>     sign and notarize that image
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TARGETS="aarch64-apple-darwin x86_64-apple-darwin"
 OUT_DIR=release-out
+UNSIGNED_DIR=$OUT_DIR/unsigned
+ENTITLEMENTS=src-tauri/entitlements.plist
 
 version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
 # The repository the app reads; `gh` would otherwise pick upstream's.
@@ -116,42 +124,62 @@ check_proxy_version() {
   fi
 }
 
-# Tauri signs and notarizes the app and staples its ticket before it builds
-# the disk image; the image is signed and notarized as well, so a downloaded
-# copy opens without a warning before it is even mounted.
-notarize() {
-  local app="$1" image="$2"
-  codesign --verify --deep --strict "$app"
-  local signed_by
-  signed_by=$(codesign -dvv "$app" 2>&1)
-  grep -q "Authority=Developer ID Application" <<< "$signed_by"
-  # Right after Apple accepts the app its ticket is not always served yet,
-  # and Tauri does not report a staple that found none, so it is stapled
-  # again here.
-  local attempt
-  for attempt in 1 2 3 4 5; do
-    xcrun stapler validate "$app" > /dev/null 2>&1 && break
-    [ "$attempt" = 5 ] && { xcrun stapler validate "$app"; exit 1; }
-    sleep 20
-    xcrun stapler staple "$app" || true
-  done
-  codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$image"
-  local notarized
-  notarized=$(xcrun notarytool submit "$image" --wait \
-    --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" 2>&1)
-  echo "$notarized"
-  echo "$notarized" | grep -q "status: Accepted"
-  # Apple's ticket service drops a connection now and then (0.33.8's first
-  # run lost its build to one), so a failed staple is tried again.
-  for attempt in 1 2 3 4 5; do
-    xcrun stapler staple "$image" && break
-    [ "$attempt" = 5 ] && exit 1
-    sleep 20
-  done
-  spctl --assess --type open --context context:primary-signature -v "$image"
+# Hands an archive or an image to Apple and waits for its answer.
+submit() {
+  local answer
+  answer=$(xcrun notarytool submit "$1" --wait \
+    --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" 2>&1) || true
+  echo "$answer"
+  grep -q "status: Accepted" <<< "$answer"
 }
 
-build_target() {
+# Apple's ticket is not always served right after it accepts, and its service
+# drops a connection now and then (0.33.8's first run lost its build to one).
+staple() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    xcrun stapler staple "$1" && return
+    [ "$attempt" = 5 ] || sleep "${STAPLE_WAIT:-20}"
+  done
+  return 1
+}
+
+# Something of the system's (Spotlight, a virus scanner) may still be reading a
+# volume that was just mounted.
+unmount() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    hdiutil detach -quiet "$1" && return
+    sleep 2
+  done
+  hdiutil detach -quiet -force "$1"
+}
+
+# The hardened runtime and the entitlements on every executable, the ones
+# beside the app's own first: codesign refuses an app whose parts are unsigned.
+sign_app() {
+  local app="$1" main file
+  main=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+  local sign=(codesign --force --options runtime --timestamp
+    --entitlements "$ENTITLEMENTS" --sign "$APPLE_SIGNING_IDENTITY")
+  for file in "$app"/Contents/MacOS/*; do
+    [ "$(basename "$file")" = "$main" ] || "${sign[@]}" "$file"
+  done
+  "${sign[@]}" "$app"
+
+  codesign --verify --deep --strict "$app"
+  local signed_by granted key
+  signed_by=$(codesign -dvv "$app" 2>&1)
+  grep -q "Authority=Developer ID Application" <<< "$signed_by"
+  grep -q "flags=.*runtime" <<< "$signed_by"
+  # Without these macOS refuses the camera and the microphone to every profile.
+  granted=$(codesign -d --entitlements - --xml "$app" 2> /dev/null)
+  for key in device.camera device.audio-input; do
+    grep -q "com.apple.security.$key" <<< "$granted"
+  done
+}
+
+compile_target() {
   local target="$1"
   local arch cpu host out
   arch=$(dmg_arch "$target")
@@ -170,17 +198,53 @@ build_target() {
   # the version outright. TARGET tells the sidecar build (before Tauri's own).
   env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
     STABLE_RELEASE=1 BUILD_TAG="$tag" CARGO_INCREMENTAL=0 TARGET="$target" \
-    pnpm tauri build ${target_args[@]+"${target_args[@]}"}
+    pnpm tauri build --no-sign ${target_args[@]+"${target_args[@]}"}
   check_proxy_version "$out/donut-proxy" "$cpu"
 
   local dmg="Owl_${version}_${arch}.dmg"
-  local image="$out/bundle/dmg/$dmg"
-  test -f "$image"
-  notarize "$out/bundle/macos/Owl.app" "$image"
-  mkdir -p "$OUT_DIR"
-  cp "$image" "$OUT_DIR/$dmg"
-  echo "Built $OUT_DIR/$dmg"
+  mkdir -p "$UNSIGNED_DIR"
+  cp "$out/bundle/dmg/$dmg" "$UNSIGNED_DIR/$dmg"
+  echo "Built $UNSIGNED_DIR/$dmg, not signed yet"
 }
+
+# The app is signed, notarized and stapled first, then the image it goes into,
+# so a downloaded copy opens without a warning before it is even mounted.
+sign_target() (
+  local dmg work unsigned
+  dmg="Owl_${version}_$(dmg_arch "$1").dmg"
+  unsigned="$UNSIGNED_DIR/$dmg"
+  test -f "$unsigned"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/owl-sign.XXXXXX")
+  trap '! /sbin/mount | grep -qF "$work/mount" || unmount "$work/mount"; rm -rf "$work"' EXIT
+
+  # Everything the image holds (the app, the Applications link, how its window
+  # looks) is taken over as it is; only the app gets signed.
+  mkdir "$work/mount" "$work/image"
+  hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/mount" "$unsigned"
+  local item
+  for item in "$work/mount"/{*,.[!.]*}; do
+    case "$(basename "$item")" in
+      .Trashes | .fseventsd | "*" | ".[!.]*") continue ;;
+    esac
+    cp -RP "$item" "$work/image/"
+  done
+  unmount "$work/mount"
+
+  local app="$work/image/Owl.app"
+  sign_app "$app"
+  ditto -c -k --keepParent "$app" "$work/Owl.zip"
+  submit "$work/Owl.zip"
+  staple "$app"
+  xcrun stapler validate "$app"
+
+  hdiutil create -quiet -volname Owl -srcfolder "$work/image" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$work/$dmg"
+  codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$work/$dmg"
+  submit "$work/$dmg"
+  staple "$work/$dmg"
+  spctl --assess --type open --context context:primary-signature -v "$work/$dmg"
+  mv "$work/$dmg" "$OUT_DIR/$dmg"
+  echo "Signed $OUT_DIR/$dmg"
+)
 
 publish() {
   local target images=()
@@ -229,12 +293,13 @@ publish() {
 
 mode="${1:-all}"
 case "$mode" in
-  build)
+  build | compile | sign)
     target="${2:?Name the target: one of $TARGETS}"
     dmg_arch "$target" > /dev/null
     ensure_releasable
-    load_signing_env
-    build_target "$target"
+    [ "$mode" = compile ] || load_signing_env
+    [ "$mode" = sign ] || compile_target "$target"
+    [ "$mode" = compile ] || sign_target "$target"
     ;;
   publish)
     ensure_releasable
@@ -245,12 +310,13 @@ case "$mode" in
     load_signing_env
     rm -rf "$OUT_DIR"
     for target in $TARGETS; do
-      build_target "$target"
+      compile_target "$target"
+      sign_target "$target"
     done
     publish
     ;;
   *)
-    echo "Usage: $0 [build <target> | publish]" >&2
+    echo "Usage: $0 [build|compile|sign <target> | publish]" >&2
     exit 1
     ;;
 esac

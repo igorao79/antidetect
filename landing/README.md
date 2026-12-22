@@ -30,8 +30,8 @@ pnpm preview    # serves dist/ on http://localhost:4173
   stays for search engines and direct links.
 - Styles: `src/styles/` (`index.css` imports the rest). Fonts (Onest, JetBrains Mono, OFL-1.1) are served
   from `public/assets/fonts`, so the site makes no third-party requests.
-- Security headers: `public/_headers` (Cloudflare's format; Vercel does not
-  read it, it would need the same headers in a `vercel.json`).
+- Security headers: `vercel.json` for Vercel and `public/_headers` for
+  Cloudflare. Change both; `scripts/headers.test.mjs` fails when they differ.
 
 ## Deploy
 
