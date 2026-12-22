@@ -680,19 +680,7 @@ pub struct SettingsManager;
 /// at startup, sees the old settings or the new ones, never an empty file
 /// that parses as the defaults.
 fn write_whole(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
-  use std::io::Write;
-  let staging = path.with_extension("json.tmp");
-  // The bytes reach the disk before the rename, so a power loss leaves the old
-  // file or the new one, never a renamed file whose data was not written yet.
-  let mut file = fs::File::create(&staging)?;
-  file.write_all(content)?;
-  file.sync_all()?;
-  drop(file);
-  if let Err(e) = fs::rename(&staging, path) {
-    let _ = fs::remove_file(&staging);
-    return Err(e);
-  }
-  Ok(())
+  crate::app_dirs::write_owner_only(path, content)
 }
 
 impl SettingsManager {
@@ -717,23 +705,11 @@ impl SettingsManager {
   }
 
   pub fn load_settings(&self) -> Result<AppSettings, Box<dyn std::error::Error>> {
-    let settings_file = self.get_settings_file();
-
-    if !settings_file.exists() {
-      // Return default settings if file doesn't exist
-      return Ok(AppSettings::default());
-    }
-
-    let content = fs::read_to_string(&settings_file)?;
-
-    // Parse the settings file - serde will use default values for missing fields
-    match serde_json::from_str::<AppSettings>(&content) {
-      Ok(settings) => Ok(settings),
-      Err(e) => {
-        log::warn!("Settings file unparsable; using defaults err=\"{e}\"");
-        Ok(AppSettings::default())
-      }
-    }
+    // Serde fills in what an older version did not write. A damaged file is
+    // set aside, so the defaults saved next never replace its server address
+    // and API settings for good.
+    let stored = crate::app_dirs::read_json(&self.get_settings_file())?;
+    Ok(stored.unwrap_or_default())
   }
 
   pub fn save_settings(&self, settings: &AppSettings) -> Result<(), Box<dyn std::error::Error>> {
@@ -826,7 +802,7 @@ impl SettingsManager {
   }
 
   /// A fresh 256-bit token, base64url so it is safe in a URL path.
-  fn random_token() -> String {
+  pub(crate) fn random_token() -> String {
     let token_bytes: [u8; 32] = {
       use rand::Rng;
       let mut rng = rand::rng();
@@ -2568,6 +2544,16 @@ mod tests {
       settings.theme, "system",
       "Should return default theme for corrupted file"
     );
+
+    // Saving starts a new file; the damaged one stays beside it.
+    manager.save_settings(&settings).unwrap();
+    let kept: Vec<_> = fs::read_dir(&settings_dir)
+      .unwrap()
+      .map(|entry| entry.unwrap().path())
+      .filter(|path| path.to_string_lossy().contains(".damaged-"))
+      .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(fs::read_to_string(&kept[0]).unwrap(), "{ invalid json }");
   }
 
   #[test]

@@ -72,7 +72,8 @@ const NAME_TOKEN_KEYWORDS: &[&str] = &["socks", "socks5", "tunnel"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DetectedVpnExtension {
-  /// Stable acknowledgement identity: `donut:<uuid>` or `crx:<32-char-id>`.
+  /// Stable acknowledgement identity: `donut:<uuid>`, `crx:<32-char-id>` or
+  /// `gecko:<add-on id>`.
   pub key: String,
   pub name: String,
   pub version: Option<String>,

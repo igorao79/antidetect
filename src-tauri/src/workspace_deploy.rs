@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::workspace::WorkspaceInfo;
+use crate::workspace_host_keys::{self, Verdict};
 
 const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/owl-server.tar"));
 const SCRIPT: &str = include_str!("workspace_deploy.sh");
@@ -43,6 +44,11 @@ pub struct DeployRequest {
   domain: Option<String>,
   server_name: String,
   member_name: String,
+  /// The fingerprint of the machine's SSH key as the person confirmed it.
+  /// Without it an install on a machine Owl does not know stops before the
+  /// login and answers with the fingerprint.
+  #[serde(default)]
+  host_key: Option<String>,
   /// Debug builds only: serve plain HTTP on port 12342, for a test machine
   /// no certificate authority can reach.
   #[serde(default)]
@@ -74,24 +80,41 @@ fn error_with(code: &str, params: serde_json::Value) -> String {
   serde_json::json!({ "code": code, "params": params }).to_string()
 }
 
-struct Handler;
+struct Handler {
+  host: String,
+  port: u16,
+  /// The fingerprint the person confirmed for this install.
+  confirmed: Option<String>,
+  /// The answer to the person when the key was refused.
+  refused: Arc<std::sync::Mutex<Option<String>>>,
+}
 
 impl client::Handler for Handler {
   type Error = russh::Error;
 
-  /// A fresh VPS comes as an address and a password, with no host key to
-  /// compare against; the key is logged so it can be checked afterwards.
+  /// Runs before the login, so a refused machine never gets the password.
   async fn check_server_key(
     &mut self,
     key: &russh::keys::PublicKeyOrCertificate,
   ) -> Result<bool, Self::Error> {
-    if let russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } = key {
-      log::info!(
-        "Owl server install: host key {}",
-        key.fingerprint(russh::keys::HashAlg::Sha256)
-      );
-    }
-    Ok(true)
+    let shown = key
+      .public_key()
+      .fingerprint(russh::keys::HashAlg::Sha256)
+      .to_string();
+    let confirmed = self.confirmed.as_deref();
+    let verdict = workspace_host_keys::check(&self.host, self.port, confirmed, &shown);
+    log::info!("SSH host key checked fingerprint={shown} verdict={verdict:?}");
+    let code = match verdict {
+      Verdict::Trusted => return Ok(true),
+      Verdict::Unknown => "WORKSPACE_DEPLOY_HOST_KEY_UNKNOWN",
+      Verdict::Changed => "WORKSPACE_DEPLOY_HOST_KEY_CHANGED",
+    };
+    let answer = error_with(
+      code,
+      serde_json::json!({ "host": self.host, "fingerprint": shown }),
+    );
+    *self.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(answer);
+    Ok(false)
   }
 }
 
@@ -242,13 +265,23 @@ async fn connect(request: &DeployRequest, host: &str, port: u16) -> Result<Sessi
     keepalive_max: 6,
     ..Default::default()
   });
+  let refused = Arc::new(std::sync::Mutex::new(None));
+  let handler = Handler {
+    host: host.to_string(),
+    port,
+    confirmed: request.host_key.clone(),
+    refused: refused.clone(),
+  };
   let mut session = tokio::time::timeout(
     CONNECT_TIMEOUT,
-    client::connect(config, (host, port), Handler),
+    client::connect(config, (host, port), handler),
   )
   .await
   .map_err(|_| unreachable())?
   .map_err(|e| {
+    if let Some(answer) = refused.lock().unwrap_or_else(|e| e.into_inner()).take() {
+      return answer;
+    }
     log::warn!("Owl server install: SSH connection to {host}:{port} failed: {e}");
     unreachable()
   })?;
@@ -561,6 +594,104 @@ mod tests {
       assert!(names.iter().any(|n| n == needed), "{needed} missing");
     }
     assert!(!names.iter().any(|n| n.ends_with(".spec.ts")));
+  }
+
+  /// An SSH server with its own key that notes every password it is sent.
+  #[derive(Clone, Default)]
+  struct Machine {
+    passwords: Arc<std::sync::Mutex<Vec<String>>>,
+  }
+
+  impl russh::server::Server for Machine {
+    type Handler = Self;
+
+    fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Self {
+      self.clone()
+    }
+  }
+
+  impl russh::server::Handler for Machine {
+    type Error = russh::Error;
+
+    async fn auth_password(
+      &mut self,
+      _user: &str,
+      password: &str,
+    ) -> Result<russh::server::Auth, Self::Error> {
+      self.passwords.lock().unwrap().push(password.to_string());
+      Ok(russh::server::Auth::Accept)
+    }
+  }
+
+  impl Machine {
+    /// Listen on `port` (0 for any) with a new host key.
+    async fn start(&self, port: u16) -> (u16, tokio::task::JoinHandle<()>) {
+      use russh::server::Server as _;
+      let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .unwrap();
+      let port = listener.local_addr().unwrap().port();
+      let key =
+        russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519).unwrap();
+      let config = Arc::new(russh::server::Config {
+        keys: vec![key],
+        ..Default::default()
+      });
+      let mut machine = self.clone();
+      let serving = tokio::spawn(async move {
+        let _ = machine.run_on_socket(config, &listener).await;
+      });
+      (port, serving)
+    }
+
+    fn passwords(&self) -> usize {
+      self.passwords.lock().unwrap().len()
+    }
+  }
+
+  async fn log_in(port: u16, host_key: Option<&str>) -> Result<(), (String, String)> {
+    let request: DeployRequest = serde_json::from_value(serde_json::json!({
+      "host": "127.0.0.1",
+      "user": "root",
+      "password": "secret",
+      "serverName": "Team",
+      "memberName": "Ivan",
+      "hostKey": host_key,
+    }))
+    .unwrap();
+    connect(&request, "127.0.0.1", port)
+      .await
+      .map(|_| ())
+      .map_err(|e| {
+        let e: serde_json::Value = serde_json::from_str(&e).unwrap();
+        let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+        (text(&e["code"]), text(&e["params"]["fingerprint"]))
+      })
+  }
+
+  #[tokio::test]
+  async fn the_password_is_sent_only_to_a_machine_whose_key_was_confirmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    let machine = Machine::default();
+    let (port, serving) = machine.start(0).await;
+
+    let (code, fingerprint) = log_in(port, None).await.unwrap_err();
+    assert_eq!(code, "WORKSPACE_DEPLOY_HOST_KEY_UNKNOWN");
+    assert!(fingerprint.starts_with("SHA256:"), "{fingerprint}");
+    assert_eq!(machine.passwords(), 0, "asked before the login");
+
+    log_in(port, Some(&fingerprint)).await.unwrap();
+    log_in(port, None).await.unwrap();
+    assert_eq!(machine.passwords(), 2, "confirmed once, remembered after");
+
+    serving.abort();
+    let _ = serving.await;
+    let (_, _serving) = machine.start(port).await;
+    let (code, changed) = log_in(port, Some(&fingerprint)).await.unwrap_err();
+    assert_eq!(code, "WORKSPACE_DEPLOY_HOST_KEY_CHANGED");
+    assert_ne!(changed, fingerprint);
+    assert_eq!(machine.passwords(), 2, "another key gets no password");
   }
 
   #[test]

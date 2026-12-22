@@ -9,8 +9,11 @@ use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::{LazyLock, Mutex};
 
-const VPN_WORKER_POLL_INTERVAL_MS: u64 = 100;
+const VPN_WORKER_CONNECT_TIMEOUT_MS: u64 = 100;
 const VPN_WORKER_STARTUP_TIMEOUT_MS: u64 = 30_000;
+/// How long a worker's record may name no running process: another start may
+/// still be writing it.
+const VPN_WORKER_RECORD_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
 async fn vpn_worker_accepting_connections(config: &VpnWorkerConfig) -> bool {
   let Some(port) = config.local_port else {
@@ -27,7 +30,7 @@ async fn vpn_worker_accepting_connections(config: &VpnWorkerConfig) -> bool {
 
   matches!(
     tokio::time::timeout(
-      tokio::time::Duration::from_millis(VPN_WORKER_POLL_INTERVAL_MS),
+      tokio::time::Duration::from_millis(VPN_WORKER_CONNECT_TIMEOUT_MS),
       tokio::net::TcpStream::connect(("127.0.0.1", port)),
     )
     .await,
@@ -64,25 +67,16 @@ async fn wait_for_vpn_worker_ready(
   id: &str,
 ) -> Result<VpnWorkerConfig, Box<dyn std::error::Error>> {
   let startup_timeout = tokio::time::Duration::from_millis(VPN_WORKER_STARTUP_TIMEOUT_MS);
-  let startup_deadline = tokio::time::Instant::now() + startup_timeout;
-
-  tokio::time::sleep(tokio::time::Duration::from_millis(
-    VPN_WORKER_POLL_INTERVAL_MS,
-  ))
-  .await;
-
-  let mut attempts = 0u32;
+  let waiting_since = tokio::time::Instant::now();
+  let startup_deadline = waiting_since + startup_timeout;
 
   loop {
-    tokio::time::sleep(tokio::time::Duration::from_millis(
-      VPN_WORKER_POLL_INTERVAL_MS,
-    ))
-    .await;
+    tokio::time::sleep(crate::local_ports::READY_POLL_INTERVAL).await;
 
     if let Some(updated_config) = get_vpn_worker_config(id) {
       let process_running = vpn_worker_alive(&updated_config);
 
-      if !process_running && attempts > 2 {
+      if !process_running && waiting_since.elapsed() > VPN_WORKER_RECORD_GRACE {
         let log_output = read_worker_log(id);
         delete_vpn_worker_config(id);
         return Err(format!("VPN worker process crashed. Log output:\n{}", log_output).into());
@@ -93,7 +87,6 @@ async fn wait_for_vpn_worker_ready(
       }
     }
 
-    attempts += 1;
     if tokio::time::Instant::now() >= startup_deadline {
       if let Some(config) = get_vpn_worker_config(id) {
         let process_running = vpn_worker_alive(&config);
@@ -213,6 +206,57 @@ pub async fn lock_vpn_starts() -> tokio::sync::MutexGuard<'static, ()> {
   VPN_START_LOCK.lock().await
 }
 
+/// The tunnel's configuration, with its private key, on its way to the worker.
+/// The worker reads it once as it starts, so the file is gone when the start
+/// has ended, however it ended.
+struct TunnelConfigFile {
+  path: std::path::PathBuf,
+}
+
+impl TunnelConfigFile {
+  fn write(worker_id: &str, config_data: &str) -> std::io::Result<Self> {
+    let folder = crate::proxy_storage::get_storage_dir();
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join(format!("vpn_worker_{worker_id}.conf"));
+    crate::app_dirs::write_owner_only(&path, config_data.as_bytes())?;
+    Ok(Self { path })
+  }
+}
+
+impl Drop for TunnelConfigFile {
+  fn drop(&mut self) {
+    match std::fs::remove_file(&self.path) {
+      Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+        log::warn!("Tunnel configuration not removed err=\"{e}\"");
+      }
+      _ => {}
+    }
+  }
+}
+
+/// Earlier versions wrote tunnel configurations to the system's temporary
+/// folder and left them there when a worker ended by itself.
+fn remove_old_tunnel_configs(temp_dir: &std::path::Path) {
+  /// An app of an earlier version may be starting a tunnel right now.
+  const MIN_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+  let Ok(entries) = std::fs::read_dir(temp_dir) else {
+    return;
+  };
+  for entry in entries.flatten() {
+    let name = entry.file_name();
+    let is_config = name
+      .to_str()
+      .is_some_and(|name| name.starts_with("donut_vpn_") && name.ends_with(".conf"));
+    let is_old = || {
+      let modified = entry.metadata().and_then(|metadata| metadata.modified());
+      modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > MIN_AGE))
+    };
+    if is_config && is_old() {
+      let _ = std::fs::remove_file(entry.path());
+    }
+  }
+}
+
 pub async fn start_vpn_worker(vpn_id: &str) -> Result<VpnWorkerConfig, Box<dyn std::error::Error>> {
   start_vpn_worker_tracked(vpn_id).await.map(|s| s.config)
 }
@@ -271,34 +315,19 @@ pub async fn start_vpn_worker_tracked(
 
   let vpn_type_str = "wireguard";
 
-  // Write decrypted config to a temp file
-  let config_file_path = std::env::temp_dir()
-    .join(format!("donut_vpn_{}.conf", vpn_id))
-    .to_string_lossy()
-    .to_string();
-
-  std::fs::write(&config_file_path, &vpn_config.config_data)?;
-
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&config_file_path, std::fs::Permissions::from_mode(0o600));
-  }
-
   let started = std::time::Instant::now();
   let id = generate_vpn_worker_id();
+  let local_port = crate::local_ports::pick_free_port()?;
 
-  // Find an available port
-  let local_port = {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    listener.local_addr()?.port()
-  };
+  static OLD_CONFIGS_REMOVED: std::sync::Once = std::sync::Once::new();
+  OLD_CONFIGS_REMOVED.call_once(|| remove_old_tunnel_configs(&std::env::temp_dir()));
+  let tunnel_config = TunnelConfigFile::write(&id, &vpn_config.config_data)?;
 
   let config = VpnWorkerConfig::new(
     id.clone(),
     vpn_id.to_string(),
     vpn_type_str.to_string(),
-    config_file_path,
+    tunnel_config.path.to_string_lossy().into_owned(),
   );
   save_vpn_worker_config(&config)?;
 
@@ -326,7 +355,7 @@ pub async fn start_vpn_worker_tracked(
     cmd.stdout(Stdio::null());
 
     let log_path = std::env::temp_dir().join(format!("donut-vpn-{}.log", id));
-    if let Ok(file) = std::fs::File::create(&log_path) {
+    if let Ok(file) = crate::app_dirs::create_owner_only(&log_path) {
       cmd.stderr(Stdio::from(file));
     } else {
       cmd.stderr(Stdio::null());
@@ -373,7 +402,7 @@ pub async fn start_vpn_worker_tracked(
     cmd.stdout(Stdio::null());
 
     let log_path = std::env::temp_dir().join(format!("donut-vpn-{}.log", id));
-    if let Ok(file) = std::fs::File::create(&log_path) {
+    if let Ok(file) = crate::app_dirs::create_owner_only(&log_path) {
       cmd.stderr(Stdio::from(file));
     } else {
       cmd.stderr(Stdio::null());
@@ -449,11 +478,11 @@ pub async fn stop_vpn_worker(id: &str) -> Result<bool, Box<dyn std::error::Error
             .output();
         }
 
-        tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-        how = if is_process_running(pid) {
-          "still_running"
-        } else {
+        let limit = std::time::Duration::from_millis(500);
+        how = if crate::proxy_storage::wait_for_exit(pid, limit).await {
           "terminated"
+        } else {
+          "still_running"
         };
       } else if is_process_running(pid) {
         // Whatever holds the PID now is either an unrelated process or an
@@ -518,6 +547,64 @@ mod tests {
       pid,
       pid_start_time,
     }
+  }
+
+  #[test]
+  fn a_tunnel_configuration_is_gone_once_the_worker_has_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let _cache = crate::app_dirs::set_test_cache_dir(dir.path().to_path_buf());
+
+    let file = TunnelConfigFile::write("vpnw_1", "[Interface]\nPrivateKey = k\n").unwrap();
+    let path = file.path.clone();
+
+    assert!(path.starts_with(dir.path()), "never in a shared folder");
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+      assert_eq!(mode & 0o777, 0o600);
+    }
+    drop(file);
+    assert!(!path.exists());
+  }
+
+  #[test]
+  fn forgetting_a_worker_removes_its_tunnel_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let _cache = crate::app_dirs::set_test_cache_dir(dir.path().to_path_buf());
+    let config = dir.path().join("donut_vpn_old.conf");
+    std::fs::write(&config, "[Interface]").unwrap();
+    let record = VpnWorkerConfig {
+      config_file_path: config.to_string_lossy().into_owned(),
+      ..worker(None, None)
+    };
+    save_vpn_worker_config(&record).unwrap();
+
+    assert!(delete_vpn_worker_config(&record.id));
+    assert!(!config.exists());
+  }
+
+  #[test]
+  fn configurations_an_earlier_version_left_are_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = |name: &str, old: bool| {
+      let path = dir.path().join(name);
+      let file = std::fs::File::create(&path).unwrap();
+      if old {
+        file.set_modified(hour_ago).unwrap();
+      }
+      path
+    };
+    let left_behind = file("donut_vpn_a.conf", true);
+    let being_read = file("donut_vpn_b.conf", false);
+    let unrelated = file("other.conf", true);
+
+    remove_old_tunnel_configs(dir.path());
+
+    assert!(!left_behind.exists());
+    assert!(being_read.exists());
+    assert!(unrelated.exists());
   }
 
   #[test]

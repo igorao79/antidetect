@@ -6,6 +6,10 @@ import {
   makeProfileInToast,
 } from "@/components/profile-create-jobs";
 import {
+  ChoiceCard,
+  ChoiceGroup,
+} from "@/components/settings/settings-primitives";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -23,6 +27,10 @@ import { RippleButton } from "./ui/ripple";
 /** The most copies one clone makes; the backend refuses more. */
 const MAX_COPIES = 50;
 
+/** A profile of its own, or the same one twice, which sites can tell. */
+const KINDS = ["newDevice", "exactCopy"] as const;
+type Kind = (typeof KINDS)[number];
+
 interface CloneProfileDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -39,6 +47,7 @@ export function CloneProfileDialog({
   const { t } = useTranslation();
   const [name, setName] = React.useState("");
   const [count, setCount] = React.useState(1);
+  const [kind, setKind] = React.useState<Kind>("newDevice");
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
@@ -47,6 +56,7 @@ export function CloneProfileDialog({
     // source's own name is the default (fork).
     setName(profile.name);
     setCount(1);
+    setKind("newDevice");
     const handle = window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -60,8 +70,7 @@ export function CloneProfileDialog({
 
   // Copies are made after the dialog closes. One copy is upstream's job: a
   // slow one shows a toast with Stop. Several (fork) report in one toast.
-  // Either way they come from clone_profile_copies, which gives a Camoufox
-  // copy new noise seeds.
+  // Either way they come from clone_profile_copies.
   const handleClone = () => {
     const copyName = name.trim();
     if (!copyName) return;
@@ -84,6 +93,7 @@ export function CloneProfileDialog({
         profileId: profile.id,
         name: copyName,
         count: copies,
+        newDevice: kind === "newDevice",
       });
     if (count === 1) {
       makeProfileInToast(job, () => cloneCopies(1).then((made) => made[0]))
@@ -151,9 +161,30 @@ export function CloneProfileDialog({
           }}
           placeholder={t("profileInfo.clone.namePlaceholder")}
         />
-        <p className="text-xs text-muted-foreground">
-          {t("profileInfo.clone.copiedNote")}
-        </p>
+        <ChoiceGroup
+          value={kind}
+          onValueChange={(next) => {
+            setKind(next as Kind);
+          }}
+          label={t("profileInfo.clone.kindLabel")}
+          className="grid gap-2"
+          slot="clone-kind"
+        >
+          {KINDS.map((option) => (
+            <ChoiceCard
+              key={option}
+              value={option}
+              className="border border-foreground/10 p-3"
+            >
+              <span className="block text-sm font-medium">
+                {t(`profileInfo.clone.${option}`)}
+              </span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {t(`profileInfo.clone.${option}Hint`)}
+              </span>
+            </ChoiceCard>
+          ))}
+        </ChoiceGroup>
         <DialogFooter>
           <RippleButton variant="outline" onClick={onClose}>
             {t("common.buttons.cancel")}

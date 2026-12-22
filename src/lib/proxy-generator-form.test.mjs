@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   DEFAULT_FORM,
   formProblem,
+  protocolFor,
   searchCountries,
   toggleCountry,
   toRequest,
@@ -92,6 +93,14 @@ test("the request drops countries for any and blank text", () => {
       protocol: "http",
     },
   );
+});
+
+test("a proxy for Camoufox profiles only is made as HTTP", () => {
+  assert.equal(protocolFor(["camoufox"]), "http");
+  assert.equal(protocolFor(["camoufox", "camoufox"]), "http");
+  assert.equal(protocolFor(["fury"]), "socks5");
+  assert.equal(protocolFor(["camoufox", "fury"]), "socks5");
+  assert.equal(protocolFor([]), "socks5");
 });
 
 test("countries toggle and search with popular ones first", () => {

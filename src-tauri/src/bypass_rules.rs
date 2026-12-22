@@ -115,9 +115,10 @@ fn in_range(ip: IpAddr, network: IpAddr, prefix: u8) -> bool {
 /// not a host name, an IP address, an IP range or a regex.
 pub fn checked(rules: Vec<String>) -> Result<Vec<String>, String> {
   let mut kept: Vec<String> = Vec::new();
+  let mut known: std::collections::HashSet<String> = std::collections::HashSet::new();
   for rule in rules {
     let rule = rule.trim();
-    if rule.is_empty() || kept.iter().any(|known| known == rule) {
+    if rule.is_empty() || !known.insert(rule.to_string()) {
       continue;
     }
     if Rule::parse(rule).is_none() {

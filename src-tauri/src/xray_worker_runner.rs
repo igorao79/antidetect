@@ -17,7 +17,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 // A first start on Windows can wait for antivirus to scan xray.exe.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
-const POLL_INTERVAL: Duration = Duration::from_millis(100);
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// Xray may still give up on its configuration right after it first answers.
+const SETTLE_TIME: Duration = Duration::from_millis(100);
 const READY_CHECK_TIMEOUT: Duration = Duration::from_millis(750);
 static XRAY_BINARY_VERIFIED: AtomicBool = AtomicBool::new(false);
 static XRAY_START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -260,13 +262,8 @@ async fn spawn_xray_worker(
   owner_start_time: u64,
 ) -> Result<XrayWorkerConfig, Box<dyn std::error::Error>> {
   let started = std::time::Instant::now();
-  let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+  let local_port = crate::local_ports::pick_free_port()
     .map_err(|error| structured_error_with_detail("XRAY_START_FAILED", error))?;
-  let local_port = listener
-    .local_addr()
-    .map_err(|error| structured_error_with_detail("XRAY_START_FAILED", error))?
-    .port();
-  drop(listener);
 
   let id = generate_xray_worker_id();
   let mut pending = PendingSupervisor {
@@ -559,6 +556,10 @@ impl Drop for ManagedChild {
   }
 }
 
+/// Every how many half-second ticks the supervisor looks whether its record
+/// and its browser are still there.
+const OWNER_CHECK_TICKS: u32 = 4;
+
 pub async fn run_xray_worker(config_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
   let mut config = get_xray_worker_config_from_path(config_path)
     .ok_or_else(|| structured_error("XRAY_START_FAILED"))?;
@@ -627,7 +628,7 @@ pub async fn run_xray_worker(config_path: &Path) -> Result<(), Box<dyn std::erro
       }
 
       if authenticated_socks_ready(&config).await {
-        tokio::time::sleep(POLL_INTERVAL).await;
+        tokio::time::sleep(SETTLE_TIME).await;
         match child.try_wait() {
           Ok(Some(_)) => return Err(structured_error("XRAY_START_FAILED")),
           Ok(None) => {}
@@ -662,11 +663,19 @@ pub async fn run_xray_worker(config_path: &Path) -> Result<(), Box<dyn std::erro
 
   let mut state_misses = 0_u8;
   let mut browser_misses = 0_u8;
+  let mut ticks = 0_u32;
   let result = loop {
     match child.try_wait() {
       Ok(Some(_)) => break Err(structured_error("XRAY_START_FAILED")),
       Ok(None) => {}
       Err(error) => break Err(structured_error_with_detail("XRAY_START_FAILED", error)),
+    }
+    // Looking at Xray costs nothing; reading the record and the browser's
+    // process twice a second cost more than the proxy itself.
+    ticks = ticks.wrapping_add(1);
+    if !ticks.is_multiple_of(OWNER_CHECK_TICKS) {
+      tokio::time::sleep(Duration::from_millis(500)).await;
+      continue;
     }
     match get_xray_worker_config_from_path(config_path) {
       Some(latest) => {

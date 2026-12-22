@@ -138,12 +138,20 @@ pub async fn apply_pairs(
 
   let mut results = Vec::with_capacity(pairs.len());
   let mut already_paired: HashSet<&str> = HashSet::new();
+  let named: Vec<String> = pairs.iter().map(|pair| pair.profile_id.clone()).collect();
+  let locked = crate::profile::bulk_lock::split_stored(&named)
+    .map(|split| split.skipped)
+    .unwrap_or_default();
 
   for pair in pairs {
     if !already_paired.insert(pair.profile_id.as_str()) {
       // Two proxies for one profile is not an assignment, it is a mistake in
       // the request, and quietly applying the last one hides it.
       results.push(failed(pair, "PROFILE_PAIRED_TWICE"));
+      continue;
+    }
+    if locked.contains(&pair.profile_id) {
+      results.push(failed(pair, "PROFILE_BULK_LOCKED"));
       continue;
     }
     if !known_proxies.contains(&pair.proxy_id) {

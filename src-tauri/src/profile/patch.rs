@@ -199,7 +199,7 @@ impl ProfilePatch {
     }
     if let Some(start_urls) = &self.start_urls {
       profile.start_urls = start_urls.clone();
-      profile.startup_mode = None;
+      profile.startup_mode = super::startup::mode_for_pages(start_urls);
     }
     if let Some(hook) = &self.launch_hook {
       profile.launch_hook = hook.clone();
@@ -215,41 +215,112 @@ impl ProfilePatch {
         super::startup::Mode::Blank
       });
     }
+    match profile.browser.as_str() {
+      "camoufox" => self.apply_to_camoufox(profile),
+      "fury" => self.apply_to_fury(profile),
+      // Its profiles stay listed for their data and never start.
+      "cloakbrowser" => {}
+      _ => self.apply_to_wayfern(profile),
+    }
+
+    before != serde_json::to_value(&*profile).ok()
+  }
+
+  /// Camoufox has no TCP-only WebRTC, so that mode leaves the profile as it is.
+  fn apply_to_camoufox(&self, profile: &mut BrowserProfile) {
+    let mode = self.webrtc_mode.as_ref().map(|mode| mode.as_deref());
+    let block_webrtc = match mode {
+      Some(Some("block")) => Some(true),
+      Some(Some("auto") | None) => Some(false),
+      _ => None,
+    };
+    let asked = [
+      self.randomize_fingerprint_on_launch,
+      self.block_images,
+      self.block_webgl,
+      block_webrtc,
+    ];
+    if asked.iter().all(Option::is_none) && !self.new_device {
+      return;
+    }
+    let config = profile.camoufox_config.get_or_insert_with(Default::default);
+    if let Some(randomize) = self.randomize_fingerprint_on_launch {
+      config.randomize_fingerprint_on_launch = Some(randomize);
+    }
+    if let Some(block) = self.block_images {
+      config.block_images = Some(block);
+    }
+    if let Some(block) = self.block_webgl {
+      config.block_webgl = Some(block);
+    }
+    if let Some(block) = block_webrtc {
+      config.block_webrtc = Some(block);
+    }
+    if self.new_device {
+      // The next launch draws one; it keeps posing as the same OS.
+      config.os = posed_os(config);
+      config.fingerprint = None;
+    }
+  }
+
+  /// A Fury profile is its seed and its machine, with no switches of its own.
+  fn apply_to_fury(&self, profile: &mut BrowserProfile) {
+    if self.new_device {
+      let language = profile.fury_config.take().and_then(|c| c.language);
+      profile.fury_config = Some(crate::fury::FuryConfig {
+        language,
+        ..crate::fury::FuryConfig::new_profile()
+      });
+    }
+  }
+
+  fn apply_to_wayfern(&self, profile: &mut BrowserProfile) {
     let touches_device = self.randomize_fingerprint_on_launch.is_some()
       || self.webrtc_mode.is_some()
       || self.block_images.is_some()
       || self.block_webgl.is_some()
       || (self.restore_session.is_some() && profile.browser == "wayfern")
       || self.new_device;
-    if touches_device {
-      let config = profile.wayfern_config.get_or_insert_with(Default::default);
-      if let Some(randomize) = self.randomize_fingerprint_on_launch {
-        config.randomize_fingerprint_on_launch = Some(randomize);
-      }
-      if let Some(mode) = &self.webrtc_mode {
-        config.webrtc_mode = mode.clone();
-        // The legacy switch would otherwise still read as `block`.
-        config.block_webrtc = None;
-      }
-      if let Some(block) = self.block_images {
-        config.block_images = Some(block);
-      }
-      if let Some(block) = self.block_webgl {
-        config.block_webgl = Some(block);
-      }
-      if let Some(restore) = self.restore_session {
-        config.restore_session = Some(restore);
-      }
-      if self.new_device {
-        config.fingerprint = None;
-        config.identity_id = None;
-        config.identity_baseline = None;
-        config.identity_overrides = None;
-      }
+    if !touches_device {
+      return;
     }
-
-    before != serde_json::to_value(&*profile).ok()
+    let config = profile.wayfern_config.get_or_insert_with(Default::default);
+    if let Some(randomize) = self.randomize_fingerprint_on_launch {
+      config.randomize_fingerprint_on_launch = Some(randomize);
+    }
+    if let Some(mode) = &self.webrtc_mode {
+      config.webrtc_mode = mode.clone();
+      // The legacy switch would otherwise still read as `block`.
+      config.block_webrtc = None;
+    }
+    if let Some(block) = self.block_images {
+      config.block_images = Some(block);
+    }
+    if let Some(block) = self.block_webgl {
+      config.block_webgl = Some(block);
+    }
+    if let Some(restore) = self.restore_session {
+      config.restore_session = Some(restore);
+    }
+    if self.new_device {
+      config.fingerprint = None;
+      config.identity_id = None;
+      config.identity_baseline = None;
+      config.identity_overrides = None;
+    }
   }
+}
+
+/// The OS a Camoufox profile poses as: the chosen one, else its device's.
+pub fn posed_os(config: &crate::camoufox_manager::CamoufoxConfig) -> Option<String> {
+  config.os.clone().or_else(|| {
+    let device: serde_json::Value = serde_json::from_str(config.fingerprint.as_deref()?).ok()?;
+    let platform = device["navigator.platform"].as_str()?;
+    [("Win", "windows"), ("Mac", "macos"), ("Linux", "linux")]
+      .into_iter()
+      .find(|(prefix, _)| platform.starts_with(prefix))
+      .map(|(_, os)| os.to_string())
+  })
 }
 
 fn tidy_tags(tags: Vec<String>) -> Vec<String> {
@@ -321,6 +392,85 @@ mod tests {
       !change.apply_to(&mut profile),
       "applying twice changes nothing"
     );
+  }
+
+  fn of_engine(browser: &str) -> BrowserProfile {
+    BrowserProfile {
+      browser: browser.into(),
+      ..Default::default()
+    }
+  }
+
+  #[test]
+  fn the_switches_land_where_the_engine_of_the_profile_reads_them() {
+    let change = patch(serde_json::json!({
+      "block_images": true,
+      "block_webgl": true,
+      "webrtc_mode": "block",
+      "randomize_fingerprint_on_launch": true
+    }));
+    let mut camoufox = of_engine("camoufox");
+    assert!(change.apply_to(&mut camoufox));
+    assert!(camoufox.wayfern_config.is_none());
+    let config = camoufox.camoufox_config.as_ref().unwrap();
+    assert_eq!(config.block_images, Some(true));
+    assert_eq!(config.block_webgl, Some(true));
+    assert_eq!(config.block_webrtc, Some(true));
+    assert_eq!(config.randomize_fingerprint_on_launch, Some(true));
+    let auto = patch(serde_json::json!({ "webrtc_mode": "auto" }));
+    assert!(auto.apply_to(&mut camoufox));
+    assert_eq!(camoufox.camoufox_config.unwrap().block_webrtc, Some(false));
+
+    let mut wayfern = of_engine("wayfern");
+    assert!(change.apply_to(&mut wayfern));
+    assert!(wayfern.camoufox_config.is_none());
+    assert_eq!(wayfern.wayfern_config.unwrap().block_images, Some(true));
+  }
+
+  #[test]
+  fn a_switch_the_engine_does_not_have_is_not_a_change() {
+    let tcp_only = patch(serde_json::json!({ "webrtc_mode": "tcp_only" }));
+    assert!(!tcp_only.apply_to(&mut of_engine("camoufox")));
+    let images = patch(serde_json::json!({ "block_images": true }));
+    for browser in ["fury", "cloakbrowser"] {
+      let mut profile = of_engine(browser);
+      assert!(!images.apply_to(&mut profile), "{browser}");
+      assert!(profile.wayfern_config.is_none(), "{browser}");
+    }
+  }
+
+  #[test]
+  fn a_new_device_is_another_machine_with_the_same_os_and_language() {
+    let new_device = ProfilePatch {
+      new_device: true,
+      ..Default::default()
+    };
+    let mut camoufox = BrowserProfile {
+      camoufox_config: Some(crate::camoufox_manager::CamoufoxConfig {
+        fingerprint: Some(r#"{"navigator.platform":"Win32"}"#.into()),
+        language: Some("ru-RU".into()),
+        ..Default::default()
+      }),
+      ..of_engine("camoufox")
+    };
+    assert!(new_device.apply_to(&mut camoufox));
+    let config = camoufox.camoufox_config.unwrap();
+    assert_eq!(config.fingerprint, None);
+    assert_eq!(config.os.as_deref(), Some("windows"));
+    assert_eq!(config.language.as_deref(), Some("ru-RU"));
+
+    let before = crate::fury::FuryConfig {
+      language: Some("ru-RU".into()),
+      ..crate::fury::FuryConfig::new_profile()
+    };
+    let mut fury = BrowserProfile {
+      fury_config: Some(before.clone()),
+      ..of_engine("fury")
+    };
+    assert!(new_device.apply_to(&mut fury));
+    let after = fury.fury_config.unwrap();
+    assert_ne!(after.seed, before.seed);
+    assert_eq!(after.language, before.language);
   }
 
   #[test]

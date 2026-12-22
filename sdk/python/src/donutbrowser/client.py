@@ -579,7 +579,8 @@ class DonutClient:
         Every profile is checked before any is saved, so a bad value, an
         unknown profile or a running browser changes nothing. ``patch`` is sent
         as given: a ``None`` in it clears that field rather than being dropped.
-        ``changed`` counts only the profiles that really changed.
+        ``changed`` counts only the profiles that really changed, ``skipped``
+        those locked against bulk actions.
         """
         return self._request(
             "POST",

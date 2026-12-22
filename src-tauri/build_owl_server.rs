@@ -10,6 +10,7 @@ use std::path::Path;
 const FILES: &[&str] = &[
   ".dockerignore",
   "donut-sync/package.json",
+  "donut-sync/package-lock.json",
   "donut-sync/tsconfig.json",
   "donut-sync/tsconfig.build.json",
   "donut-sync/Dockerfile",

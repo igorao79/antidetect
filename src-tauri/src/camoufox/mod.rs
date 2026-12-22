@@ -16,15 +16,21 @@ pub mod config;
 pub mod data;
 pub mod env_vars;
 pub mod fingerprint;
+pub mod fingerprint_keys;
 pub mod fonts;
 pub mod geolocation;
 pub mod hook;
 pub mod last_window;
+#[cfg(test)]
+mod live_test;
 pub mod presets;
 pub mod profile_app;
 pub mod profile_identity;
+pub mod quit;
 pub mod search;
 pub mod session_cookies;
+pub mod session_files;
+pub mod user_prefs;
 pub mod webgl;
 
 // Re-export main types for convenience
@@ -54,17 +60,30 @@ pub(crate) fn resources_dir(executable: &std::path::Path) -> Option<std::path::P
   })
 }
 
+/// The executable and the resources folder of an empty build under `root`.
+#[cfg(test)]
+pub(crate) fn test_build(root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+  let executable = root.join("Camoufox.app/Contents/MacOS/camoufox");
+  let resources = resources_dir(&executable).unwrap();
+  std::fs::create_dir_all(&resources).unwrap();
+  (executable, resources)
+}
+
 /// Replace a file of a Camoufox build through a file beside it, so a profile
 /// of the same build starting at that moment reads the old or the new one.
-pub(crate) fn write_atomically(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomically(
+  path: &std::path::Path,
+  contents: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
   if let Some(dir) = path.parent() {
     std::fs::create_dir_all(dir)?;
   }
   let staged = staging_path(path);
-  std::fs::write(&staged, contents)?;
-  std::fs::rename(&staged, path).inspect_err(|_| {
-    let _ = std::fs::remove_file(&staged);
-  })
+  std::fs::write(&staged, contents)
+    .and_then(|()| std::fs::rename(&staged, path))
+    .inspect_err(|_| {
+      let _ = std::fs::remove_file(&staged);
+    })
 }
 
 /// A staging name of its own for every write, so two launches patching the
@@ -131,7 +150,6 @@ mod tests {
   fn test_config_builder() {
     let config = CamoufoxConfigBuilder::new()
       .operating_system("windows")
-      .block_images(false)
       .build();
 
     assert!(config.is_ok());

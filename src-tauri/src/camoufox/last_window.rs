@@ -26,25 +26,10 @@ pub fn ensure_quit_with_last_window(executable: &Path) {
   if !cfg!(target_os = "macos") {
     return;
   }
-  let Some(resources) = super::resources_dir(executable) else {
-    return;
-  };
-  let cfg_path = resources.join("camoufox.cfg");
-  let Ok(cfg) = std::fs::read_to_string(&cfg_path) else {
-    return;
-  };
-  let written = super::hook::ensure_autoconfig_pref(&resources)
-    .and_then(|prefs| Ok(super::write_if_changed(&cfg_path, &with_hook(&cfg))? || prefs));
-  match written {
-    Ok(true) => log::info!(
-      "Camoufox in {} now quits with its last window",
-      resources.display()
-    ),
+  match super::hook::install(executable, with_hook) {
+    Ok(true) => log::info!("Camoufox now quits with its last window"),
     Ok(false) => {}
-    Err(e) => log::warn!(
-      "Could not make Camoufox in {} quit with its last window: {e}",
-      resources.display()
-    ),
+    Err(e) => log::warn!("Camoufox last-window hook not installed err=\"{e}\""),
   }
 }
 

@@ -228,6 +228,9 @@ export function ImportProfileArchive({
                 ? t("profileTransfer.archiveWithData")
                 : t("profileTransfer.archiveConfigOnly")}
             </p>
+            <p className="text-muted-foreground">
+              {t("profileTransfer.twinNotice")}
+            </p>
           </div>
           <LoadingButton
             isLoading={isBusy}

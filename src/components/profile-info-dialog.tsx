@@ -2312,6 +2312,7 @@ function NetworkSectionInline({
         <ProxyGeneratorDialog
           isOpen={isGeneratorOpen}
           single
+          browsers={[profile.browser]}
           onClose={() => {
             setIsGeneratorOpen(false);
           }}

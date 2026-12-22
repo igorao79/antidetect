@@ -39,6 +39,9 @@ struct StoredVpnConfig {
   last_sync: Option<u64>,
   #[serde(default)]
   updated_at: Option<u64>,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  extra: crate::unknown_fields::UnknownFields,
 }
 
 const KEY_FILE: &str = ".vpn_key";
@@ -66,20 +69,9 @@ fn read_key_file(path: &Path) -> Option<[u8; 32]> {
     .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
 }
 
-/// Write a key owner-only to a temporary file, flush it, then rename it into
-/// place, so a crash never leaves a half-written key behind.
+/// Replaced in one step, so a crash never leaves a half-written key behind.
 fn write_key_file(path: &Path, key: &[u8; 32]) -> std::io::Result<()> {
-  use std::io::Write;
-  let file_name = path
-    .file_name()
-    .map(|name| name.to_string_lossy().into_owned())
-    .unwrap_or_default();
-  let tmp = path.with_file_name(format!("{file_name}.tmp"));
-  let mut file = crate::app_dirs::create_owner_only(&tmp)?;
-  file.write_all(key)?;
-  file.sync_all()?;
-  drop(file);
-  fs::rename(&tmp, path)
+  crate::app_dirs::write_owner_only(path, key)
 }
 
 /// The key that seals every stored config, from `dir`.
@@ -190,22 +182,19 @@ impl VpnStorage {
 
   /// Load storage data from disk
   fn load_storage(&self) -> Result<VpnStorageData, VpnError> {
-    if !self.storage_path.exists() {
+    let stored = crate::app_dirs::read_json::<serde_json::Value>(&self.storage_path)
+      .map_err(|e| VpnError::Storage(format!("Failed to read storage file: {e}")))?;
+    let Some(mut value) = stored else {
       return Ok(VpnStorageData {
         version: STORAGE_VERSION,
         configs: Vec::new(),
       });
-    }
-
-    let content = fs::read_to_string(&self.storage_path)
-      .map_err(|e| VpnError::Storage(format!("Failed to read storage file: {e}")))?;
+    };
 
     // Drop entries whose vpn_type isn't recognized by the current build (e.g.
     // legacy "OpenVPN" entries after support was removed). Filtering at JSON
     // level keeps the rest of the file deserializable instead of the whole
     // load failing on a single unknown variant.
-    let mut value: serde_json::Value = serde_json::from_str(&content)
-      .map_err(|e| VpnError::Storage(format!("Failed to parse storage file: {e}")))?;
     if let Some(arr) = value.get_mut("configs").and_then(|v| v.as_array_mut()) {
       arr.retain(|c| c.get("vpn_type").and_then(|t| t.as_str()) == Some("WireGuard"));
     }
@@ -219,7 +208,7 @@ impl VpnStorage {
     let content = serde_json::to_string_pretty(data)
       .map_err(|e| VpnError::Storage(format!("Failed to serialize storage: {e}")))?;
 
-    fs::write(&self.storage_path, content)
+    crate::app_dirs::write_owner_only(&self.storage_path, content.as_bytes())
       .map_err(|e| VpnError::Storage(format!("Failed to write storage file: {e}")))?;
 
     Ok(())
@@ -273,6 +262,12 @@ impl VpnStorage {
     // Encrypt the config data
     let (encrypted_data, nonce) = self.encrypt(&config.config_data)?;
 
+    // Fields of newer versions are kept, but never under a name this file has
+    // itself: written twice, the whole store would not open again.
+    let mut extra = config.extra.clone();
+    extra.remove("encrypted_data");
+    extra.remove("nonce");
+
     let stored = StoredVpnConfig {
       id: config.id.clone(),
       name: config.name.clone(),
@@ -284,6 +279,7 @@ impl VpnStorage {
       sync_enabled: config.sync_enabled,
       last_sync: config.last_sync,
       updated_at: config.updated_at,
+      extra,
     };
 
     // Update existing or add new
@@ -318,6 +314,7 @@ impl VpnStorage {
       sync_enabled: stored.sync_enabled,
       last_sync: stored.last_sync,
       updated_at: stored.updated_at,
+      extra: stored.extra.clone(),
     })
   }
 
@@ -339,6 +336,7 @@ impl VpnStorage {
           sync_enabled: stored.sync_enabled,
           last_sync: stored.last_sync,
           updated_at: stored.updated_at,
+          extra: stored.extra.clone(),
         })
         .collect(),
     )
@@ -478,6 +476,7 @@ impl VpnStorage {
       sync_enabled,
       last_sync: None,
       updated_at: Some(crate::proxy_manager::now_secs()),
+      extra: Default::default(),
     };
 
     self.save_config(&config)?;
@@ -502,7 +501,7 @@ impl VpnStorage {
       Self::ensure_single_peer(config.vpn_type, &content)?;
       config.config_data = content;
     }
-    config.updated_at = Some(crate::proxy_manager::now_secs());
+    config.updated_at = Some(crate::proxy_manager::edit_stamp(config.updated_at));
     self.save_config(&config)?;
     Ok(config)
   }
@@ -523,6 +522,22 @@ impl VpnStorage {
     } else {
       Err(VpnError::NotFound(id.to_string()))
     }
+  }
+
+  /// The config goes to the server with a shared profile. An edit as far as
+  /// the sync is concerned, so it wins over a delete left from the last time
+  /// the sharing stopped.
+  pub fn share(&self, id: &str) -> Result<(), VpnError> {
+    let mut storage = self.load_storage()?;
+    let config = storage
+      .configs
+      .iter_mut()
+      .find(|c| c.id == id)
+      .ok_or_else(|| VpnError::NotFound(id.to_string()))?;
+    config.sync_enabled = true;
+    config.last_sync = None;
+    config.updated_at = Some(crate::proxy_manager::edit_stamp(config.updated_at));
+    self.save_storage(&storage)
   }
 
   /// Import a VPN config from raw content
@@ -559,6 +574,7 @@ impl VpnStorage {
       sync_enabled,
       last_sync: None,
       updated_at: Some(crate::proxy_manager::now_secs()),
+      extra: Default::default(),
     };
 
     self.save_config(&config)?;
@@ -590,6 +606,28 @@ mod tests {
   }
 
   #[test]
+  fn a_downloaded_vpn_never_repeats_a_field_of_the_store() {
+    let (storage, _temp) = create_test_storage();
+    let config: VpnConfig = serde_json::from_value(serde_json::json!({
+      "id": "from-the-server",
+      "name": "VPN",
+      "vpn_type": "WireGuard",
+      "config_data": "[Interface]",
+      "created_at": 1,
+      "last_used": null,
+      "nonce": "theirs",
+      "encrypted_data": "theirs",
+      "added_later": 7,
+    }))
+    .unwrap();
+    storage.save_config(&config).unwrap();
+
+    let stored = storage.load_config("from-the-server").unwrap();
+    assert_eq!(stored.config_data, "[Interface]");
+    assert_eq!(serde_json::to_value(&stored).unwrap()["added_later"], 7);
+  }
+
+  #[test]
   fn test_save_and_load_config() {
     let (storage, _temp) = create_test_storage();
 
@@ -603,6 +641,7 @@ mod tests {
       sync_enabled: false,
       last_sync: None,
       updated_at: None,
+      extra: Default::default(),
     };
 
     storage.save_config(&config).unwrap();
@@ -628,6 +667,7 @@ mod tests {
       sync_enabled: false,
       last_sync: None,
       updated_at: None,
+      extra: Default::default(),
     };
 
     let config2 = VpnConfig {
@@ -640,6 +680,7 @@ mod tests {
       sync_enabled: false,
       last_sync: None,
       updated_at: None,
+      extra: Default::default(),
     };
 
     storage.save_config(&config1).unwrap();
@@ -667,6 +708,7 @@ mod tests {
       sync_enabled: false,
       last_sync: None,
       updated_at: None,
+      extra: Default::default(),
     };
 
     storage.save_config(&config).unwrap();
@@ -705,6 +747,7 @@ mod tests {
       sync_enabled: true,
       last_sync: Some(5),
       updated_at: Some(10),
+      extra: Default::default(),
     }
   }
 

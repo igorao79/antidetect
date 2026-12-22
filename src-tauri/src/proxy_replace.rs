@@ -5,13 +5,23 @@
 
 use crate::profile::types::BrowserProfile;
 
-/// Ids of the profiles whose `proxy_id` is `from`.
-fn profile_ids_using(profiles: &[BrowserProfile], from: &str) -> Vec<String> {
-  profiles
+/// What a replace did, for the message the person sees.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ProxyReplaceResult {
+  pub moved: usize,
+  /// Profiles locked against bulk actions, which keep the old proxy.
+  pub skipped: usize,
+}
+
+/// The profiles whose `proxy_id` is `from`: the ids to move, and how many are
+/// locked against bulk actions.
+fn profiles_using(profiles: &[BrowserProfile], from: &str) -> (Vec<String>, usize) {
+  let (locked, free): (Vec<_>, Vec<_>) = profiles
     .iter()
     .filter(|profile| profile.proxy_id.as_deref() == Some(from))
-    .map(|profile| profile.id.to_string())
-    .collect()
+    .partition(|profile| profile.bulk_locked);
+  let ids = free.iter().map(|profile| profile.id.to_string()).collect();
+  (ids, locked.len())
 }
 
 /// Check the pair before anything moves: a target that is not stored, or the
@@ -30,7 +40,7 @@ pub async fn replace_proxy_in_profiles(
   app_handle: tauri::AppHandle,
   from: String,
   to: String,
-) -> Result<usize, String> {
+) -> Result<ProxyReplaceResult, String> {
   let target_exists = crate::proxy_manager::PROXY_MANAGER
     .get_proxy_settings_by_id(&to)
     .is_some();
@@ -40,7 +50,7 @@ pub async fn replace_proxy_in_profiles(
   let profiles = manager
     .list_profiles()
     .map_err(|e| crate::coded_failure("PROXY_REPLACE_FAILED", e))?;
-  let ids = profile_ids_using(&profiles, &from);
+  let (ids, skipped) = profiles_using(&profiles, &from);
 
   let mut moved = 0usize;
   for id in &ids {
@@ -51,10 +61,10 @@ pub async fn replace_proxy_in_profiles(
     moved += 1;
   }
   log::info!(
-    "Proxy replaced in profiles from={from} to={to} profiles={moved} total={}",
+    "Proxy replaced in profiles from={from} to={to} profiles={moved} total={} locked={skipped}",
     ids.len()
   );
-  Ok(moved)
+  Ok(ProxyReplaceResult { moved, skipped })
 }
 
 #[cfg(test)]
@@ -89,7 +99,22 @@ mod tests {
       ..Default::default()
     };
     let none = BrowserProfile::default();
-    let ids = profile_ids_using(&[on_a.clone(), on_b, none], "a");
+    let (ids, skipped) = profiles_using(&[on_a.clone(), on_b, none], "a");
     assert_eq!(ids, vec![on_a.id.to_string()]);
+    assert_eq!(skipped, 0);
+  }
+
+  #[test]
+  fn a_locked_profile_keeps_its_proxy_and_is_counted() {
+    let on_a = |bulk_locked| BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      proxy_id: Some("a".into()),
+      bulk_locked,
+      ..Default::default()
+    };
+    let (free, locked) = (on_a(false), on_a(true));
+    let (ids, skipped) = profiles_using(&[free.clone(), locked], "a");
+    assert_eq!(ids, vec![free.id.to_string()]);
+    assert_eq!(skipped, 1);
   }
 }

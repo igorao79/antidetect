@@ -84,6 +84,10 @@ pub struct ProfileTemplate {
   pub position: u64,
   #[serde(default)]
   pub updated_at: u64,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  #[schema(ignore)]
+  pub extra: crate::unknown_fields::UnknownFields,
 }
 
 static STORE: ConfigStore<ProfileTemplate> = ConfigStore::new(TEMPLATES_FILE);
@@ -126,6 +130,7 @@ fn read_fork_templates(data_dir: &std::path::Path) {
         settings: fork_settings(old.get("settings")?),
         position: position as u64,
         updated_at: old.get("updated_at").and_then(|v| v.as_u64()).unwrap_or(0),
+        extra: Default::default(),
       })
     })
     .collect();
@@ -397,6 +402,7 @@ pub async fn create(name: &str, settings: TemplateSettings) -> Result<ProfileTem
       settings,
       position: templates.iter().map(|t| t.position + 1).max().unwrap_or(0),
       updated_at: crate::proxy_manager::now_secs(),
+      extra: Default::default(),
     };
     templates.push(template.clone());
     Ok(template)
@@ -427,7 +433,7 @@ pub async fn update(
       .ok_or_else(|| code("TEMPLATE_NOT_FOUND"))?;
     template.name = name;
     template.settings = settings;
-    template.updated_at = crate::proxy_manager::now_secs();
+    template.updated_at = crate::proxy_manager::edit_stamp(template.updated_at);
     Ok(template.clone())
   })?;
   config_entities::changed_locally::<ProfileTemplate>(&template.id);
@@ -437,14 +443,14 @@ pub async fn update(
 
 pub fn delete(template_id: &str) -> Result<(), String> {
   let removed = ProfileTemplate::store().mutate(|templates| {
-    let before = templates.len();
+    let removed = templates.iter().find(|t| t.id == template_id).cloned();
     templates.retain(|t| t.id != template_id);
-    Ok(templates.len() != before)
+    Ok(removed)
   })?;
-  if !removed {
+  let Some(removed) = removed else {
     return Err(code("TEMPLATE_NOT_FOUND"));
-  }
-  config_entities::deleted_locally::<ProfileTemplate>(template_id);
+  };
+  config_entities::deleted_locally::<ProfileTemplate>(template_id, removed.updated_at);
   crate::team_activity::record("template.delete", template_id, None, None);
   log::info!("Template deleted template={template_id}");
   Ok(())

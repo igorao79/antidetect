@@ -136,6 +136,7 @@ fn test_vpn_storage_save_and_load() {
     sync_enabled: false,
     last_sync: None,
     updated_at: None,
+    extra: Default::default(),
   };
 
   let save_result = storage.save_config(&config);
@@ -176,6 +177,7 @@ fn test_vpn_storage_list() {
       sync_enabled: false,
       last_sync: None,
       updated_at: None,
+      extra: Default::default(),
     };
     storage.save_config(&config).unwrap();
   }
@@ -204,6 +206,7 @@ fn test_vpn_storage_delete() {
     sync_enabled: false,
     last_sync: None,
     updated_at: None,
+    extra: Default::default(),
   };
 
   storage.save_config(&config).unwrap();
@@ -493,6 +496,7 @@ fn new_test_vpn_config(name: &str, vpn_type: VpnType, config_data: String) -> Vp
     sync_enabled: false,
     last_sync: None,
     updated_at: None,
+    extra: Default::default(),
   }
 }
 

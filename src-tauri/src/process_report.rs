@@ -16,7 +16,8 @@ pub fn summary() -> String {
     });
   let proxies = crate::proxy_storage::list_proxy_configs()
     .into_iter()
-    .filter_map(|config| Some((config.id, config.pid?)));
+    .filter_map(|config| Some((config.id, config.pid?)))
+    .filter(|(id, pid)| crate::proxy_storage::is_proxy_worker(*pid, id));
   let vpns = crate::vpn_worker_storage::list_vpn_worker_configs()
     .into_iter()
     .filter_map(|config| Some((config.id, config.pid?)));

@@ -1244,7 +1244,7 @@ export type ExtensionScanState =
 
 /** An extension found in a profile that could change where the browser connects. */
 export interface DetectedVpnExtension {
-  /** Acknowledgement identity: `donut:<uuid>` or `crx:<id>`. */
+  /** Acknowledgement identity: `donut:<uuid>`, `crx:<id>` or `gecko:<id>`. */
   key: string;
   name: string;
   version: string | null;

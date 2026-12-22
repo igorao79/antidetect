@@ -313,7 +313,8 @@ export function ProxyManagementDialog({
         ),
       );
     };
-    if (storedProxies.length > 0) {
+    // Only the sync column asks, one call per row.
+    if (DONUT_CLOUD && storedProxies.length > 0) {
       void loadProxyInUse();
     }
   }, [storedProxies]);
@@ -332,7 +333,8 @@ export function ProxyManagementDialog({
         Object.fromEntries(vpnConfigs.map((vpn, i) => [vpn.id, inUse[i]])),
       );
     };
-    if (vpnConfigs.length > 0) {
+    // Only the sync column asks, one call per row.
+    if (DONUT_CLOUD && vpnConfigs.length > 0) {
       void loadVpnInUse();
     }
   }, [vpnConfigs]);

@@ -45,7 +45,8 @@ impl Browser for FuryBrowser {
   }
 
   fn is_version_downloaded(&self, version: &str, binaries_dir: &Path) -> bool {
-    is_complete(&executable_in(&binaries_dir.join("fury").join(version)))
+    crate::engine_version::install_dir(binaries_dir, "fury", version)
+      .is_some_and(|install_dir| is_complete(&executable_in(&install_dir)))
   }
 
   fn prepare_executable(&self, _executable_path: &Path) -> Result<(), Box<dyn std::error::Error>> {

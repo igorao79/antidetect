@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use rand::RngExt;
 
 use crate::camoufox_manager::CamoufoxConfig;
+use crate::profile::manager::CloneKind;
 use crate::profile::{BrowserProfile, ProfileManager};
 
 /// The most copies one request makes.
@@ -72,13 +73,20 @@ pub fn refresh_camoufox_seeds(config: &mut CamoufoxConfig) {
 }
 
 /// Clone a profile `count` times (1 to `MAX_COPIES`). `name` is the base of
-/// the copies' names; it defaults to the source's name.
+/// the copies' names; it defaults to the source's name. `new_device` makes
+/// empty profiles with devices of their own instead of copies.
 #[tauri::command]
 pub async fn clone_profile_copies(
   profile_id: String,
   name: Option<String>,
   count: u32,
+  new_device: Option<bool>,
 ) -> Result<Vec<BrowserProfile>, String> {
+  let kind = if new_device == Some(true) {
+    CloneKind::NewDevice
+  } else {
+    CloneKind::ExactCopy
+  };
   if count == 0 || count > MAX_COPIES {
     return Err(
       serde_json::json!({
@@ -88,7 +96,8 @@ pub async fn clone_profile_copies(
       .to_string(),
     );
   }
-  let joined = super::manager::run_blocking(move || clone_all(&profile_id, name, count)).await;
+  let joined =
+    super::manager::run_blocking(move || clone_all(&profile_id, name, count, kind)).await;
   joined.map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?
 }
 
@@ -96,6 +105,7 @@ fn clone_all(
   profile_id: &str,
   name: Option<String>,
   count: u32,
+  kind: CloneKind,
 ) -> Result<Vec<BrowserProfile>, String> {
   let manager = ProfileManager::instance();
   let source = manager
@@ -118,7 +128,7 @@ fn clone_all(
   let started = std::time::Instant::now();
   let mut created = Vec::with_capacity(names.len());
   for copy_name in names {
-    match manager.clone_profile(profile_id, Some(copy_name)) {
+    match manager.clone_profile(profile_id, Some(copy_name), kind) {
       Ok(profile) => created.push(profile),
       Err(e) => {
         log::warn!(
@@ -130,7 +140,7 @@ fn clone_all(
     }
   }
   log::info!(
-    "Profile copies made profile={profile_id} count={} elapsed_ms={}",
+    "Profile copies made profile={profile_id} kind={kind:?} count={} elapsed_ms={}",
     created.len(),
     started.elapsed().as_millis()
   );

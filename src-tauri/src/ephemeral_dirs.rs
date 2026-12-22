@@ -4,6 +4,9 @@ use std::sync::Mutex;
 
 use crate::profile::BrowserProfile;
 
+#[cfg(target_os = "macos")]
+mod macos_ram_disk;
+
 /// Whether an ephemeral directory is genuinely in memory, or was downgraded to
 /// real disk because RAM backing could not be obtained.
 ///
@@ -69,8 +72,42 @@ fn ephemeral_base_override() -> Option<PathBuf> {
 
 #[cfg(target_os = "linux")]
 const LINUX_EPHEMERAL_BASE: &str = "/dev/shm/donut-ephemeral";
-#[cfg(target_os = "macos")]
-const MACOS_RAM_DISK: &str = "/Volumes/DonutEphemeral";
+
+/// Make `path` a folder only this user can enter, or make sure it is one. One
+/// that belongs to someone else, or is a link to elsewhere, is refused: what
+/// goes in is decrypted profile data.
+#[cfg(unix)]
+fn create_private_dir(path: &Path) -> Result<(), String> {
+  use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+  let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+  if let Some(parent) = path.parent() {
+    std::fs::create_dir_all(parent).map_err(failed)?;
+  }
+  match std::fs::DirBuilder::new().mode(0o700).create(path) {
+    Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(failed(e)),
+    _ => {}
+  }
+  let found = std::fs::symlink_metadata(path).map_err(failed)?;
+  // SAFETY: getuid cannot fail.
+  if !is_folder_of(&found, unsafe { libc::getuid() }) {
+    return Err(format!("{} is not a folder of this user", path.display()));
+  }
+  if found.permissions().mode() & 0o077 != 0 {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(failed)?;
+  }
+  Ok(())
+}
+
+#[cfg(unix)]
+fn is_folder_of(found: &std::fs::Metadata, user: u32) -> bool {
+  use std::os::unix::fs::MetadataExt;
+  found.is_dir() && found.uid() == user
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(path: &Path) -> Result<(), String> {
+  std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))
+}
 
 fn disk_fallback_base() -> PathBuf {
   std::env::temp_dir().join("donut-ephemeral")
@@ -123,7 +160,7 @@ fn earlier_base_exists() -> bool {
   #[cfg(target_os = "linux")]
   let ram = Path::new(LINUX_EPHEMERAL_BASE).exists();
   #[cfg(target_os = "macos")]
-  let ram = Path::new(MACOS_RAM_DISK).is_dir();
+  let ram = !macos_ram_disk::mounted().is_empty();
   #[cfg(target_os = "windows")]
   let ram = existing_windows_ramdisk().is_some() || crate::ramfs::live_volume().is_some();
   #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -149,7 +186,7 @@ fn get_ephemeral_base_dir() -> Result<(PathBuf, EphemeralBacking), String> {
   #[cfg(target_os = "linux")]
   {
     let base = PathBuf::from(LINUX_EPHEMERAL_BASE);
-    std::fs::create_dir_all(&base)
+    create_private_dir(&base)
       .map_err(|e| format!("Failed to create ephemeral base in /dev/shm: {e}"))?;
     Ok((base, EphemeralBacking::Ram))
   }
@@ -180,8 +217,7 @@ fn get_ephemeral_base_dir() -> Result<(PathBuf, EphemeralBacking), String> {
     // right before disk was used, so it read as speculative when it was
     // certain. The cause used to be discarded entirely.
     let base = disk_fallback_base();
-    std::fs::create_dir_all(&base)
-      .map_err(|e| format!("Failed to create ephemeral base dir: {e}"))?;
+    create_private_dir(&base).map_err(|e| format!("Failed to create ephemeral base dir: {e}"))?;
     log::error!(
       "No RAM disk; ephemeral profiles go to disk and are erased on teardown path={} err=\"{ramdisk_error}\"",
       base.display()
@@ -196,84 +232,7 @@ fn get_or_create_macos_ramdisk() -> Result<PathBuf, String> {
   if cfg!(test) {
     return Err("unit tests never mount a RAM disk".to_string());
   }
-  let mount_point = PathBuf::from(MACOS_RAM_DISK);
-
-  // Reuse existing RAM disk from a previous session
-  if mount_point.exists() && mount_point.is_dir() {
-    return Ok(mount_point);
-  }
-
-  let size = machine_ram_capacity();
-  let sectors = size / 512;
-  let output = std::process::Command::new("hdiutil")
-    .args(["attach", "-nomount", &format!("ram://{sectors}")])
-    .output()
-    .map_err(|e| format!("hdiutil attach failed: {e}"))?;
-
-  if !output.status.success() {
-    return Err(format!(
-      "hdiutil attach failed: {}",
-      String::from_utf8_lossy(&output.stderr)
-    ));
-  }
-
-  let dev = String::from_utf8_lossy(&output.stdout).trim().to_string();
-
-  let fmt = std::process::Command::new("diskutil")
-    .args(["erasevolume", "HFS+", "DonutEphemeral", &dev])
-    .output()
-    .map_err(|e| format!("diskutil erasevolume failed: {e}"))?;
-
-  if !fmt.status.success() {
-    let _ = std::process::Command::new("hdiutil")
-      .args(["detach", &dev])
-      .output();
-    return Err(format!(
-      "diskutil erasevolume failed: {}",
-      String::from_utf8_lossy(&fmt.stderr)
-    ));
-  }
-
-  log::info!(
-    "RAM disk mounted path={MACOS_RAM_DISK} device={dev} size_mb={}",
-    size >> 20
-  );
-  Ok(mount_point)
-}
-
-#[cfg(target_os = "macos")]
-fn volume_size(path: &Path) -> Option<u64> {
-  use std::os::unix::ffi::OsStrExt;
-  let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-  // SAFETY: `path` is NUL-terminated and `stat` is a valid out pointer.
-  let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-  (unsafe { libc::statvfs(path.as_ptr(), &mut stat) } == 0)
-    .then(|| u64::from(stat.f_blocks) * stat.f_frsize)
-}
-
-/// Detach the RAM disk now. Hold `RAM_DISK_USES`.
-#[cfg(target_os = "macos")]
-fn detach_macos_ramdisk(reason: &str) -> bool {
-  match std::process::Command::new("hdiutil")
-    .args(["detach", "-force", MACOS_RAM_DISK])
-    .output()
-  {
-    Ok(out) if out.status.success() => {
-      log::info!("RAM disk detached path={MACOS_RAM_DISK} reason={reason}");
-      true
-    }
-    Ok(out) => {
-      log::warn!(
-        "RAM disk detach failed path={MACOS_RAM_DISK} reason={reason} err=\"{}\"",
-        String::from_utf8_lossy(&out.stderr).trim()
-      );
-      false
-    }
-    Err(e) => {
-      log::warn!("RAM disk detach failed path={MACOS_RAM_DISK} reason={reason} err=\"{e}\"");
-      false
-    }
-  }
+  macos_ram_disk::get_or_create(machine_ram_capacity())
 }
 
 /// A disk that an earlier session or an older Donut made smaller than this
@@ -281,19 +240,35 @@ fn detach_macos_ramdisk(reason: &str) -> bool {
 /// at full size. Hold `RAM_DISK_USES`.
 #[cfg(target_os = "macos")]
 fn detach_outgrown_macos_ramdisk() {
-  let mount = Path::new(MACOS_RAM_DISK);
-  if ephemeral_base_override().is_some() || !holds_no_profile_dirs(mount) {
+  let mount = macos_ram_disk::mount_point();
+  if ephemeral_base_override().is_some()
+    || !macos_ram_disk::is_mounted(&mount)
+    || !holds_no_profile_dirs(&mount)
+  {
     return;
   }
-  if volume_size(mount).is_some_and(|size| outgrown(size, machine_ram_capacity())) {
-    detach_macos_ramdisk("outgrown");
+  if macos_ram_disk::volume_size(&mount).is_some_and(|size| outgrown(size, machine_ram_capacity()))
+  {
+    macos_ram_disk::detach(&mount, "outgrown");
   }
+}
+
+/// The mounted RAM disks that hold no profile.
+#[cfg(target_os = "macos")]
+fn unused_macos_ramdisks() -> Vec<PathBuf> {
+  if ephemeral_base_override().is_some() {
+    return Vec::new();
+  }
+  macos_ram_disk::mounted()
+    .into_iter()
+    .filter(|mount| holds_no_profile_dirs(mount))
+    .collect()
 }
 
 /// Detach the RAM disk once it has held no profile for `RAM_DISK_IDLE`.
 #[cfg(target_os = "macos")]
 fn detach_macos_ramdisk_when_idle() {
-  if ephemeral_base_override().is_some() || !holds_no_profile_dirs(Path::new(MACOS_RAM_DISK)) {
+  if unused_macos_ramdisks().is_empty() {
     return;
   }
   let uses = *RAM_DISK_USES
@@ -306,8 +281,10 @@ fn detach_macos_ramdisk_when_idle() {
       let now = RAM_DISK_USES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-      if *now == uses && holds_no_profile_dirs(Path::new(MACOS_RAM_DISK)) {
-        detach_macos_ramdisk("idle");
+      if *now == uses {
+        for mount in unused_macos_ramdisks() {
+          macos_ram_disk::detach(&mount, "idle");
+        }
       }
     });
   if let Err(e) = spawned {
@@ -491,8 +468,8 @@ fn recover_ephemeral_dirs_now() {
     return;
   }
 
-  let (base, backing) = match get_ephemeral_base_dir() {
-    Ok(base) => base,
+  let bases = match recovery_bases() {
+    Ok(bases) => bases,
     Err(e) => {
       log::warn!("Ephemeral dir recovery failed err=\"{e}\"");
       return;
@@ -503,16 +480,40 @@ fn recover_ephemeral_dirs_now() {
   // previous run that fell back left a full profile tree in the temp dir, and
   // once RAM backing works again the base points elsewhere and that residue
   // would never be looked at again.
-  sweep_disk_fallback_residue(&base);
+  if let Some((base, _)) = bases.first() {
+    sweep_disk_fallback_residue(base);
+  }
+  for (base, backing) in &bases {
+    adopt_dirs(base, *backing);
+  }
+}
 
-  let entries = match std::fs::read_dir(&base) {
-    Ok(entries) => entries,
-    Err(_) => return,
+/// Where an earlier run may have left directories. On macOS that can be two
+/// disks: copies on the one an earlier version mounted are used where they
+/// are, and that disk goes once the last of them does.
+fn recovery_bases() -> Result<Vec<(PathBuf, EphemeralBacking)>, String> {
+  #[cfg(target_os = "macos")]
+  if ephemeral_base_override().is_none() {
+    let mounted = macos_ram_disk::mounted();
+    if !mounted.is_empty() {
+      return Ok(
+        mounted
+          .into_iter()
+          .map(|mount| (mount, EphemeralBacking::Ram))
+          .collect(),
+      );
+    }
+  }
+  get_ephemeral_base_dir().map(|base| vec![base])
+}
+
+/// Map the profile directories found in `base`.
+fn adopt_dirs(base: &Path, backing: EphemeralBacking) {
+  let Ok(entries) = std::fs::read_dir(base) else {
+    return;
   };
-
-  let mut dirs = match EPHEMERAL_DIRS.lock() {
-    Ok(dirs) => dirs,
-    Err(_) => return,
+  let Ok(mut dirs) = EPHEMERAL_DIRS.lock() else {
+    return;
   };
 
   for entry in entries.flatten() {
@@ -620,7 +621,7 @@ pub fn stale_dirs(
 /// where neither can exist.
 pub fn ram_disk_mounted() -> Option<bool> {
   #[cfg(target_os = "macos")]
-  return Some(Path::new(MACOS_RAM_DISK).is_dir());
+  return Some(!macos_ram_disk::mounted().is_empty());
   #[cfg(target_os = "windows")]
   return crate::ramfs::winfsp_available()
     .ok()
@@ -647,27 +648,10 @@ pub fn detach_unused_ram_disk() {
       }
     }
   }
+  // What is on a disk decides, not only what this run created.
   #[cfg(target_os = "macos")]
-  {
-    use std::process::Stdio;
-    // Every Donut build mounts the same volume, so what is on it decides, not
-    // only what this run created.
-    if ephemeral_base_override().is_some() || !holds_no_profile_dirs(Path::new(MACOS_RAM_DISK)) {
-      return;
-    }
-    match std::process::Command::new("hdiutil")
-      .args(["detach", "-force", MACOS_RAM_DISK])
-      .stdin(Stdio::null())
-      .stdout(Stdio::null())
-      .stderr(Stdio::null())
-      .spawn()
-    {
-      Ok(child) => log::info!(
-        "RAM disk detach started path={MACOS_RAM_DISK} pid={} reason=unused_at_exit",
-        child.id()
-      ),
-      Err(e) => log::warn!("RAM disk detach failed path={MACOS_RAM_DISK} err=\"{e}\""),
-    }
+  for mount in unused_macos_ramdisks() {
+    macos_ram_disk::start_detach(&mount);
   }
 }
 
@@ -763,6 +747,33 @@ mod tests {
     assert_eq!(ram_capacity(0), MIN_RAM_CAPACITY);
   }
 
+  #[cfg(unix)]
+  #[test]
+  fn decrypted_data_goes_only_into_a_folder_of_ones_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    let made = tmp.path().join("made");
+    create_private_dir(&made).unwrap();
+    assert_eq!(mode(&made), 0o700);
+
+    let open = tmp.path().join("open");
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+    create_private_dir(&open).unwrap();
+    assert_eq!(mode(&open), 0o700, "an existing one is closed");
+
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&open, &link).unwrap();
+    assert!(create_private_dir(&link).is_err());
+
+    let found = std::fs::symlink_metadata(&made).unwrap();
+    let user = unsafe { libc::getuid() };
+    assert!(is_folder_of(&found, user));
+    assert!(!is_folder_of(&found, user + 1), "another user's");
+  }
+
   #[test]
   fn a_disk_from_the_old_fixed_size_is_outgrown() {
     // Issue: 256 MiB filled up with one protected profile's extensions.
@@ -812,6 +823,7 @@ mod tests {
       bulk_locked: false,
       created_at: None,
       updated_at: None,
+      extra: Default::default(),
     }
   }
 

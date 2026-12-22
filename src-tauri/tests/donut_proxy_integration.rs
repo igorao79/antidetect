@@ -48,6 +48,9 @@ async fn start_mock_http_server(response_body: &'static str) -> (u16, tokio::tas
 
 /// Setup function to ensure donut-proxy binary exists and cleanup stale proxies
 async fn setup_test() -> Result<std::path::PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+  // Every site here runs on this computer, where a worker with a proxy behind
+  // it refuses to go.
+  std::env::set_var("OWL_ALLOW_LOCAL_TARGETS", "1");
   let cargo_manifest_dir = std::env::var("CARGO_MANIFEST_DIR")?;
   let project_root = std::path::PathBuf::from(cargo_manifest_dir)
     .parent()

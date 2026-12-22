@@ -65,6 +65,9 @@ pub struct VpnConfig {
   /// conflict resolution (last-write-wins); bumped on config edits only.
   #[serde(default)]
   pub updated_at: Option<u64>,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  pub extra: crate::unknown_fields::UnknownFields,
 }
 
 /// Parsed WireGuard configuration

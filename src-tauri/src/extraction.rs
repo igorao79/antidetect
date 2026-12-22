@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::browser::BrowserType;
 use crate::downloader::DownloadProgress;
 use crate::events;
+use crate::unpack_budget::UnpackBudget;
 
 #[cfg(target_os = "macos")]
 use tokio::process::Command;
@@ -567,8 +568,21 @@ impl Extractor {
       }
     };
 
-    // Copy the .app to the destination
+    // Copy the .app to the destination. `cp` puts a folder inside one that is
+    // already there, so a copy an earlier attempt left has to go first.
     let app_path = dest_dir.join(app_entry.file_name().unwrap());
+    let cleared = match fs::remove_dir_all(&app_path) {
+      Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+      _ => Ok(()),
+    };
+    if let Err(e) = cleared {
+      let _ = Command::new("hdiutil")
+        .args(["detach", "-force", mount_point.to_str().unwrap()])
+        .output()
+        .await;
+      let _ = fs::remove_dir_all(&mount_point);
+      return Err(format!("Failed to replace the unpacked app: {e}").into());
+    }
 
     // The copy is the long pole of DMG extraction; size up the source once so
     // we can report real progress by polling the destination while cp runs.
@@ -754,8 +768,10 @@ impl Extractor {
       .and_then(|total| u64::try_from(total).ok())
       .filter(|total| *total > 0);
     let mut extracted_bytes: u64 = 0;
+    let mut budget = archive_budget(zip_path)?;
 
     for i in 0..archive.len() {
+      budget.entry()?;
       let mut entry = archive
         .by_index(i)
         .map_err(|e| format!("Failed to read ZIP entry at index {i}: {e}"))?;
@@ -794,7 +810,8 @@ impl Extractor {
             reporter.report_bytes(already_extracted + read, total);
           }
         });
-        io::copy(&mut reader, &mut outfile)
+        budget
+          .copy(&mut reader, &mut outfile)
           .map_err(|e| format!("Failed to extract file {}: {}", outpath.display(), e))?;
         extracted_bytes = extracted_bytes.saturating_add(entry_size);
 
@@ -835,7 +852,7 @@ impl Extractor {
     let gz_decoder = flate2::read::GzDecoder::new(BufReader::new(counted));
     let mut archive = tar::Archive::new(gz_decoder);
 
-    unpack_tar(&mut archive, dest_dir)?;
+    unpack_tar(&mut archive, dest_dir, archive_budget(tar_path)?)?;
 
     // Set executable permissions for extracted files
     self.set_executable_permissions_recursive(dest_dir).await?;
@@ -859,7 +876,7 @@ impl Extractor {
     let bz2_decoder = bzip2::read::BzDecoder::new(BufReader::new(counted));
     let mut archive = tar::Archive::new(bz2_decoder);
 
-    unpack_tar(&mut archive, dest_dir)?;
+    unpack_tar(&mut archive, dest_dir, archive_budget(tar_path)?)?;
 
     // Set executable permissions for extracted files
     self.set_executable_permissions_recursive(dest_dir).await?;
@@ -884,7 +901,7 @@ impl Extractor {
     let xz_decoder = lzma_rust2::XzReader::new(BufReader::new(counted), true);
     let mut archive = tar::Archive::new(xz_decoder);
 
-    unpack_tar(&mut archive, dest_dir)?;
+    unpack_tar(&mut archive, dest_dir, archive_budget(tar_path)?)?;
 
     // Set executable permissions for extracted files
     self.set_executable_permissions_recursive(dest_dir).await?;
@@ -1125,6 +1142,7 @@ impl Extractor {
       "chromium.exe",
       "chrome.exe",
       "camoufox.exe",
+      "camoucat.exe",
       "firefox.exe",
     ];
 
@@ -1191,7 +1209,7 @@ impl Extractor {
             if file_name.contains("chrome")
               || file_name.contains("chromium")
               || file_name.contains("browser")
-              || file_name.contains("camoufox")
+              || crate::api_client::camoufox::is_build_executable(&file_name)
               || file_name.contains("wayfern")
             {
               return Ok(path);
@@ -1250,6 +1268,8 @@ impl Extractor {
       "camoufox",
       "camoufox-bin",
       "camoufox-browser",
+      "camoucat",
+      "camoucat-bin",
       "firefox",
       "firefox-bin",
       // Chrome/Chromium variants (builds extracted before the rename)
@@ -1391,7 +1411,7 @@ impl Extractor {
             if name_lower.contains("chrome")
               || name_lower.contains("brave")
               || name_lower.contains("zen")
-              || name_lower.contains("camoufox")
+              || crate::api_client::camoufox::is_build_executable(&name_lower)
               || name_lower.contains("wayfern")
               || name_lower.ends_with(".appimage")
               || !name_lower.contains('.')
@@ -1446,7 +1466,7 @@ impl Extractor {
             if name_lower.contains("chrome")
               || name_lower.contains("brave")
               || name_lower.contains("zen")
-              || name_lower.contains("camoufox")
+              || crate::api_client::camoufox::is_build_executable(&name_lower)
               || name_lower.contains("wayfern")
               || file_name.ends_with(".AppImage")
             {
@@ -1518,13 +1538,20 @@ pub(crate) fn is_apple_double(path: &Path) -> bool {
   })
 }
 
+fn archive_budget(archive: &Path) -> std::io::Result<UnpackBudget> {
+  Ok(UnpackBudget::for_archive(std::fs::metadata(archive)?.len()))
+}
+
 fn unpack_tar<R: std::io::Read>(
   archive: &mut tar::Archive<R>,
   dest_dir: &Path,
+  mut budget: UnpackBudget,
 ) -> std::io::Result<()> {
   for entry in archive.entries()? {
     let mut entry = entry?;
     if !is_apple_double(&entry.path()?) {
+      budget.entry()?;
+      budget.spend(entry.size())?;
       entry.unpack_in(dest_dir)?;
     }
   }

@@ -585,7 +585,6 @@
     "stopAll": {
       "none": "Çalışan profil yok."
     },
-    "duplicated": "Kopya oluşturuldu: {{name}}",
     "lockedToast": "\"{{name}}\" kilitlendi"
   },
   "createProfile": {
@@ -1292,6 +1291,15 @@
       "title": "Owl sunucusu “{{name}}” API'si",
       "description": "Üyeleri, davetleri ve paylaşılan profilleri okuyan betikler için anahtarlar “Sunucu” sekmesinde.",
       "open": "Aç"
+    },
+    "localApi": {
+      "label": "Betikler için yerel API (Octo Browser uyumlu)",
+      "description": "Bu bilgisayardaki betikler profilleri {{address}} adresinden başlatır ve yönetir.",
+      "stopped": "Bu bilgisayardaki betikler profil başlatamaz ve yönetemez.",
+      "open": "Her program",
+      "token": "Jetonla",
+      "off": "Kapalı",
+      "tokenHint": "\"Authorization: Bearer\" veya \"X-Octo-Api-Token\" ile gönderin. Başka bir seçeneğe geçip geri dönmek yeni bir jeton oluşturur."
     }
   },
   "import": {
@@ -1828,11 +1836,15 @@
       "description": "Klonlanan profil için bir ad girin",
       "namePlaceholder": "Profil adı",
       "button": "Klonla",
-      "copiedNote": "Kopyalananlar: ayarlar ve tarayıcı klasörünün tamamı (çerezler, kayıtlı girişler ve açık sekmeler dahil). Yeni olanlar: parmak izinin gürültü tohumları. Kopyalanmayanlar: eşitleme ve parola kilidi.",
       "madeMany": "{{count}} kopya oluşturuldu",
       "buttonMany": "{{count}} kez kopyala",
       "namesHint": "Kopyalar {{first}}, {{second}}… olarak adlandırılır (kullanılan adlar atlanır)",
-      "maxHint": "Aynı anda en fazla {{max}} kopya"
+      "maxHint": "Aynı anda en fazla {{max}} kopya",
+      "kindLabel": "Ne oluşturulacak",
+      "newDevice": "Yeni cihaz",
+      "newDeviceHint": "Aynı ayarlar, etiketler ve uzantılar. Kendi parmak izi olur, çerez ve oturum yoktur, henüz proxy de yoktur: ilk açılıştan önce bir tane seçin.",
+      "exactCopy": "Birebir kopya",
+      "exactCopyHint": "Çerezler, oturumlar, açık sekmeler ve proxy dahil her şey. Siteler ikisinin aynı kişi olduğunu anlayabilir, bu yüzden iki ayrı hesap olarak kullanmayın."
     },
     "duplicate": "Çoğalt",
     "openDialog": "Ayarları aç",
@@ -1961,7 +1973,8 @@
     "archiveWithData": "Tarayıcı verilerini taşıyor",
     "archiveConfigOnly": "Yalnızca yapılandırma",
     "importButton": "İçe aktar",
-    "imported": "{{name}} olarak içe aktarıldı"
+    "imported": "{{name}} olarak içe aktarıldı",
+    "twinNotice": "İçe aktarılan profil, arşivdekiyle aynı cihazdır. Asıl profil başka bir yerde hâlâ kullanılıyorsa ikisini aynı anda kullanmayın."
   },
   "extensions": {
     "title": "Uzantılar",
@@ -2788,6 +2801,7 @@
     "profileRunning": "Profil çalışırken bu işlem gerçekleştirilemez",
     "profileEphemeral": "Geçici profiller parolayla korunamaz. Verileri çıkışta silinir.",
     "profileMissingSalt": "Profilin şifreleme tuzu (salt) eksik",
+    "profileNotSealed": "Bu profilin dosyaları şifrelenmemiş. Parolası başka bir cihazda kaldırıldıysa burada da kaldırın.",
     "profileLocked": "Profil kilitli. Önce parolayı girin.",
     "invalidProfileId": "Geçersiz profil kimliği",
     "passwordTooShort": "Parola en az {{min}} karakter olmalıdır",
@@ -2917,7 +2931,8 @@
       "obfs": "Bu Hysteria2 bağlantısı, Owl'un desteklemediği bir gizleme kullanıyor. Owl yalnızca Salamander'ı destekler.",
       "scheme": "Bu desteklenen bir paylaşım bağlantısı değil. vless://, vmess://, trojan://, hysteria2:// veya hy2:// ile başlamalı.",
       "parameter": "Bağlantı, Owl'un desteklemediği bir seçenek içeriyor.",
-      "malformed": "Paylaşım bağlantısı geçersiz."
+      "malformed": "Paylaşım bağlantısı geçersiz.",
+      "unencrypted": "Bu bağlantı trafiğinizi şifrelemeden taşır: VLESS ve Trojan, internetteki bir sunucu için TLS veya REALITY gerektirir. Sağlayıcınızdan TLS veya REALITY kullanan bir bağlantı isteyin."
     },
     "camoufoxRemoved": "Camoufox artık desteklenmiyor. Bu profili Wayfern ile yeniden oluşturun.",
     "noE2ePasswordSet": "Uçtan uca şifreleme parolası ayarlanmamış. Şifreli veriyi eşitlemeden önce bir parola belirleyin.",
@@ -2981,7 +2996,7 @@
     "extensionUrlInvalid": "Bu bir Chrome Web Store veya Firefox Add-ons bağlantısı, uzantı kimliği ya da doğrudan .crx, .zip veya .xpi bağlantısı değil.",
     "extensionDownloadFailed": "Uzantı indirilemedi. Bağlantıyı ve internet erişiminizi kontrol edin.",
     "extensionNotAnExtension": "İndirilen dosya bir tarayıcı uzantısı değil.",
-    "extensionTooLarge": "Bu uzantı içe aktarılamayacak kadar büyük.",
+    "extensionTooLarge": "Bu uzantı açıldığında 512 MB'ı veya 20.000 dosyayı aşıyor, bu yüzden eklenmedi.",
     "dataRootSameAsCurrent": "Orası zaten veri dizini.",
     "dataRootDestinationInsideSource": "Geçerli veri dizininin dışında bir klasör seçin.",
     "dataRootBrowserRunning": "Veri dizinini taşımadan önce çalışan bütün tarayıcıları kapatın.",
@@ -3150,6 +3165,7 @@
     "syncCrossOsProfile": "Başka bir işletim sisteminden gelen profil yalnızca ayarlarını eşitler.",
     "syncEphemeralProfile": "Geçici bir profil eşitlenemez.",
     "syncTombstoneNotCleared": "Eşitleme sunucusuna ulaşılamadı, bu nedenle bu profil için eşitleme kapalı kalıyor.",
+    "syncOtherCopyNotKept": "Bu profil iki cihazda değiştirildi ve diğer kopya kaydedilemedi, bu yüzden hiçbir şey değiştirilmedi. Boş disk alanını kontrol edip yeniden eşitleyin.",
     "syncNotEnabled": "Bu profil için eşitleme kapalı.",
     "proxyUpstreamUnreachable": "Proxy'ye bağlanılamadı.",
     "proxyUpstreamTimeout": "Proxy yanıt vermiyor.",
@@ -3306,7 +3322,31 @@
     "agentHookBusy": "Bu rutini bekleyen çok fazla webhook çağrısı var.",
     "agentRoutineDisabled": "Rutin kapalı.",
     "agentActionCap": "Günlük eylem sınırına ulaşıldı.",
-    "localStorageOperationFailed": "İşlem başarısız · {{detail}}"
+    "localStorageOperationFailed": "İşlem başarısız · {{detail}}",
+    "profileSettingsNotWritten": "Owl bu profilin ayarlarını yazamadı, bu yüzden tarayıcı başlatılmadı. Diskte yer açıp yeniden deneyin. ({{detail}})",
+    "exitLocationUnknown": "Owl bu profilin proxy'sinin veya VPN'inin nereden çıktığını öğrenemedi, bu yüzden tarayıcı başlatılmadı: siteler yanlış saat dilimini görürdü. Proxy'yi veya VPN'i kontrol edip yeniden deneyin.",
+    "engineVersionInvalid": "Bu profilde kayıtlı motor sürümü geçerli bir sürüm değil, bu yüzden profil açılmadı.",
+    "engineOlderThanProfile": "Bu profil en son {{engine}} {{used}} ile kullanıldı, bu Owl'da ise {{offered}} var. Daha eski bir motor profile zarar verebilir, bu yüzden açılmadı. Owl'u güncelleyip yeniden deneyin.",
+    "engineDownloading": "Önce {{engine}} {{version}} indirilmeli. İndirme sürüyor; bittiğinde profili yeniden başlatın.",
+    "engineIncomplete": "{{engine}} {{version}} indirildi ama Owl'un ihtiyaç duyduğu bir dosya eksik, bu yüzden kurulmadı. Owl'u güncelleyip yeniden deneyin.",
+    "updateSignatureInvalid": "İndirilen güncelleme bozuk ya da Owl'un geliştiricisi tarafından imzalanmamış. Kurulmadı, mevcut sürümünüz yerinde duruyor.",
+    "appUpdateNotFound": "Bu güncelleme artık sunulmuyor. Güncellemeleri yeniden denetleyin.",
+    "localBackupNoSpace": "Yedek için diskte yeterli boş yer yok.",
+    "profileRepairFailed": "Profil onarılmadı: {{detail}}",
+    "profileRepairNoCopy": "Bu profilin ayarlarını içeren bir yedek yok.",
+    "profileSaveFailed": "Profil kaydedilmedi: {{detail}}",
+    "profileCreateFailed": "Profil oluşturulmadı: {{detail}}",
+    "cloudflareStorageFailed": "Cloudflare verileri okunamadı veya kaydedilemedi: {{detail}}",
+    "cloudflareAccountNotFound": "Bu Cloudflare hesabı artık yok.",
+    "cloudflareToolsMissing": "Bu bilgisayarda Node.js veya Cloudflare betiği bulunamadı.",
+    "cloudflareKeyInvalid": "Mailhub anahtarı veya gizli anahtarı yanlış.",
+    "cloudflareMailhubUnreachable": "Mailhub yanıt vermiyor. Bağlantıyı kontrol edip tekrar deneyin.",
+    "cloudflareRunning": "Zaten bir hesap oluşturuluyor. Bitmesini bekleyin.",
+    "cloudflareRunFailed": "Hesap oluşturulmadı: {{detail}}",
+    "dnsAllowlistUnreadable": "Profil başlatılmadı: izin verilen alan adları listesi okunamadı. DNS ayarlarını açın ve özel listeyi yeniden kaydedin.",
+    "workspaceDeployHostKeyUnknown": "Owl {{host}} sunucusunu henüz tanımıyor. Anahtarını kontrol edip onaylayın: {{fingerprint}}",
+    "workspaceDeployHostKeyChanged": "{{host}} sunucusu öncekinden farklı bir anahtar gösteriyor: {{fingerprint}}. Yalnızca VPS yeniden kurulduysa devam edin.",
+    "profileBulkLocked": "Bu profil toplu işlemlere karşı korunuyor"
   },
   "rail": {
     "profiles": "Profiller",
@@ -5525,6 +5565,13 @@
         "server": "Sunucu",
         "https": "HTTPS",
         "owner": "Sahip"
+      },
+      "hostKey": {
+        "title": "Bu sizin sunucunuz mu?",
+        "description": "Owl daha önce {{host}} adresine bağlanmadı. Bu anahtarı VPS sağlayıcınızın gösterdiğiyle karşılaştırın. Parolanız veya SSH anahtarınız yalnızca siz onayladıktan sonra kullanılır.",
+        "changedTitle": "Sunucunun anahtarı değişti",
+        "changedDescription": "{{host}} daha önce başka bir anahtar gösteriyordu. VPS yeniden kurulduysa bu normaldir. Kurulmadıysa sizinle sunucu arasına biri girmiş olabilir: devam etmeyin.",
+        "confirm": "Evet, devam et"
       }
     },
     "servers": {
@@ -5845,7 +5892,11 @@
     "errorWith": "Eşitleme başarısız: {{error}}",
     "notifyTitle": "Eşitleme başarısız",
     "conflictToast": "{{name}} üzerindeki düzenlemeniz başka bir cihazdan gelen daha yeni bir kopyayla değiştirildi",
-    "conflictToastUnnamed": "Düzenlemeniz başka bir cihazdan gelen daha yeni bir kopyayla değiştirildi"
+    "conflictToastUnnamed": "Düzenlemeniz başka bir cihazdan gelen daha yeni bir kopyayla değiştirildi",
+    "twoCopiesKeptLocal": "{{name}} iki cihazda değiştirildi. Bu bilgisayardaki kopya kullanılmaya devam ediyor.",
+    "twoCopiesKeptRemote": "{{name}} iki cihazda değiştirildi. Sunucudaki kopya kullanılıyor.",
+    "otherCopyComputer": "Diğer kopya Ayarlar'da, “{{place}}” bölümünde saklanıyor.",
+    "otherCopyServer": "Diğer kopya bu profilin ayrıntılarında, “{{place}}” bölümünde saklanıyor."
   },
   "launchNotice": {
     "fingerprintEditsNotApplied": "{{name}} özel parmak izi değişiklikleri olmadan başlatılıyor",
@@ -6221,8 +6272,21 @@
     "blank": "Boş sekme",
     "pages": "Belirli siteler",
     "replace": "Değiştir",
-    "bookmarkHint": "Sonraki açılışta Owl klasörü devralınan liste yerine profile özgü listeyi kullanır. Korumalı profiller atlanır.",
+    "bookmarkHint": "Değişiklikler sonraki açılışta Owl klasörüne uygulanır. Bu yer imleri, profilin grubundakilere eklenir. Korumalı profiller atlanır.",
     "applied": "{{count}} / {{total}} güncellendi",
-    "select": "Profil seçin"
+    "select": "Profil seçin",
+    "failed": "{{name}} yedeklenmedi",
+    "notProtected": "Parolayla korunmuyor: parola konmadan önce yapıldı",
+    "twin": "Asıl profil hâlâ burada. İkisi de aynı oturumlara sahip aynı cihaz, bu yüzden aynı anda kullanmayın.",
+    "unreadable": "Bu yedek okunamıyor. Yalnızca yer kaplıyor."
+  },
+  "startupNotice": {
+    "title": "İlginizi bekliyor",
+    "crashed": "Owl geçen sefer düzgün kapanmadı. Tekrar olursa günlükleri kopyalayıp ekibe gönderin.",
+    "damagedFile": "{{name}} hasarlıydı ve okunamadı. Hasarlı dosya {{path}} olarak saklandı.",
+    "damagedProfile": "{{name}} profilinin ayarları hasarlı, bu yüzden listede görünmüyor. Tarayıcı verileri hâlâ bu bilgisayarda.",
+    "showFolder": "Klasörü göster",
+    "repair": "Ayarları yedekten geri yükle",
+    "repaired": "{{name}} ayarları geri yüklendi"
   }
 }

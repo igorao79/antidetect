@@ -943,8 +943,9 @@ impl SessionSnapshot {
 const SESSION_FRESH_SECS: u64 = 6;
 
 /// How often a worker writes its whole stats file while it has new traffic.
-/// The session snapshot carries the live numbers in between.
-const FULL_WRITE_INTERVAL_SECS: u64 = 60;
+/// The session snapshot carries the live numbers in between, and a worker that
+/// is stopped writes what it holds.
+const FULL_WRITE_INTERVAL_SECS: u64 = 5 * 60;
 
 /// How often a worker drops history older than the retention.
 const PRUNE_INTERVAL_SECS: u64 = 60 * 60;
@@ -1295,7 +1296,7 @@ impl LiveTrafficTracker {
   }
 
   /// One step of the worker's traffic loop: collect the counters, write the
-  /// stats file when a minute has passed with new traffic, and rewrite the
+  /// stats file when it is due with new traffic, and rewrite the
   /// session snapshot when its numbers changed.
   pub fn persist_tick(&self) -> Result<(), String> {
     let now = current_timestamp();
@@ -1335,7 +1336,7 @@ impl LiveTrafficTracker {
 }
 
 /// Write what the worker's tracker holds before the process exits, so the
-/// last minute of traffic is not lost.
+/// traffic since the last write is not lost.
 pub fn flush_traffic_before_exit() {
   if let Some(tracker) = get_traffic_tracker() {
     if let Err(e) = tracker.flush_to_disk() {
@@ -2001,7 +2002,7 @@ fn sweep_stale_files_in(dir: &Path, live_keys: &HashSet<String>, grace_secs: u64
 
 /// Fold a stopped worker's unwritten traffic into its stats file now. A
 /// worker killed without a flush (Windows stops it with `taskkill /F`, or it
-/// crashed) keeps up to a minute of traffic only in its session file, and the
+/// crashed) keeps up to five minutes of traffic only in its session file, and the
 /// next worker of the same profile writes over that file.
 pub fn absorb_stopped_worker(key: &str) {
   let dir = get_traffic_stats_dir();

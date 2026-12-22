@@ -585,7 +585,6 @@
     "stopAll": {
       "none": "실행 중인 프로필이 없습니다."
     },
-    "duplicated": "복사본 생성됨: {{name}}",
     "lockedToast": "\"{{name}}\"이(가) 잠겼습니다"
   },
   "createProfile": {
@@ -1292,6 +1291,15 @@
       "title": "Owl 서버 “{{name}}” API",
       "description": "멤버, 초대, 공유 프로필을 읽는 스크립트용 키는 “서버” 탭에 있습니다.",
       "open": "열기"
+    },
+    "localApi": {
+      "label": "스크립트용 로컬 API(Octo Browser 호환)",
+      "description": "이 컴퓨터의 스크립트가 {{address}}에서 프로필을 실행하고 관리합니다.",
+      "stopped": "이 컴퓨터의 스크립트는 프로필을 실행하거나 관리할 수 없습니다.",
+      "open": "모든 프로그램",
+      "token": "토큰 필요",
+      "off": "끔",
+      "tokenHint": "\"Authorization: Bearer\" 또는 \"X-Octo-Api-Token\"으로 보내세요. 다른 항목을 선택했다가 돌아오면 새 토큰이 만들어집니다."
     }
   },
   "import": {
@@ -1828,11 +1836,15 @@
       "description": "복제된 프로필의 이름을 입력하세요",
       "namePlaceholder": "프로필 이름",
       "button": "복제",
-      "copiedNote": "복사됨: 설정과 브라우저 폴더 전체(쿠키, 저장된 로그인, 열린 탭 포함). 새로 생성됨: 핑거프린트 노이즈 시드. 복사되지 않음: 동기화와 비밀번호 잠금.",
       "madeMany": "사본 {{count}}개를 만들었습니다",
       "buttonMany": "{{count}}개 복제",
       "namesHint": "사본 이름은 {{first}}, {{second}}… 입니다(이미 사용 중인 이름은 건너뜁니다)",
-      "maxHint": "한 번에 최대 {{max}}개"
+      "maxHint": "한 번에 최대 {{max}}개",
+      "kindLabel": "만들 항목",
+      "newDevice": "새 기기",
+      "newDeviceHint": "설정, 태그, 확장 프로그램은 같습니다. 고유한 지문을 갖고 쿠키, 로그인, 프록시는 없습니다. 처음 실행하기 전에 프록시를 선택하세요.",
+      "exactCopy": "똑같은 사본",
+      "exactCopyHint": "쿠키, 로그인, 열린 탭, 프록시까지 모두 복사합니다. 사이트가 같은 사람임을 알 수 있으니 두 계정으로 쓰지 마세요."
     },
     "duplicate": "복제",
     "openDialog": "설정 열기",
@@ -1961,7 +1973,8 @@
     "archiveWithData": "브라우저 데이터 포함",
     "archiveConfigOnly": "설정만",
     "importButton": "가져오기",
-    "imported": "{{name}}(으)로 가져왔습니다"
+    "imported": "{{name}}(으)로 가져왔습니다",
+    "twinNotice": "가져온 프로필은 보관 파일의 프로필과 같은 기기입니다. 원본을 다른 곳에서 아직 사용 중이라면 둘을 동시에 사용하지 마세요."
   },
   "extensions": {
     "title": "확장 프로그램",
@@ -2788,6 +2801,7 @@
     "profileRunning": "프로필이 실행 중인 동안에는 이 작업을 수행할 수 없습니다",
     "profileEphemeral": "임시 프로필은 비밀번호로 보호할 수 없습니다. 종료 시 데이터가 삭제됩니다.",
     "profileMissingSalt": "프로필에 암호화 솔트가 없습니다",
+    "profileNotSealed": "이 프로필의 파일은 암호화되어 있지 않습니다. 다른 기기에서 비밀번호를 제거했다면 여기에서도 제거하세요.",
     "profileLocked": "프로필이 잠겨 있습니다. 먼저 비밀번호를 입력하세요.",
     "invalidProfileId": "잘못된 프로필 ID",
     "passwordTooShort": "비밀번호는 {{min}}자 이상이어야 합니다",
@@ -2917,7 +2931,8 @@
       "obfs": "이 Hysteria2 링크는 Owl이 지원하지 않는 난독화를 사용합니다. Owl은 Salamander만 지원합니다.",
       "scheme": "지원되는 공유 링크가 아닙니다. vless://, vmess://, trojan://, hysteria2:// 또는 hy2:// 로 시작해야 합니다.",
       "parameter": "링크에 Owl이 지원하지 않는 옵션이 포함되어 있습니다.",
-      "malformed": "공유 링크가 올바르지 않습니다."
+      "malformed": "공유 링크가 올바르지 않습니다.",
+      "unencrypted": "이 링크는 트래픽을 암호화하지 않고 전송합니다. 인터넷에 있는 서버로 연결하는 VLESS와 Trojan에는 TLS 또는 REALITY가 필요합니다. 제공업체에 TLS 또는 REALITY를 사용하는 링크를 요청하세요."
     },
     "camoufoxRemoved": "Camoufox는 더 이상 지원되지 않습니다. Wayfern으로 이 프로필을 다시 만드세요.",
     "noE2ePasswordSet": "종단 간 암호화 비밀번호가 설정되지 않았습니다. 암호화된 데이터를 동기화하기 전에 설정하세요.",
@@ -2981,7 +2996,7 @@
     "extensionUrlInvalid": "Chrome 웹 스토어 또는 Firefox Add-ons 링크, 확장 프로그램 ID, .crx, .zip 또는 .xpi 직접 링크가 아닙니다.",
     "extensionDownloadFailed": "확장 프로그램을 내려받지 못했습니다. 링크와 연결을 확인하세요.",
     "extensionNotAnExtension": "내려받은 파일은 브라우저 확장 프로그램이 아닙니다.",
-    "extensionTooLarge": "이 확장 프로그램은 너무 커서 가져올 수 없습니다.",
+    "extensionTooLarge": "이 확장 프로그램은 압축을 풀면 512MB 또는 파일 20,000개를 넘기 때문에 추가하지 않았습니다.",
     "dataRootSameAsCurrent": "이미 데이터 디렉터리입니다.",
     "dataRootDestinationInsideSource": "현재 데이터 디렉터리 바깥의 폴더를 선택하세요.",
     "dataRootBrowserRunning": "데이터 디렉터리를 옮기기 전에 실행 중인 브라우저를 모두 닫으세요.",
@@ -3150,6 +3165,7 @@
     "syncCrossOsProfile": "다른 운영 체제의 프로필은 설정만 동기화합니다.",
     "syncEphemeralProfile": "임시 프로필은 동기화할 수 없습니다.",
     "syncTombstoneNotCleared": "동기화 서버에 연결할 수 없어 이 프로필의 동기화는 꺼진 상태로 유지됩니다.",
+    "syncOtherCopyNotKept": "이 프로필이 두 기기에서 변경되었지만 다른 사본을 저장하지 못해 아무것도 바꾸지 않았습니다. 디스크 여유 공간을 확인한 뒤 다시 동기화하세요.",
     "syncNotEnabled": "이 프로필의 동기화가 꺼져 있습니다.",
     "proxyUpstreamUnreachable": "프록시에 연결할 수 없습니다.",
     "proxyUpstreamTimeout": "프록시가 응답하지 않습니다.",
@@ -3306,7 +3322,31 @@
     "agentHookBusy": "이 루틴을 기다리는 웹훅 호출이 너무 많습니다.",
     "agentRoutineDisabled": "루틴이 꺼져 있습니다.",
     "agentActionCap": "하루 작업 한도에 도달했습니다.",
-    "localStorageOperationFailed": "작업 실패 · {{detail}}"
+    "localStorageOperationFailed": "작업 실패 · {{detail}}",
+    "profileSettingsNotWritten": "이 프로필의 설정을 저장하지 못해 브라우저를 시작하지 않았습니다. 디스크 공간을 확보한 뒤 다시 시도하세요. ({{detail}})",
+    "exitLocationUnknown": "이 프로필의 프록시 또는 VPN 출구 위치를 확인하지 못해 브라우저를 시작하지 않았습니다. 시작했다면 사이트에 잘못된 시간대가 보였을 것입니다. 프록시 또는 VPN을 확인한 뒤 다시 시도하세요.",
+    "engineVersionInvalid": "이 프로필에 저장된 엔진 버전이 올바른 버전이 아니어서 프로필을 열지 않았습니다.",
+    "engineOlderThanProfile": "이 프로필은 마지막으로 {{engine}} {{used}}에서 사용되었지만 이 Owl에는 {{offered}}만 있습니다. 더 오래된 엔진은 프로필을 손상시킬 수 있어 열지 않았습니다. Owl을 업데이트한 후 다시 시도하세요.",
+    "engineDownloading": "먼저 {{engine}} {{version}}을(를) 다운로드해야 합니다. 다운로드가 진행 중이니 완료되면 프로필을 다시 시작하세요.",
+    "engineIncomplete": "{{engine}} {{version}}을(를) 다운로드했지만 Owl에 필요한 파일이 없어 설치하지 않았습니다. Owl을 업데이트한 후 다시 시도하세요.",
+    "updateSignatureInvalid": "다운로드한 업데이트가 손상되었거나 Owl 개발자가 서명하지 않았습니다. 설치하지 않았으며 현재 버전이 그대로 유지됩니다.",
+    "appUpdateNotFound": "이 업데이트는 더 이상 제공되지 않습니다. 업데이트를 다시 확인하세요.",
+    "localBackupNoSpace": "백업에 필요한 디스크 여유 공간이 부족합니다.",
+    "profileRepairFailed": "프로필을 복구하지 못했습니다: {{detail}}",
+    "profileRepairNoCopy": "이 프로필의 설정이 담긴 백업이 없습니다.",
+    "profileSaveFailed": "프로필을 저장하지 못했습니다: {{detail}}",
+    "profileCreateFailed": "프로필을 만들지 못했습니다: {{detail}}",
+    "cloudflareStorageFailed": "Cloudflare 데이터를 읽거나 저장하지 못했습니다: {{detail}}",
+    "cloudflareAccountNotFound": "이 Cloudflare 계정은 더 이상 없습니다.",
+    "cloudflareToolsMissing": "이 컴퓨터에서 Node.js 또는 Cloudflare 스크립트를 찾을 수 없습니다.",
+    "cloudflareKeyInvalid": "mailhub 키 또는 시크릿이 올바르지 않습니다.",
+    "cloudflareMailhubUnreachable": "mailhub가 응답하지 않습니다. 연결을 확인하고 다시 시도하세요.",
+    "cloudflareRunning": "이미 계정을 만드는 중입니다. 끝날 때까지 기다리세요.",
+    "cloudflareRunFailed": "계정을 만들지 못했습니다: {{detail}}",
+    "dnsAllowlistUnreadable": "프로필을 시작하지 않았습니다. 허용된 도메인 목록을 읽을 수 없습니다. DNS 설정을 열고 사용자 지정 목록을 다시 저장하세요.",
+    "workspaceDeployHostKeyUnknown": "Owl이 아직 모르는 서버입니다: {{host}}. 키를 확인하고 승인하세요: {{fingerprint}}",
+    "workspaceDeployHostKeyChanged": "서버 {{host}}이(가) 이전과 다른 키를 보여 줍니다: {{fingerprint}}. VPS를 다시 설치한 경우에만 계속하세요.",
+    "profileBulkLocked": "이 프로필은 일괄 작업으로부터 보호되어 있습니다"
   },
   "rail": {
     "profiles": "프로필",
@@ -5525,6 +5565,13 @@
         "server": "서버",
         "https": "HTTPS",
         "owner": "소유자"
+      },
+      "hostKey": {
+        "title": "본인의 서버가 맞나요?",
+        "description": "Owl이 {{host}}에 처음 연결합니다. 이 키를 VPS 제공업체에 표시된 키와 비교하세요. 비밀번호나 SSH 키는 확인한 뒤에만 사용됩니다.",
+        "changedTitle": "서버의 키가 바뀌었습니다",
+        "changedDescription": "{{host}}은(는) 이전에 다른 키를 보여 주었습니다. VPS를 다시 설치했다면 정상입니다. 그렇지 않다면 누군가 서버와의 연결에 끼어들었을 수 있으니 계속하지 마세요.",
+        "confirm": "예, 계속합니다"
       }
     },
     "servers": {
@@ -5845,7 +5892,11 @@
     "errorWith": "동기화 실패: {{error}}",
     "notifyTitle": "동기화 실패",
     "conflictToast": "{{name}}에 대한 변경 사항이 다른 기기의 최신 사본으로 대체되었습니다",
-    "conflictToastUnnamed": "변경 사항이 다른 기기의 최신 사본으로 대체되었습니다"
+    "conflictToastUnnamed": "변경 사항이 다른 기기의 최신 사본으로 대체되었습니다",
+    "twoCopiesKeptLocal": "{{name}}이(가) 두 기기에서 변경되었습니다. 이 컴퓨터의 사본을 계속 사용합니다.",
+    "twoCopiesKeptRemote": "{{name}}이(가) 두 기기에서 변경되었습니다. 서버의 사본을 사용합니다.",
+    "otherCopyComputer": "다른 사본은 설정의 '{{place}}'에 저장되어 있습니다.",
+    "otherCopyServer": "다른 사본은 이 프로필 세부 정보의 '{{place}}'에 저장되어 있습니다."
   },
   "launchNotice": {
     "fingerprintEditsNotApplied": "{{name}}은(는) 사용자 지정 지문 변경 없이 실행됩니다",
@@ -6221,8 +6272,21 @@
     "blank": "빈 탭",
     "pages": "지정 사이트",
     "replace": "교체",
-    "bookmarkHint": "다음 실행 시 Owl 폴더는 상속 목록 대신 개별 목록을 사용합니다. 보호된 프로필은 건너뜁니다.",
+    "bookmarkHint": "변경 사항은 다음 실행 때 Owl 폴더에 적용됩니다. 이 북마크는 프로필 그룹의 북마크에 더해집니다. 보호된 프로필은 건너뜁니다.",
     "applied": "{{total}}개 중 {{count}}개 변경됨",
-    "select": "프로필 선택"
+    "select": "프로필 선택",
+    "failed": "{{name}} 백업을 만들지 못했습니다",
+    "notProtected": "비밀번호로 보호되지 않음: 설정 전에 만든 백업",
+    "twin": "원본 프로필이 아직 있습니다. 둘은 로그인이 같은 동일한 기기이므로 동시에 사용하지 마세요.",
+    "unreadable": "이 백업은 읽을 수 없습니다. 공간만 차지합니다."
+  },
+  "startupNotice": {
+    "title": "확인이 필요합니다",
+    "crashed": "지난번에 Owl이 정상적으로 종료되지 않았습니다. 다시 발생하면 로그를 복사해 팀에 보내 주세요.",
+    "damagedFile": "{{name}} 파일이 손상되어 읽을 수 없었습니다. 손상된 파일은 {{path}}에 보관되어 있습니다.",
+    "damagedProfile": "{{name}} 프로필의 설정이 손상되어 목록에 없습니다. 브라우저 데이터는 이 컴퓨터에 그대로 있습니다.",
+    "showFolder": "폴더 보기",
+    "repair": "백업에서 설정 복원",
+    "repaired": "{{name}} 설정을 복원했습니다"
   }
 }

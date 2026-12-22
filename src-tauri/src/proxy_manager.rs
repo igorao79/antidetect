@@ -13,6 +13,8 @@ use crate::browser::ProxySettings;
 use crate::events;
 use crate::ip_utils;
 
+mod adoption;
+
 static PROXY_RECOVERY: crate::log_streak::KeyedStreak =
   crate::log_streak::KeyedStreak::new(module_path!(), "Proxy worker recovery");
 
@@ -106,7 +108,7 @@ const SUPPORTED_PROXY_TYPES: [&str; 10] = [
 /// A host as stored: an IPv4 or IPv6 address (brackets removed) or a name of
 /// letters, digits, `-`, `_` and `.`. Anything that reads as a URL, a path, a
 /// `host:port` or markup is refused.
-fn normalize_proxy_host(host: &str) -> Option<String> {
+pub(crate) fn normalize_proxy_host(host: &str) -> Option<String> {
   let host = host.trim();
   if host.is_empty() {
     return None;
@@ -127,7 +129,7 @@ fn normalize_proxy_host(host: &str) -> Option<String> {
 
 /// The colon-separated fields of a proxy line. An IPv6 address in brackets at
 /// the start of a field stays one field: `[2001:db8::1]:8080:user:pass`.
-fn split_proxy_fields(line: &str) -> Vec<&str> {
+pub(crate) fn split_proxy_fields(line: &str) -> Vec<&str> {
   let mut fields = Vec::new();
   let mut rest = line;
   loop {
@@ -308,14 +310,30 @@ pub struct StoredProxy {
   /// `proxy_generator.rs`); erasing the proxy releases it there.
   #[serde(default)]
   pub generator_id: Option<String>,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  pub extra: crate::unknown_fields::UnknownFields,
 }
 
-/// Current unix time in whole seconds. Used to stamp `updated_at` on edits.
+/// Current unix time in whole seconds.
 pub fn now_secs() -> u64 {
   SystemTime::now()
     .duration_since(UNIX_EPOCH)
     .unwrap_or_default()
     .as_secs()
+}
+
+/// The `updated_at` of an edit made now to an entity last edited at
+/// `previous`. Always later than that, so an edit wins the sync even when it
+/// follows another within the same second, or when the device that edited
+/// before has a clock that runs ahead of this one's.
+pub fn edit_stamp(previous: impl Into<Option<u64>>) -> u64 {
+  edit_stamp_at(now_secs(), previous)
+}
+
+/// `edit_stamp` for an edit made at `now`.
+pub fn edit_stamp_at(now: u64, previous: impl Into<Option<u64>>) -> u64 {
+  now.max(previous.into().unwrap_or(0).saturating_add(1))
 }
 
 /// Keys in `active_proxies` at or above this value are in-flight launch
@@ -458,6 +476,18 @@ fn live_process_start_times(pids: &[u32]) -> HashMap<u32, u64> {
     .collect()
 }
 
+/// How long a started worker's port may refuse connections.
+const LOCAL_PORT_READY_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The coded error a failed `donut-proxy` run printed, alone: the interface
+/// translates a code only when nothing stands before it.
+fn coded_sidecar_error(stderr: &str) -> Option<String> {
+  let start = stderr.find("{\"code\":")?;
+  let coded = stderr[start..].lines().next()?.trim();
+  serde_json::from_str::<Value>(coded).ok()?;
+  Some(coded.to_string())
+}
+
 /// Worker records whose worker is gone: not tracked, not being recovered,
 /// past the 120 s launch grace, and with a PID that no longer runs. A record
 /// without a PID may be a worker still starting, so it stays.
@@ -585,6 +615,31 @@ impl WorkerSnapshot {
 }
 
 impl StoredProxy {
+  /// Whether `field` is one of this version's, not one kept in `extra`.
+  pub fn knows_field(field: &str) -> bool {
+    static KNOWN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    KNOWN
+      .get_or_init(|| {
+        let blank = Self::new(
+          String::new(),
+          ProxySettings {
+            proxy_type: String::new(),
+            host: String::new(),
+            port: 0,
+            username: None,
+            password: None,
+            vless_uri: None,
+          },
+        );
+        serde_json::to_value(blank)
+          .ok()
+          .and_then(|value| Some(value.as_object()?.keys().cloned().collect()))
+          .unwrap_or_default()
+      })
+      .iter()
+      .any(|known| known == field)
+  }
+
   pub fn new(name: String, proxy_settings: ProxySettings) -> Self {
     let sync_enabled = crate::sync::is_sync_configured();
     Self {
@@ -607,6 +662,7 @@ impl StoredProxy {
       expires_at: None,
       note: None,
       generator_id: None,
+      extra: Default::default(),
     }
   }
 
@@ -624,7 +680,7 @@ impl StoredProxy {
 
   pub fn update_settings(&mut self, proxy_settings: ProxySettings) {
     self.proxy_settings = proxy_settings;
-    self.updated_at = Some(now_secs());
+    self.updated_at = Some(edit_stamp(self.updated_at));
   }
 
   /// Sets the expiry date, bumping `updated_at` only when it changes, since
@@ -634,7 +690,7 @@ impl StoredProxy {
       return false;
     }
     self.expires_at = expires_at;
-    self.updated_at = Some(now_secs());
+    self.updated_at = Some(edit_stamp(self.updated_at));
     true
   }
 
@@ -646,13 +702,13 @@ impl StoredProxy {
       return false;
     }
     self.note = note;
-    self.updated_at = Some(now_secs());
+    self.updated_at = Some(edit_stamp(self.updated_at));
     true
   }
 
   pub fn update_name(&mut self, name: String) {
     self.name = name;
-    self.updated_at = Some(now_secs());
+    self.updated_at = Some(edit_stamp(self.updated_at));
   }
 }
 
@@ -745,7 +801,7 @@ impl ProxyManager {
       result: result.clone(),
     };
     let content = serde_json::to_string_pretty(&cache)?;
-    crate::app_dirs::write_owner_only(&cache_file, content.as_bytes())?;
+    crate::app_dirs::write_owner_only_cache(&cache_file, content.as_bytes())?;
     // The page reads a receipt once; a check run by the API or an agent
     // reaches it only through this event.
     if let Err(e) = events::emit("proxy-check-saved", proxy_id) {
@@ -784,21 +840,14 @@ impl ProxyManager {
       let path = entry.path();
 
       if path.extension().is_some_and(|ext| ext == "json") {
-        match fs::read_to_string(&path) {
-          Ok(content) => match serde_json::from_str::<StoredProxy>(&content) {
-            Ok(proxy) => {
-              log::debug!("Loaded stored proxy proxy={}", proxy.id);
-              stored_proxies.insert(proxy.id.clone(), proxy);
-              loaded_count += 1;
-            }
-            Err(e) => {
-              log::warn!(
-                "Stored proxy parse failed path={} err=\"{e}\"",
-                path.display()
-              );
-              error_count += 1;
-            }
-          },
+        match crate::app_dirs::read_json::<StoredProxy>(&path) {
+          Ok(Some(proxy)) => {
+            log::debug!("Loaded stored proxy proxy={}", proxy.id);
+            stored_proxies.insert(proxy.id.clone(), proxy);
+            loaded_count += 1;
+          }
+          // Damaged, set aside and logged by the read.
+          Ok(None) => error_count += 1,
           Err(e) => {
             log::warn!(
               "Stored proxy read failed path={} err=\"{e}\"",
@@ -826,6 +875,61 @@ impl ProxyManager {
     crate::app_dirs::write_owner_only(&proxy_file, content.as_bytes())?;
 
     Ok(())
+  }
+
+  /// Adds a proxy to the disk first and to the list only once it is there, so
+  /// a proxy the person sees is one a restart finds.
+  fn store_new_proxy(&self, proxy: &StoredProxy) -> Result<(), String> {
+    let mut stored_proxies = self.stored_proxies.lock().unwrap();
+    self
+      .save_proxy(proxy)
+      .map_err(|e| Self::save_failed(&proxy.id, e))?;
+    stored_proxies.insert(proxy.id.clone(), proxy.clone());
+    Ok(())
+  }
+
+  /// Changes a stored proxy, on disk first and in the list only once it is
+  /// there. `edit` says whether it changed anything; the answer carries that.
+  fn edit_stored_proxy(
+    &self,
+    proxy_id: &str,
+    edit: impl FnOnce(&mut StoredProxy) -> Result<bool, String>,
+  ) -> Result<(StoredProxy, bool), String> {
+    let mut stored_proxies = self.stored_proxies.lock().unwrap();
+    let mut proxy = stored_proxies
+      .get(proxy_id)
+      .cloned()
+      .ok_or_else(|| crate::backend_error("PROXY_NOT_FOUND"))?;
+    if !edit(&mut proxy)? {
+      return Ok((proxy, false));
+    }
+    self
+      .save_proxy(&proxy)
+      .map_err(|e| Self::save_failed(proxy_id, e))?;
+    stored_proxies.insert(proxy.id.clone(), proxy.clone());
+    Ok((proxy, true))
+  }
+
+  /// Deletes a proxy's files, then takes it off the list. While the file is
+  /// there a restart brings the proxy back, so a failed delete is an error and
+  /// the list keeps showing the proxy.
+  fn drop_stored_proxy(&self, proxy_id: &str) -> Result<StoredProxy, String> {
+    let mut stored_proxies = self.stored_proxies.lock().unwrap();
+    if !stored_proxies.contains_key(proxy_id) {
+      return Err(format!("Proxy with ID '{proxy_id}' not found"));
+    }
+    self.delete_proxy_file(proxy_id).map_err(|e| {
+      log::error!("Proxy file delete failed proxy={proxy_id} err=\"{e}\"");
+      crate::backend_error_with_detail("PROXY_DELETE_FAILED", e)
+    })?;
+    stored_proxies
+      .remove(proxy_id)
+      .ok_or_else(|| format!("Proxy with ID '{proxy_id}' not found"))
+  }
+
+  fn save_failed(proxy_id: &str, error: Box<dyn std::error::Error>) -> String {
+    log::error!("Proxy save failed proxy={proxy_id} err=\"{error}\"");
+    crate::backend_error_with_detail("PROXY_SAVE_FAILED", error)
   }
 
   // Delete a proxy file from disk
@@ -889,7 +993,7 @@ impl ProxyManager {
       Ok(content) => {
         // Owner-only: the trail records which addresses this machine exits
         // from, which is exactly what the proxy exists to keep private.
-        if let Err(e) = crate::app_dirs::write_owner_only(
+        if let Err(e) = crate::app_dirs::write_owner_only_cache(
           &self.get_proxy_history_file_path(proxy_id),
           content.as_bytes(),
         ) {
@@ -944,6 +1048,34 @@ impl ProxyManager {
     Ok(proxy_settings)
   }
 
+  /// Create a proxy that stays on this computer even while sync is on (fork):
+  /// one made for a profile that is itself never synced.
+  pub fn create_local_proxy(
+    &self,
+    name: String,
+    proxy_settings: ProxySettings,
+    note: String,
+  ) -> Result<StoredProxy, String> {
+    let settings = Self::normalize_proxy_settings(proxy_settings)?;
+    let proxy = StoredProxy {
+      sync_enabled: false,
+      note: Some(note),
+      ..StoredProxy::new(name, settings)
+    };
+    self
+      .save_proxy(&proxy)
+      .map_err(|e| crate::backend_error_with_detail("PROXY_SAVE_FAILED", e))?;
+    self
+      .stored_proxies
+      .lock()
+      .unwrap()
+      .insert(proxy.id.clone(), proxy.clone());
+    if let Err(e) = events::emit_empty("proxies-changed") {
+      log::warn!("Event emit failed event=proxies-changed err=\"{e}\"");
+    }
+    Ok(proxy)
+  }
+
   // Create a new stored proxy
   pub fn create_stored_proxy(
     &self,
@@ -965,15 +1097,7 @@ impl ProxyManager {
 
     let proxy_settings = Self::normalize_proxy_settings(proxy_settings)?;
     let stored_proxy = StoredProxy::new(name, proxy_settings);
-
-    {
-      let mut stored_proxies = self.stored_proxies.lock().unwrap();
-      stored_proxies.insert(stored_proxy.id.clone(), stored_proxy.clone());
-    }
-
-    if let Err(e) = self.save_proxy(&stored_proxy) {
-      log::error!("Proxy save failed proxy={} err=\"{e}\"", stored_proxy.id);
-    }
+    self.store_new_proxy(&stored_proxy)?;
 
     // Emit event for reactive UI updates
     if let Err(e) = events::emit_empty("proxies-changed") {
@@ -1041,6 +1165,7 @@ impl ProxyManager {
         expires_at: None,
         note: None,
         generator_id: None,
+        extra: Default::default(),
       };
       stored_proxies.insert(CLOUD_PROXY_ID.to_string(), cloud_proxy.clone());
       drop(stored_proxies);
@@ -1238,16 +1363,10 @@ impl ProxyManager {
       expires_at: None,
       note: None,
       generator_id: None,
+      extra: Default::default(),
     };
 
-    {
-      let mut stored_proxies = self.stored_proxies.lock().unwrap();
-      stored_proxies.insert(stored_proxy.id.clone(), stored_proxy.clone());
-    }
-
-    if let Err(e) = self.save_proxy(&stored_proxy) {
-      log::error!("Proxy save failed proxy={} err=\"{e}\"", stored_proxy.id);
-    }
+    self.store_new_proxy(&stored_proxy)?;
 
     if let Err(e) = events::emit_empty("proxies-changed") {
       log::warn!("Event emit failed event=proxies-changed err=\"{e}\"");
@@ -1293,7 +1412,7 @@ impl ProxyManager {
         &proxy.geo_isp,
       );
 
-      proxy.updated_at = Some(now_secs());
+      proxy.updated_at = Some(edit_stamp(proxy.updated_at));
       proxy.proxy_settings.username = Some(geo_username);
       proxy.proxy_settings.password = base_proxy.proxy_settings.password.clone();
       proxy.proxy_settings.host = base_proxy.proxy_settings.host.clone();
@@ -1399,25 +1518,15 @@ impl ProxyManager {
       }
     } // Release the lock here
 
-    // Now get mutable access for updates
-    let updated_proxy = {
-      let mut stored_proxies = self.stored_proxies.lock().unwrap();
-      let stored_proxy = stored_proxies.get_mut(proxy_id).unwrap(); // Safe because we checked above
-
+    let (updated_proxy, _) = self.edit_stored_proxy(proxy_id, |stored_proxy| {
       if let Some(new_name) = name {
         stored_proxy.update_name(new_name);
       }
-
       if let Some(new_settings) = proxy_settings {
         stored_proxy.update_settings(new_settings);
       }
-
-      stored_proxy.clone()
-    };
-
-    if let Err(e) = self.save_proxy(&updated_proxy) {
-      log::error!("Proxy save failed proxy={} err=\"{e}\"", updated_proxy.id);
-    }
+      Ok(true)
+    })?;
 
     // Emit event for reactive UI updates
     if let Err(e) = events::emit_empty("proxies-changed") {
@@ -1442,12 +1551,8 @@ impl ProxyManager {
     Ok(updated_proxy)
   }
 
-  /// Saves a proxy after a one-field edit, tells the interface and queues its
-  /// sync.
-  fn commit_single_field_edit(&self, updated: StoredProxy) -> Result<StoredProxy, String> {
-    self
-      .save_proxy(&updated)
-      .map_err(|e| crate::wrap_backend_error(e, "Failed to save the proxy"))?;
+  /// Tells the interface about a saved one-field edit and queues its sync.
+  fn announce_single_field_edit(&self, updated: &StoredProxy) {
     if let Err(e) = events::emit_empty("proxies-changed") {
       log::warn!("Event emit failed event=proxies-changed err=\"{e}\"");
     }
@@ -1459,7 +1564,6 @@ impl ProxyManager {
         });
       }
     }
-    Ok(updated)
   }
 
   /// Set or clear the date a proxy's plan ends. Cloud proxies are refused:
@@ -1469,20 +1573,7 @@ impl ProxyManager {
     proxy_id: &str,
     expires_at: Option<u64>,
   ) -> Result<StoredProxy, String> {
-    let updated = {
-      let mut stored_proxies = self.stored_proxies.lock().unwrap();
-      let proxy = stored_proxies
-        .get_mut(proxy_id)
-        .ok_or_else(|| crate::backend_error("PROXY_NOT_FOUND"))?;
-      if proxy.is_cloud_managed || proxy.is_cloud_derived {
-        return Err(crate::backend_error("CANNOT_MODIFY_CLOUD_MANAGED_PROXY"));
-      }
-      if !proxy.set_expires_at(expires_at) {
-        return Ok(proxy.clone());
-      }
-      proxy.clone()
-    };
-    self.commit_single_field_edit(updated)
+    self.edit_own_proxy(proxy_id, |proxy| proxy.set_expires_at(expires_at))
   }
 
   /// Applies a fork field edit (`edit` says whether anything changed) to a
@@ -1492,20 +1583,16 @@ impl ProxyManager {
     proxy_id: &str,
     edit: impl FnOnce(&mut StoredProxy) -> bool,
   ) -> Result<StoredProxy, String> {
-    let updated = {
-      let mut stored_proxies = self.stored_proxies.lock().unwrap();
-      let proxy = stored_proxies
-        .get_mut(proxy_id)
-        .ok_or_else(|| crate::backend_error("PROXY_NOT_FOUND"))?;
+    let (proxy, changed) = self.edit_stored_proxy(proxy_id, |proxy| {
       if proxy.is_cloud_managed || proxy.is_cloud_derived {
         return Err(crate::backend_error("CANNOT_MODIFY_CLOUD_MANAGED_PROXY"));
       }
-      if !edit(proxy) {
-        return Ok(proxy.clone());
-      }
-      proxy.clone()
-    };
-    self.commit_single_field_edit(updated)
+      Ok(edit(proxy))
+    })?;
+    if changed {
+      self.announce_single_field_edit(&proxy);
+    }
+    Ok(proxy)
   }
 
   /// Set or clear a proxy's note (fork).
@@ -1525,7 +1612,7 @@ impl ProxyManager {
         return false;
       }
       proxy.generator_id = Some(generator_id);
-      proxy.updated_at = Some(now_secs());
+      proxy.updated_at = Some(edit_stamp(proxy.updated_at));
       true
     })
   }
@@ -1537,22 +1624,14 @@ impl ProxyManager {
     proxy_id: &str,
     rotation_url: Option<String>,
   ) -> Result<StoredProxy, String> {
-    let updated = {
-      let mut stored_proxies = self.stored_proxies.lock().unwrap();
-      let proxy = stored_proxies
-        .get_mut(proxy_id)
-        .ok_or_else(|| crate::backend_error("PROXY_NOT_FOUND"))?;
-      if proxy.is_cloud_managed || proxy.is_cloud_derived {
-        return Err(crate::backend_error("CANNOT_MODIFY_CLOUD_MANAGED_PROXY"));
-      }
+    self.edit_own_proxy(proxy_id, |proxy| {
       if proxy.rotation_url == rotation_url {
-        return Ok(proxy.clone());
+        return false;
       }
       proxy.rotation_url = rotation_url;
-      proxy.updated_at = Some(now_secs());
-      proxy.clone()
-    };
-    self.commit_single_field_edit(updated)
+      proxy.updated_at = Some(edit_stamp(proxy.updated_at));
+      true
+    })
   }
 
   /// Update the in-memory `sync_enabled` / `last_sync` fields of a stored
@@ -1569,26 +1648,49 @@ impl ProxyManager {
     sync_enabled: bool,
     last_sync: Option<u64>,
   ) -> Result<StoredProxy, String> {
-    let updated_proxy = {
-      let mut stored_proxies = self.stored_proxies.lock().unwrap();
-      let proxy = stored_proxies
-        .get_mut(proxy_id)
-        .ok_or_else(|| format!("Proxy with ID '{proxy_id}' not found"))?;
-
+    let (proxy, _) = self.edit_stored_proxy(proxy_id, |proxy| {
       if proxy.is_cloud_managed {
         return Err("Cannot modify sync for a cloud-managed proxy".to_string());
       }
-
       proxy.sync_enabled = sync_enabled;
       proxy.last_sync = last_sync;
+      Ok(true)
+    })?;
+    Ok(proxy)
+  }
+
+  /// The proxy goes to the server with a shared profile. An edit as far as
+  /// the sync is concerned, so it wins over a delete left from the last time
+  /// the sharing stopped.
+  pub fn share_stored_proxy(&self, proxy_id: &str) -> Result<(), String> {
+    self.change_sync_fields(proxy_id, |proxy| {
+      proxy.sync_enabled = true;
+      proxy.last_sync = None;
+      proxy.updated_at = Some(edit_stamp(proxy.updated_at));
+    })
+  }
+
+  /// The server holds the proxy as it is stored since `synced_at`.
+  pub fn note_proxy_synced(&self, proxy_id: &str, synced_at: u64) -> Result<(), String> {
+    self.change_sync_fields(proxy_id, |proxy| proxy.last_sync = Some(synced_at))
+  }
+
+  fn change_sync_fields(
+    &self,
+    proxy_id: &str,
+    change: impl FnOnce(&mut StoredProxy),
+  ) -> Result<(), String> {
+    let changed = {
+      let mut stored_proxies = self.stored_proxies.lock().unwrap();
+      let Some(proxy) = stored_proxies.get_mut(proxy_id) else {
+        return Ok(());
+      };
+      change(proxy);
       proxy.clone()
     };
-
     self
-      .save_proxy(&updated_proxy)
-      .map_err(|e| format!("Failed to save proxy: {e}"))?;
-
-    Ok(updated_proxy)
+      .save_proxy(&changed)
+      .map_err(|e| format!("Failed to save proxy: {e}"))
   }
 
   // Delete a stored proxy
@@ -1617,16 +1719,7 @@ impl ProxyManager {
 
     crate::entity_trash::refuse_in_use_now(crate::entity_trash::EntityKind::Proxy, proxy_id)?;
 
-    let removed = {
-      let mut stored_proxies = self.stored_proxies.lock().unwrap();
-      stored_proxies
-        .remove(proxy_id)
-        .ok_or_else(|| format!("Proxy with ID '{proxy_id}' not found"))?
-    };
-
-    if let Err(e) = self.delete_proxy_file(proxy_id) {
-      log::error!("Proxy file delete failed proxy={proxy_id} err=\"{e}\"");
-    }
+    let removed = self.drop_stored_proxy(proxy_id)?;
     if let Some(generator_id) = removed.generator_id {
       crate::proxy_generator::release_later(removed.id, generator_id);
     }
@@ -1634,22 +1727,8 @@ impl ProxyManager {
     // If sync was enabled, also delete from S3
     if was_sync_enabled {
       crate::team_activity::record("proxy.delete", proxy_id, None, None);
-      let proxy_id_owned = proxy_id.to_string();
-      let app_handle_clone = app_handle.clone();
-      tauri::async_runtime::spawn(async move {
-        match crate::sync::SyncEngine::create_from_settings(&app_handle_clone).await {
-          Ok(engine) => {
-            if let Err(e) = engine.delete_proxy(&proxy_id_owned).await {
-              log::warn!("Proxy sync delete failed proxy={proxy_id_owned} err=\"{e}\"");
-            } else {
-              log::info!("Proxy deleted from sync proxy={proxy_id_owned}");
-            }
-          }
-          Err(e) => {
-            log::debug!("Sync not configured, remote delete skipped err=\"{e}\"");
-          }
-        }
-      });
+      let edited_at = removed.updated_at;
+      crate::sync::owed_deletes::delete_remote(app_handle, "proxies", proxy_id, edited_at);
     }
 
     // Emit event for reactive UI updates
@@ -1770,7 +1849,8 @@ impl ProxyManager {
   ///
   /// `httpstls` becomes `https://` because reqwest has no such scheme; both
   /// spellings mean TLS to the proxy followed by CONNECT, so the probe still
-  /// crosses the same encrypted hop the browser will.
+  /// crosses the same encrypted hop the browser will. `https` becomes
+  /// `http://`, the plaintext hop the browser takes to it.
   pub fn build_probe_proxy_url(proxy_settings: &ProxySettings) -> String {
     let url = Self::build_proxy_url(proxy_settings);
     if proxy_settings.proxy_type.eq_ignore_ascii_case("socks5") {
@@ -2061,270 +2141,12 @@ impl ProxyManager {
       .join("\n")
   }
 
-  // Parse TXT content with auto-detection of formats
+  // Parse TXT content with auto-detection of formats (`proxy_text.rs`)
   pub fn parse_txt_proxies(content: &str) -> Vec<ProxyParseResult> {
-    content
-      .lines()
-      .filter(|line| !line.trim().is_empty() && !line.trim().starts_with('#'))
-      .map(|line| Self::reject_invalid_host(Self::parse_single_proxy_line(line.trim())))
+    crate::proxy_text::parse_numbered(content)
+      .into_iter()
+      .map(|(_, result)| result)
       .collect()
-  }
-
-  /// A parsed line whose host could not be stored (`:80`) is an invalid line.
-  fn reject_invalid_host(result: ProxyParseResult) -> ProxyParseResult {
-    match result {
-      ProxyParseResult::Parsed(parsed)
-        if !crate::xray::is_xray_proxy_type(&parsed.proxy_type)
-          && normalize_proxy_host(&parsed.host).is_none() =>
-      {
-        ProxyParseResult::Invalid {
-          line: parsed.original_line,
-          reason: "Invalid host".to_string(),
-        }
-      }
-      other => other,
-    }
-  }
-
-  // Parse a single proxy line with format auto-detection
-  fn parse_single_proxy_line(line: &str) -> ProxyParseResult {
-    // Format 1: protocol://username:password@host:port (full URL)
-    if let Some(result) = Self::try_parse_url_format(line) {
-      return result;
-    }
-
-    // Try colon-separated formats
-    let parts = split_proxy_fields(line);
-
-    match parts.len() {
-      // host:port (no auth)
-      2 => {
-        if let Ok(port) = parts[1].parse::<u16>() {
-          return ProxyParseResult::Parsed(ParsedProxyLine {
-            proxy_type: "http".to_string(),
-            host: parts[0].to_string(),
-            port,
-            username: None,
-            password: None,
-            vless_uri: None,
-            original_line: line.to_string(),
-          });
-        }
-        ProxyParseResult::Invalid {
-          line: line.to_string(),
-          reason: "Invalid port number".to_string(),
-        }
-      }
-      // Could be: host:port:user or user:pass@host (with @ in the middle)
-      3 => {
-        // Try username:password@host:port first
-        if let Some(result) = Self::try_parse_user_pass_at_host_port(line) {
-          return result;
-        }
-        ProxyParseResult::Invalid {
-          line: line.to_string(),
-          reason: "Could not determine format with 3 parts".to_string(),
-        }
-      }
-      // 4 parts: could be host:port:user:pass OR user:pass:host:port
-      4 => Self::parse_colon_separated_quad(&parts, "http", line),
-      // username:password@[IPv6]:port
-      _ => {
-        Self::try_parse_user_pass_at_host_port(line).unwrap_or_else(|| ProxyParseResult::Invalid {
-          line: line.to_string(),
-          reason: format!("Unexpected format with {} parts", parts.len()),
-        })
-      }
-    }
-  }
-
-  // Resolve a four-part colon-separated body, which is either
-  // host:port:username:password or username:password:host:port. The port
-  // position tells the two apart; when both positions parse as a port the
-  // caller has to ask the user.
-  fn parse_colon_separated_quad(parts: &[&str], proxy_type: &str, line: &str) -> ProxyParseResult {
-    let port_at_1 = parts[1].parse::<u16>().ok();
-    let port_at_3 = parts[3].parse::<u16>().ok();
-
-    match (port_at_1, port_at_3) {
-      // host:port:user:pass
-      (Some(port), None) => ProxyParseResult::Parsed(ParsedProxyLine {
-        proxy_type: proxy_type.to_string(),
-        host: parts[0].to_string(),
-        port,
-        username: Some(parts[2].to_string()),
-        password: Some(parts[3].to_string()),
-        vless_uri: None,
-        original_line: line.to_string(),
-      }),
-      // user:pass:host:port
-      (None, Some(port)) => ProxyParseResult::Parsed(ParsedProxyLine {
-        proxy_type: proxy_type.to_string(),
-        host: parts[2].to_string(),
-        port,
-        username: Some(parts[0].to_string()),
-        password: Some(parts[1].to_string()),
-        vless_uri: None,
-        original_line: line.to_string(),
-      }),
-      // Both could be ports - ambiguous
-      (Some(_), Some(_)) => ProxyParseResult::Ambiguous {
-        line: line.to_string(),
-        possible_formats: vec![
-          "host:port:username:password".to_string(),
-          "username:password:host:port".to_string(),
-        ],
-      },
-      // Neither is a valid port
-      (None, None) => ProxyParseResult::Invalid {
-        line: line.to_string(),
-        reason: "No valid port number found".to_string(),
-      },
-    }
-  }
-
-  // Try to parse URL format: protocol://username:password@host:port
-  fn try_parse_url_format(line: &str) -> Option<ProxyParseResult> {
-    if crate::xray::XrayProtocol::from_share_link(line).is_some() {
-      return Some(match crate::xray::parse_share_link(line) {
-        Ok(parsed) => ProxyParseResult::Parsed(ParsedProxyLine {
-          proxy_type: parsed.config.protocol().proxy_type().to_string(),
-          host: parsed.config.address,
-          port: parsed.config.port,
-          username: None,
-          password: None,
-          vless_uri: Some(line.to_string()),
-          original_line: line.to_string(),
-        }),
-        Err(error) => ProxyParseResult::Invalid {
-          line: line.to_string(),
-          reason: error.to_string(),
-        },
-      });
-    }
-
-    // Check for protocol prefix using strip_prefix
-    let (protocol, rest) = if let Some(rest) = line.strip_prefix("httpstls://") {
-      // Must be tested before `http://`, which is not a prefix of it but reads
-      // as though it could be at a glance. Deliberately NOT folded into
-      // `https://`: provider lists routinely paste `https://user:pass@host:port`
-      // for a plaintext CONNECT endpoint, so mapping that to the TLS type would
-      // break real imports.
-      ("httpstls", rest)
-    } else if let Some(rest) = line.strip_prefix("http://") {
-      ("http", rest)
-    } else if let Some(rest) = line.strip_prefix("https://") {
-      ("https", rest)
-    } else if let Some(rest) = line.strip_prefix("socks4://") {
-      ("socks4", rest)
-    } else if let Some(rest) = line.strip_prefix("socks5://") {
-      ("socks5", rest)
-    } else if let Some(rest) = line.strip_prefix("socks://") {
-      ("socks5", rest) // Default socks to socks5
-    } else if let Some(rest) = line.strip_prefix("ss://") {
-      ("ss", rest)
-    } else if let Some(rest) = line.strip_prefix("ssh://") {
-      (crate::ssh_upstream::SCHEME, rest)
-    } else {
-      let rest = line.strip_prefix("shadowsocks://")?;
-      ("ss", rest)
-    };
-
-    // Check if there's auth (contains @)
-    if let Some(at_pos) = rest.rfind('@') {
-      let auth = &rest[..at_pos];
-      let host_port = &rest[at_pos + 1..];
-
-      // Parse auth (user:pass)
-      let (username, password) = if let Some(colon_pos) = auth.find(':') {
-        let user = urlencoding::decode(&auth[..colon_pos]).unwrap_or_default();
-        let pass = urlencoding::decode(&auth[colon_pos + 1..]).unwrap_or_default();
-        (Some(user.to_string()), Some(pass.to_string()))
-      } else {
-        (
-          Some(urlencoding::decode(auth).unwrap_or_default().to_string()),
-          None,
-        )
-      };
-
-      // Parse host:port
-      if let Some(colon_pos) = host_port.rfind(':') {
-        let host = &host_port[..colon_pos];
-        if let Ok(port) = host_port[colon_pos + 1..].parse::<u16>() {
-          return Some(ProxyParseResult::Parsed(ParsedProxyLine {
-            proxy_type: protocol.to_string(),
-            host: host.to_string(),
-            port,
-            username,
-            password,
-            vless_uri: None,
-            original_line: line.to_string(),
-          }));
-        }
-      }
-    } else {
-      // Vendors also hand out the colon-separated body behind a scheme, as in
-      // socks5://host:port:user:pass, so try that before plain host:port.
-      let parts = split_proxy_fields(rest);
-      if parts.len() == 4 && parts.iter().all(|part| !part.is_empty()) {
-        return Some(Self::parse_colon_separated_quad(&parts, protocol, line));
-      }
-
-      // No auth, just host:port
-      if let Some(colon_pos) = rest.rfind(':') {
-        let host = &rest[..colon_pos];
-        if let Ok(port) = rest[colon_pos + 1..].parse::<u16>() {
-          return Some(ProxyParseResult::Parsed(ParsedProxyLine {
-            proxy_type: protocol.to_string(),
-            host: host.to_string(),
-            port,
-            username: None,
-            password: None,
-            vless_uri: None,
-            original_line: line.to_string(),
-          }));
-        }
-      }
-    }
-
-    Some(ProxyParseResult::Invalid {
-      line: line.to_string(),
-      reason: "Invalid URL format".to_string(),
-    })
-  }
-
-  // Try to parse: username:password@host:port format (no protocol)
-  fn try_parse_user_pass_at_host_port(line: &str) -> Option<ProxyParseResult> {
-    if let Some(at_pos) = line.rfind('@') {
-      let auth = &line[..at_pos];
-      let host_port = &line[at_pos + 1..];
-
-      // Parse auth
-      let (username, password) = {
-        let colon_pos = auth.find(':')?;
-        (
-          Some(auth[..colon_pos].to_string()),
-          Some(auth[colon_pos + 1..].to_string()),
-        )
-      };
-
-      // Parse host:port
-      if let Some(colon_pos) = host_port.rfind(':') {
-        let host = &host_port[..colon_pos];
-        if let Ok(port) = host_port[colon_pos + 1..].parse::<u16>() {
-          return Some(ProxyParseResult::Parsed(ParsedProxyLine {
-            proxy_type: "http".to_string(),
-            host: host.to_string(),
-            port,
-            username,
-            password,
-            vless_uri: None,
-            original_line: line.to_string(),
-          }));
-        }
-      }
-    }
-    None
   }
 
   // Import proxies from JSON content
@@ -2669,9 +2491,10 @@ impl ProxyManager {
     if !output.success() {
       let stderr = String::from_utf8_lossy(&output.stderr);
       let stdout = String::from_utf8_lossy(&output.stdout);
-      return Err(format!(
-        "Proxy start failed - stdout: {stdout}, stderr: {stderr}"
-      ));
+      return Err(
+        coded_sidecar_error(&stderr)
+          .unwrap_or_else(|| format!("Proxy start failed - stdout: {stdout}, stderr: {stderr}")),
+      );
     }
 
     let json_string =
@@ -2711,19 +2534,17 @@ impl ProxyManager {
     // Wait for the local proxy port to be ready to accept connections
     {
       use tokio::net::TcpStream;
-      use tokio::time::{sleep, Duration};
-      let mut ready = false;
-      for _ in 0..50 {
-        match TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, proxy_info.local_port)).await {
-          Ok(_stream) => {
-            ready = true;
-            break;
-          }
-          Err(_) => {
-            sleep(Duration::from_millis(100)).await;
-          }
+      let waiting_since = std::time::Instant::now();
+      let ready = loop {
+        let address = (std::net::Ipv4Addr::LOCALHOST, proxy_info.local_port);
+        if TcpStream::connect(address).await.is_ok() {
+          break true;
         }
-      }
+        if waiting_since.elapsed() >= LOCAL_PORT_READY_LIMIT {
+          break false;
+        }
+        tokio::time::sleep(crate::local_ports::READY_POLL_INTERVAL).await;
+      };
       if !ready {
         // The detached worker is already running with its config on disk, but
         // it was never registered in active_proxies — no cleanup pass could
@@ -3038,7 +2859,7 @@ impl ProxyManager {
   // Restore routes for live browsers before removing dead worker records.
   pub async fn cleanup_dead_proxies(
     &self,
-    _app_handle: tauri::AppHandle,
+    app_handle: tauri::AppHandle,
   ) -> Result<Vec<u32>, String> {
     let dead_pids: Vec<u32> = Vec::new();
     let mut changed = false;
@@ -3079,6 +2900,11 @@ impl ProxyManager {
           Err(error) => PROXY_RECOVERY.failed(&key, error),
         }
       }
+
+      crate::local_ports::release_ports_of_gone_browsers().await;
+      // Read again: a recovered worker is a new process.
+      let workers = crate::proxy_storage::list_proxy_configs();
+      changed |= self.adopt_running_sessions(&app_handle, &workers).await;
 
       let tracked_proxy_ids: std::collections::HashSet<String> = {
         let proxies = self.active_proxies.lock().unwrap();
@@ -3458,13 +3284,11 @@ struct RouteVerdict {
   failure: Option<String>,
 }
 
-/// Verdicts of recent pre-launch checks, by `kind:id`, so a bulk launch
-/// checks each distinct route once.
+/// Verdicts of recent launches, by `kind:id`.
 static ROUTE_VERDICTS: std::sync::LazyLock<Mutex<HashMap<String, RouteVerdict>>> =
   std::sync::LazyLock::new(Default::default);
 
-/// One lock per route: a second launch through the same route waits for the
-/// first check and takes its verdict.
+/// One lock per route: two launches through one route never probe it at once.
 static ROUTE_CHECK_LOCKS: std::sync::LazyLock<
   Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 > = std::sync::LazyLock::new(Default::default);
@@ -3479,48 +3303,77 @@ fn verdict_from_cached_check(result: &ProxyCheckResult, now: u64) -> Option<Opti
     .then(|| (!result.is_valid).then(|| "PROXY_NOT_WORKING".to_string()))
 }
 
-/// Whether the profile's proxy or VPN route answers, before a launch. Takes
-/// a recent result when there is one, else checks live. `None` when the route
-/// answered or cannot be judged from here: the launch decides those.
-pub async fn check_route_before_launch(
+/// The route of a profile: `vpn` or `proxy`, and its id.
+fn route_of<'a>(
+  proxy_id: Option<&'a str>,
+  vpn_id: Option<&'a str>,
+) -> Option<(&'static str, &'a str)> {
+  let vpn = vpn_id.filter(|id| !id.is_empty()).map(|id| ("vpn", id));
+  vpn.or_else(|| proxy_id.filter(|id| !id.is_empty()).map(|id| ("proxy", id)))
+}
+
+/// What the profile's route answered last, when that was recent and a
+/// failure. Uses no network: the launch asks the route itself.
+pub fn last_route_failure(
   proxy_id: Option<&str>,
   vpn_id: Option<&str>,
 ) -> Option<RouteUnreachable> {
-  check_route(proxy_id, vpn_id, false).await
+  let (kind, id) = route_of(proxy_id, vpn_id)?;
+  if kind == "proxy" && PROXY_MANAGER.is_cloud_or_derived(id) {
+    return None;
+  }
+  let now = now_secs();
+  let remembered = ROUTE_VERDICTS
+    .lock()
+    .ok()
+    .and_then(|verdicts| verdicts.get(&format!("{kind}:{id}")).cloned())
+    .filter(|verdict| is_fresh(verdict.checked_at, now))
+    .map(|verdict| verdict.failure);
+  let cached = || {
+    let check = (kind == "proxy").then(|| PROXY_MANAGER.get_cached_proxy_check(id))??;
+    verdict_from_cached_check(&check, now)
+  };
+  let code = remembered.or_else(cached)??;
+  Some(RouteUnreachable {
+    kind: kind.to_string(),
+    id: id.to_string(),
+    code,
+  })
 }
 
-/// The same check with both caches ignored: the route is asked now, within
-/// `ROUTE_CHECK_TIMEOUT`, even when a recent verdict or a stored proxy check
-/// says otherwise. The fresh answer is still written to the verdict cache, so
-/// the advisory check the UI runs afterwards agrees with it.
+/// The route has just carried a launch's own request.
+pub fn note_route_answered(proxy_id: Option<&str>, vpn_id: Option<&str>) {
+  if let Some((kind, id)) = route_of(proxy_id, vpn_id) {
+    remember_route_verdict(format!("{kind}:{id}"), None);
+  }
+}
+
+fn remember_route_verdict(key: String, failure: Option<String>) {
+  let now = now_secs();
+  if let Ok(mut verdicts) = ROUTE_VERDICTS.lock() {
+    verdicts.retain(|_, verdict| is_fresh(verdict.checked_at, now));
+    verdicts.insert(
+      key,
+      RouteVerdict {
+        checked_at: now,
+        failure,
+      },
+    );
+  }
+}
+
+/// Ask the profile's proxy or VPN route now, within `ROUTE_CHECK_TIMEOUT`,
+/// whatever a recent verdict or a stored proxy check says. The answer is
+/// remembered, so the checks the UI runs before a launch agree with it.
 ///
 /// A route that cannot be judged from here (cloud-derived, dynamic, a
 /// non-reqwest proxy type, Hysteria2, an unreadable VPN config) answers
-/// `None`, exactly as the cached check does: a launch is never blocked on
-/// something no probe can decide.
+/// `None`: a launch is never blocked on something no probe can decide.
 pub async fn check_route_now(
   proxy_id: Option<&str>,
   vpn_id: Option<&str>,
 ) -> Option<RouteUnreachable> {
-  check_route(proxy_id, vpn_id, true).await
-}
-
-/// The route check behind both public variants. `force` skips the caches; the
-/// per-route check lock is held either way, so two launches through one route
-/// never probe it twice at once.
-async fn check_route(
-  proxy_id: Option<&str>,
-  vpn_id: Option<&str>,
-  force: bool,
-) -> Option<RouteUnreachable> {
-  let (kind, id) = match (
-    vpn_id.filter(|id| !id.is_empty()),
-    proxy_id.filter(|id| !id.is_empty()),
-  ) {
-    (Some(vpn), _) => ("vpn", vpn),
-    (None, Some(proxy)) => ("proxy", proxy),
-    (None, None) => return None,
-  };
+  let (kind, id) = route_of(proxy_id, vpn_id)?;
   if kind == "proxy" && PROXY_MANAGER.is_cloud_or_derived(id) {
     return None;
   }
@@ -3531,55 +3384,19 @@ async fn check_route(
     .ok()?;
   let _checking = lock.lock().await;
 
-  let now = now_secs();
-  // Both caches are advisory: a forced check asks the route instead.
-  let shortcut = if force {
-    None
+  let started = std::time::Instant::now();
+  let failure = if kind == "vpn" {
+    probe_vpn_route(id).await
   } else {
-    let remembered = || {
-      ROUTE_VERDICTS
-        .lock()
-        .ok()
-        .and_then(|verdicts| verdicts.get(&key).cloned())
-        .filter(|verdict| is_fresh(verdict.checked_at, now))
-        .map(|verdict| verdict.failure)
-    };
-    let cached = || {
-      (kind == "proxy")
-        .then(|| PROXY_MANAGER.get_cached_proxy_check(id))
-        .flatten()
-        .and_then(|result| verdict_from_cached_check(&result, now))
-    };
-    remembered().or_else(cached)
+    probe_proxy_route(id).await
   };
-  let failure = match shortcut {
-    Some(failure) => failure,
-    None => {
-      let started = std::time::Instant::now();
-      let failure = if kind == "vpn" {
-        probe_vpn_route(id).await
-      } else {
-        probe_proxy_route(id).await
-      };
-      log::info!(
-        "Route checked before launch {kind}={id} ok={} code={} force={force} elapsed_ms={}",
-        failure.is_none(),
-        failure.as_deref().unwrap_or("none"),
-        started.elapsed().as_millis()
-      );
-      if let Ok(mut verdicts) = ROUTE_VERDICTS.lock() {
-        verdicts.retain(|_, verdict| is_fresh(verdict.checked_at, now));
-        verdicts.insert(
-          key,
-          RouteVerdict {
-            checked_at: now,
-            failure: failure.clone(),
-          },
-        );
-      }
-      failure
-    }
-  };
+  log::info!(
+    "Route checked before launch {kind}={id} ok={} code={} elapsed_ms={}",
+    failure.is_none(),
+    failure.as_deref().unwrap_or("none"),
+    started.elapsed().as_millis()
+  );
+  remember_route_verdict(key, failure.clone());
   failure.map(|code| RouteUnreachable {
     kind: kind.to_string(),
     id: id.to_string(),
@@ -3941,6 +3758,7 @@ impl ProxyManager {
     if !crate::proxy_reconnect::start_is_current(profile_id, generation) {
       return Restart::Abandon("profile_restarted");
     }
+    crate::local_ports::let_go(session.local_port).await;
     let started = self
       .start_proxy_locked(
         app_handle.clone(),
@@ -3958,13 +3776,18 @@ impl ProxyManager {
       .await;
     let local = match started {
       Ok(local) => local,
-      Err(e) => return Restart::Retry(e),
+      Err(e) => {
+        crate::local_ports::hold(session.local_port).await;
+        return Restart::Retry(e);
+      }
     };
     // The browser points at its own port, and the worker must know the
     // browser it serves or its supervisor ends it as unclaimed.
     let claimed = local.port == session.local_port
       && self.set_browser_pid_for_profile(profile_id, session.browser_pid);
     if claimed {
+      crate::local_ports::release_claim(session.local_port);
+      crate::proxy_reconnect::persist_launch_exit(session.local_port);
       return Restart::Started;
     }
     log::warn!(
@@ -3975,6 +3798,7 @@ impl ProxyManager {
     let _ = self
       .stop_proxy_inner(app_handle, session.browser_pid, WorkerStopReason::RouteDown)
       .await;
+    crate::local_ports::hold(session.local_port).await;
     Restart::Abandon("takeover_failed")
   }
 
@@ -4025,12 +3849,16 @@ impl ProxyManager {
         return;
       }
       let session = PROXY_MANAGER.session_of_worker(&proxy_id);
+      let cut_port = crate::local_ports::claim_cut_session(&proxy_id);
       match PROXY_MANAGER
         .stop_profile_worker(app_handle.clone(), &profile_id, WorkerStopReason::RouteDown)
         .await
       {
         Ok(()) => {
           log::warn!("Route down, session cut profile={profile_id} code={code}");
+          if let Some(port) = cut_port {
+            crate::local_ports::hold(port).await;
+          }
           if let Some(session) = session {
             crate::proxy_reconnect::begin(app_handle, &profile_id, session);
           }
@@ -4279,8 +4107,9 @@ mod route_check_tests {
 
   #[tokio::test]
   async fn a_profile_with_no_route_is_never_checked() {
-    assert_eq!(check_route_before_launch(None, None).await, None);
-    assert_eq!(check_route_before_launch(Some(""), Some("")).await, None);
+    assert_eq!(check_route_now(None, None).await, None);
+    assert_eq!(check_route_now(Some(""), Some("")).await, None);
+    assert_eq!(last_route_failure(Some(""), Some("")), None);
   }
 
   fn stored_proxy(id: &str, proxy_type: &str, host: &str, port: u16) -> StoredProxy {
@@ -4311,6 +4140,7 @@ mod route_check_tests {
       expires_at: None,
       note: None,
       generator_id: None,
+      extra: Default::default(),
     }
   }
 
@@ -4340,14 +4170,11 @@ mod route_check_tests {
       },
     );
 
-    let advisory = check_route_before_launch(Some(&id), None).await;
+    let advisory = last_route_failure(Some(&id), None);
     let live = check_route_now(Some(&id), None).await;
-
-    let remembered = ROUTE_VERDICTS
-      .lock()
-      .unwrap()
-      .get(&key)
-      .map(|verdict| verdict.failure.clone());
+    let remembered = last_route_failure(Some(&id), None).map(|failure| failure.code);
+    note_route_answered(Some(&id), None);
+    let after_a_launch = last_route_failure(Some(&id), None);
     PROXY_MANAGER.stored_proxies.lock().unwrap().remove(&id);
     ROUTE_VERDICTS.lock().unwrap().remove(&key);
 
@@ -4357,9 +4184,13 @@ mod route_check_tests {
     assert_eq!(live.id, id);
     assert_eq!(live.code, "PROXY_UPSTREAM_UNREACHABLE");
     assert_eq!(
-      remembered,
-      Some(Some("PROXY_UPSTREAM_UNREACHABLE".to_string())),
+      remembered.as_deref(),
+      Some("PROXY_UPSTREAM_UNREACHABLE"),
       "the live answer replaces the stale verdict"
+    );
+    assert_eq!(
+      after_a_launch, None,
+      "a launch the route carried replaces the failure"
     );
   }
 
@@ -5507,6 +5338,7 @@ mod tests {
       browser_pid: None,
       browser_pid_start_time: None,
       record_domains: true,
+      launch_exit: None,
     };
     let dead_config = ProxyConfig {
       id: dead_id.clone(),
@@ -5524,6 +5356,7 @@ mod tests {
       browser_pid: None,
       browser_pid_start_time: None,
       record_domains: true,
+      launch_exit: None,
     };
 
     save_proxy_config(&live_config).unwrap();
@@ -5569,6 +5402,7 @@ mod tests {
       browser_pid: None,
       browser_pid_start_time: None,
       record_domains: true,
+      launch_exit: None,
     };
 
     // Save
@@ -5864,8 +5698,8 @@ mod tests {
   }
 
   #[test]
-  fn probe_proxy_url_leaves_the_plaintext_types_alone() {
-    for proxy_type in ["http", "https", "socks4"] {
+  fn probe_proxy_url_asks_the_plaintext_types_in_plaintext() {
+    for (proxy_type, asked) in [("http", "http"), ("https", "http"), ("socks4", "socks4")] {
       let url = ProxyManager::build_probe_proxy_url(&ProxySettings {
         proxy_type: proxy_type.to_string(),
         host: "proxy.example.com".to_string(),
@@ -5874,7 +5708,7 @@ mod tests {
         password: None,
         vless_uri: None,
       });
-      assert_eq!(url, format!("{proxy_type}://proxy.example.com:8080"));
+      assert_eq!(url, format!("{asked}://proxy.example.com:8080"));
     }
   }
 
@@ -5966,9 +5800,9 @@ mod tests {
     let cases = [
       (
         "vless",
-        format!("vless://{id}@a.example.com:8080?type=ws&path=%2F"),
+        format!("vless://{id}@a.lan:8080?type=ws&path=%2F"),
         "vless",
-        "a.example.com",
+        "a.lan",
         8080,
       ),
       // The link decides: a VMess link saved under the VLESS type is VMess.
@@ -6262,6 +6096,7 @@ mod tests {
       expires_at: None,
       note: None,
       generator_id: None,
+      extra: Default::default(),
     };
 
     // Before migration
@@ -6371,6 +6206,71 @@ mod tests {
       .contains("PROXY_NOT_FOUND"));
   }
 
+  /// Runs `check` while nothing can be written to the proxies folder.
+  #[cfg(unix)]
+  fn with_a_read_only_proxies_folder(check: impl FnOnce()) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = crate::app_dirs::proxies_dir();
+    let allow = |mode| {
+      fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o500);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
+    allow(0o700);
+    if let Err(panic) = outcome {
+      std::panic::resume_unwind(panic);
+    }
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn a_proxy_that_did_not_reach_the_disk_is_an_error_and_not_in_the_list() {
+    let temp = tempfile::tempdir().unwrap();
+    let _data_guard = crate::app_dirs::set_test_data_dir(temp.path().to_path_buf());
+    let pm = ProxyManager::new();
+    let kept = expiry_test_proxy("kept");
+    pm.store_new_proxy(&kept).unwrap();
+
+    with_a_read_only_proxies_folder(|| {
+      let err = pm
+        .store_new_proxy(&expiry_test_proxy("unsaved"))
+        .unwrap_err();
+      assert!(err.contains("PROXY_SAVE_FAILED"), "{err}");
+      let err = pm
+        .set_expires_at(&kept.id, Some(1_900_000_000))
+        .unwrap_err();
+      assert!(err.contains("PROXY_SAVE_FAILED"), "{err}");
+      let err = pm.drop_stored_proxy(&kept.id).unwrap_err();
+      assert!(err.contains("PROXY_DELETE_FAILED"), "{err}");
+    });
+
+    // What the list shows is what a restart loads.
+    let shown = pm.get_stored_proxies();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, kept.id);
+    assert_eq!(shown[0].expires_at, None);
+    let reloaded = ProxyManager::new().get_stored_proxies();
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0].id, kept.id);
+    assert_eq!(reloaded[0].expires_at, None);
+  }
+
+  #[test]
+  fn a_damaged_proxy_file_is_kept_aside_when_the_list_loads() {
+    let temp = tempfile::tempdir().unwrap();
+    let _data_guard = crate::app_dirs::set_test_data_dir(temp.path().to_path_buf());
+    let folder = crate::app_dirs::proxies_dir();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("broken.json"), b"{\"id\": \"bro").unwrap();
+    assert!(ProxyManager::new().get_stored_proxies().is_empty());
+    let names: Vec<String> = fs::read_dir(&folder)
+      .unwrap()
+      .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+      .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(names[0].starts_with("broken.json.damaged-"), "{names:?}");
+  }
+
   #[test]
   fn a_cloud_proxy_expiry_is_refused() {
     let temp = tempfile::tempdir().unwrap();
@@ -6428,6 +6328,7 @@ mod tests {
       browser_pid: None,
       browser_pid_start_time: None,
       record_domains: true,
+      launch_exit: None,
     };
     save_proxy_config(&config).unwrap();
 

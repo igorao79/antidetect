@@ -2,7 +2,7 @@
 // save: types a login into the page's form like a person, submits it, accepts
 // Firefox's offer to save it and prints the logins the profile holds.
 // fill: opens the page and prints what the form was filled with.
-// The chrome-side reads need the parent process (`--remote-allow-system-access`).
+// The chrome-side reads need the parent process (`MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`).
 const [endpoint, url, mode] = process.argv.slice(2);
 let ws;
 for (const end = Date.now() + 30000; ; ) {

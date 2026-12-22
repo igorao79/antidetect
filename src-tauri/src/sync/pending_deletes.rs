@@ -22,6 +22,10 @@ pub struct PendingDelete {
   pub profile_id: String,
   /// Unix seconds. A cloud copy changed after this wins over the delete.
   pub deleted_at: u64,
+  /// The server that owes it: another one never had this profile. Unset in
+  /// records of earlier versions.
+  #[serde(default)]
+  pub server: Option<String>,
 }
 
 static FILE_LOCK: Mutex<()> = Mutex::new(());
@@ -74,19 +78,26 @@ fn write(entries: &[PendingDelete]) {
   }
 }
 
+/// What the server in use still owes.
 pub fn list() -> Vec<PendingDelete> {
+  let server = super::owed_deletes::server_in_use();
   let _guard = lock(&FILE_LOCK);
   read()
+    .into_iter()
+    .filter(|entry| entry.server.is_none() || entry.server == server)
+    .collect()
 }
 
 /// Owe the cloud a delete of `profile_id`, replacing an older record.
 pub fn record(profile_id: &str, deleted_at: u64) {
+  let server = super::owed_deletes::server_in_use();
   let _guard = lock(&FILE_LOCK);
   let mut entries = read();
   entries.retain(|entry| entry.profile_id != profile_id);
   entries.push(PendingDelete {
     profile_id: profile_id.to_string(),
     deleted_at,
+    server,
   });
   write(&entries);
 }
@@ -132,19 +143,11 @@ mod tests {
     record("a", 10);
     record("b", 20);
     record("a", 30);
-    assert_eq!(
-      list(),
-      vec![
-        PendingDelete {
-          profile_id: "b".to_string(),
-          deleted_at: 20
-        },
-        PendingDelete {
-          profile_id: "a".to_string(),
-          deleted_at: 30
-        },
-      ]
-    );
+    let owed: Vec<(String, u64)> = list()
+      .into_iter()
+      .map(|entry| (entry.profile_id, entry.deleted_at))
+      .collect();
+    assert_eq!(owed, [("b".to_string(), 20), ("a".to_string(), 30)]);
 
     forget("missing");
     forget("b");
@@ -152,6 +155,26 @@ mod tests {
     forget("a");
     assert!(list().is_empty());
     assert!(!file().exists(), "an empty record leaves no file behind");
+  }
+
+  #[test]
+  fn a_delete_waits_for_the_server_that_owes_it() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+
+    let entry = |id: &str, server: Option<&str>| PendingDelete {
+      profile_id: id.to_string(),
+      deleted_at: 1,
+      server: server.map(str::to_string),
+    };
+    write(&[
+      entry("of-another", Some("https://another.test")),
+      entry("of-an-earlier-version", None),
+    ]);
+    let owed: Vec<String> = list().into_iter().map(|e| e.profile_id).collect();
+    assert_eq!(owed, ["of-an-earlier-version"]);
+    forget("of-an-earlier-version");
+    assert_eq!(read().len(), 1, "the other server is still owed its delete");
   }
 
   #[tokio::test]

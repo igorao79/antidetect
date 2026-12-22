@@ -137,10 +137,10 @@ mod macos {
         if status != 0 {
           let error_msg = match status {
             -54 => format!(
-              "Failed to set as default browser for scheme '{scheme}'. The app is not properly registered as a browser. Please:\n1. Build and install the app properly\n2. Manually set Donut Browser as default in System Settings > General > Default web browser\n3. Make sure the app is in your Applications folder"
+              "Failed to set as default browser for scheme '{scheme}'. The app is not properly registered as a browser. Please:\n1. Build and install the app properly\n2. Manually set Owl as default in System Settings > General > Default web browser\n3. Make sure the app is in your Applications folder"
             ),
             _ => format!(
-              "Failed to set as default browser for scheme '{scheme}'. Status code: {status}. Please manually set Donut Browser as default in System Settings > General > Default web browser."
+              "Failed to set as default browser for scheme '{scheme}'. Status code: {status}. Please manually set Owl as default in System Settings > General > Default web browser."
             )
           };
           return Err(error_msg);
@@ -335,11 +335,11 @@ mod windows {
       .map_err(|e| format!("Failed to create ProgID key: {e}"))?;
 
     prog_id_key
-      .set_value("", &"Donut Browser Document")
+      .set_value("", &"Owl Document")
       .map_err(|e| format!("Failed to set ProgID default value: {e}"))?;
 
     prog_id_key
-      .set_value("FriendlyTypeName", &"Donut Browser Document")
+      .set_value("FriendlyTypeName", &"Owl Document")
       .map_err(|e| format!("Failed to set FriendlyTypeName: {e}"))?;
 
     // The shell reads this block to put a name and an icon beside the ProgId in
@@ -557,7 +557,7 @@ mod windows {
     let code = result.0 as isize;
     if code <= 32 {
       return Err(format!(
-        "Donut Browser is registered, but Windows Settings did not open (code {code}). Open Settings, then Apps, then Default apps, find Donut Browser and set it for HTTP and HTTPS."
+        "Owl is registered, but Windows Settings did not open (code {code}). Open Settings, then Apps, then Default apps, find Owl and set it for HTTP and HTTPS."
       ));
     }
 
@@ -906,7 +906,7 @@ mod linux {
         return if snap_default_browser("check")? == "yes" {
           Ok(())
         } else {
-          Err("xdg-settings did not make Donut Browser the default browser".to_string())
+          Err("xdg-settings did not make Owl the default browser".to_string())
         };
       }
       Some(LinuxSandbox::Flatpak) => return Err(flatpak_cannot_manage_default()),
@@ -920,7 +920,7 @@ mod linux {
 
     let Some(desktop_name) = installed_desktop_name(&application_dirs()) else {
       return Err(format!(
-        "Desktop file '{}' not found in standard locations. Please ensure the application is properly installed. You can manually set Donut Browser as the default browser in your system settings.",
+        "Desktop file '{}' not found in standard locations. Please ensure the application is properly installed. You can manually set Owl as the default browser in your system settings.",
         APP_DESKTOP_NAMES[0]
       ));
     };
@@ -961,7 +961,7 @@ mod linux {
       Ok(false) => {
         // This is the common case where commands succeed but verification fails
         Err(format!(
-          "The xdg-mime commands completed successfully, but Donut Browser is not yet set as the default. This is common on some Linux distributions. Please try one of these options:\n\n1. Restart your desktop session and try again\n2. Log out and log back in\n3. Manually set Donut Browser as the default in your system settings:\n   - GNOME: Settings > Default Applications > Web\n   - KDE: System Settings > Applications > Default Applications > Web Browser\n   - XFCE: Settings > Preferred Applications > Web Browser\n   - Or run: xdg-settings set default-web-browser {}\n\nThe changes may take effect automatically after a desktop restart.",
+          "The xdg-mime commands completed successfully, but Owl is not yet set as the default. This is common on some Linux distributions. Please try one of these options:\n\n1. Restart your desktop session and try again\n2. Log out and log back in\n3. Manually set Owl as the default in your system settings:\n   - GNOME: Settings > Default Applications > Web\n   - KDE: System Settings > Applications > Default Applications > Web Browser\n   - XFCE: Settings > Preferred Applications > Web Browser\n   - Or run: xdg-settings set default-web-browser {}\n\nThe changes may take effect automatically after a desktop restart.",
           desktop_name
         ))
       }
@@ -1040,7 +1040,7 @@ mod linux {
     let app_id =
       std::env::var("FLATPAK_ID").unwrap_or_else(|_| "com.donutbrowser.DonutBrowser".to_string());
     format!(
-      "A Flatpak app cannot change the default browser. Choose Donut Browser in your system settings (GNOME: Settings > Default Applications > Web; KDE: System Settings > Default Applications > Web Browser), or run this outside the sandbox: xdg-settings set default-web-browser {app_id}.desktop"
+      "A Flatpak app cannot change the default browser. Choose Owl in your system settings (GNOME: Settings > Default Applications > Web; KDE: System Settings > Default Applications > Web Browser), or run this outside the sandbox: xdg-settings set default-web-browser {app_id}.desktop"
     )
   }
 

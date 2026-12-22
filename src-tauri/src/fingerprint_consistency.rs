@@ -322,10 +322,22 @@ fn cached_exit(key: &ExitCacheKey) -> Option<CachedExit> {
     .cloned()
 }
 
-/// The exit IP the launch gate last measured for this profile's route, while
-/// it is still fresh (fork: Camoufox's launch places the profile by it).
-/// Cache-only, so a miss is "unknown", not "direct".
+/// Whether the profile's exit was measured at `since` or later, so its route
+/// is known to be alive (fork).
+pub fn exit_measured_since(profile: &BrowserProfile, since: u64) -> bool {
+  exit_cache_key(profile)
+    .and_then(|key| cached_exit(&key))
+    .is_some_and(|exit| exit.fetched_at >= since)
+}
+
+/// The exit IP this launch has just measured, else the one the launch gate
+/// last measured for this profile's route, while it is still fresh (fork:
+/// Camoufox's launch places the profile by it). Cache-only, so a miss is
+/// "unknown", not "direct".
 pub fn cached_exit_ip(profile: &BrowserProfile) -> Option<String> {
+  if let Some(ip) = crate::browser_runner::launch_route::take_measured_exit(&profile.id) {
+    return Some(ip);
+  }
   let key = exit_cache_key(profile)?;
   cached_exit(&key).and_then(|cached| cached.ip)
 }

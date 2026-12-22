@@ -20,10 +20,11 @@
 //! unfiltered, unmetered side channel around the TCP filter.
 
 use crate::bypass_rules::BypassMatcher;
+use crate::local_destinations::names_own_computer;
 use crate::profile_dns::ProfileResolver;
 use crate::proxy_server::{
   connect_to_target_via_upstream, redacted_upstream, tunnel_streams, upstream_endpoint,
-  BlocklistMatcher,
+  upstream_userpass, BlocklistMatcher,
 };
 use crate::traffic_stats::{get_traffic_tracker, LiveTrafficTracker};
 use async_socks5::{AddrKind, Auth, SocksDatagram};
@@ -48,6 +49,41 @@ const CMD_UDP_ASSOCIATE: u8 = 0x03;
 
 // Max UDP datagram payload; sized for a full 64 KiB datagram plus header slack.
 const UDP_BUF: usize = 65_536;
+
+/// Failed receives in a row on a UDP relay socket. One failure is usually an
+/// ICMP answer to one datagram, and the next read works. Past a few in a row
+/// the relay waits before it reads again, so a socket that only fails cannot
+/// keep a core busy.
+#[derive(Default)]
+struct RecvFailures(u32);
+
+impl RecvFailures {
+  const BEFORE_PAUSE: u32 = 8;
+  const PAUSE: Duration = Duration::from_millis(20);
+
+  fn succeeded(&mut self) {
+    self.0 = 0;
+  }
+
+  async fn failed(&mut self) {
+    self.0 = self.0.saturating_add(1);
+    if self.0 > Self::BEFORE_PAUSE {
+      tokio::time::sleep(Self::PAUSE).await;
+    }
+  }
+}
+
+/// The browser's end of one association: the first address that sends. Any
+/// other program on this computer can reach the relay socket too, and must
+/// neither send through the profile's route nor be given its replies.
+#[derive(Default)]
+struct RelayClient(Option<SocketAddr>);
+
+impl RelayClient {
+  fn accepts(&mut self, sender: SocketAddr) -> bool {
+    *self.0.get_or_insert(sender) == sender
+  }
+}
 
 // How often per-domain UDP byte totals are pushed into the traffic tracker.
 // Datagram relay is a per-packet path, so totals accumulate locally and flush
@@ -397,6 +433,12 @@ async fn handle_connect(
     return;
   }
 
+  if crate::local_destinations::refused(&host, upstream_url.as_deref(), &bypass_matcher) {
+    log::debug!("SOCKS5 CONNECT to the computer itself refused");
+    let _ = send_reply(&mut stream, REP_NOT_ALLOWED, unspecified()).await;
+    return;
+  }
+
   if let Some(tracker) = get_traffic_tracker() {
     tracker.record_request(&host, 0, 0);
   }
@@ -423,6 +465,10 @@ async fn handle_connect(
     Err(e) if crate::profile_dns::is_missing_name(e.as_ref()) => {
       log::debug!("SOCKS5 CONNECT to a name the profile DNS server does not know host={host}");
       Err(REP_HOST_UNREACHABLE)
+    }
+    Err(e) if crate::local_destinations::is_refusal(e.as_ref()) => {
+      log::debug!("SOCKS5 CONNECT to a name of the computer itself refused");
+      Err(REP_NOT_ALLOWED)
     }
     Err(e) => {
       crate::proxy_server::warn_upstream_failure(
@@ -564,14 +610,8 @@ async fn associate_upstream(
 ) -> Result<SocksDatagram<TcpStream>, Box<dyn std::error::Error + Send + Sync>> {
   let upstream = Url::parse(upstream_url)?;
   let (host, port) = upstream_endpoint(&upstream, 1080);
-  let auth = if !upstream.username().is_empty() {
-    Some(Auth {
-      username: upstream.username().to_string(),
-      password: upstream.password().unwrap_or("").to_string(),
-    })
-  } else {
-    None
-  };
+  let (username, password) = upstream_userpass(&upstream);
+  let auth = (!username.is_empty()).then_some(Auth { username, password });
 
   let proxy_stream = crate::dialer::connect_host(
     "upstream SOCKS5",
@@ -669,10 +709,11 @@ async fn run_udp_relay_direct(
   mut ctx: UdpRelayContext,
   resolver: Option<ProfileResolver>,
 ) {
-  let mut client_addr: Option<SocketAddr> = None;
+  let mut client = RelayClient::default();
   let mut from_client = vec![0u8; UDP_BUF];
   let mut from_target = vec![0u8; UDP_BUF];
   let mut ctrl_buf = [0u8; 256];
+  let mut failures = RecvFailures::default();
 
   loop {
     tokio::select! {
@@ -686,7 +727,9 @@ async fn run_udp_relay_direct(
       // Browser -> target.
       r = relay.recv_from(&mut from_client) => {
         let Ok((n, src)) = r else { break };
-        client_addr = Some(src);
+        if !client.accepts(src) {
+          continue;
+        }
         let Some(header) = parse_udp_header(&from_client[..n]) else { continue };
         if header.frag != 0 {
           continue; // fragmentation unsupported
@@ -714,8 +757,12 @@ async fn run_udp_relay_direct(
       }
       // Target -> browser.
       r = out.recv_from(&mut from_target) => {
-        let Ok((n, peer)) = r else { continue };
-        if let Some(client) = client_addr {
+        let Ok((n, peer)) = r else {
+          failures.failed().await;
+          continue;
+        };
+        failures.succeeded();
+        if let Some(client) = client.0 {
           let resp = build_udp_response(peer, &from_target[..n]);
           if relay.send_to(&resp, client).await.is_ok() {
             ctx.record_received(&peer.to_string(), &peer.ip().to_string(), n as u64);
@@ -736,10 +783,11 @@ async fn run_udp_relay_socks5(
   mut ctx: UdpRelayContext,
   resolver: Option<ProfileResolver>,
 ) {
-  let mut client_addr: Option<SocketAddr> = None;
+  let mut client = RelayClient::default();
   let mut from_client = vec![0u8; UDP_BUF];
   let mut from_upstream = vec![0u8; UDP_BUF];
   let mut ctrl_buf = [0u8; 256];
+  let mut failures = RecvFailures::default();
 
   loop {
     tokio::select! {
@@ -752,7 +800,9 @@ async fn run_udp_relay_socks5(
       // Browser -> upstream.
       r = relay.recv_from(&mut from_client) => {
         let Ok((n, src)) = r else { break };
-        client_addr = Some(src);
+        if !client.accepts(src) {
+          continue;
+        }
         let Some(header) = parse_udp_header(&from_client[..n]) else { continue };
         if header.frag != 0 {
           continue;
@@ -777,6 +827,10 @@ async fn run_udp_relay_socks5(
           }
           (dst, _) => dst,
         };
+        if names_own_computer(&host) || names_own_computer(&addrkind_host(&dst)) {
+          log::debug!("SOCKS5 UDP datagram to the computer itself dropped");
+          continue;
+        }
         let peer_key = addrkind_key(&dst);
         let payload = from_client[header.data_offset..n].to_vec();
         if datagram.send_to(&payload, dst).await.is_ok() {
@@ -785,8 +839,12 @@ async fn run_udp_relay_socks5(
       }
       // Upstream -> browser.
       r = datagram.recv_from(&mut from_upstream) => {
-        let Ok((n, peer)) = r else { continue };
-        if let Some(client) = client_addr {
+        let Ok((n, peer)) = r else {
+          failures.failed().await;
+          continue;
+        };
+        failures.succeeded();
+        if let Some(client) = client.0 {
           let resp = build_udp_response(addrkind_to_socketaddr(&peer), &from_upstream[..n]);
           if relay.send_to(&resp, client).await.is_ok() {
             // The upstream usually reports the peer by IP even when we
@@ -877,6 +935,10 @@ fn addrkind_to_socketaddr(addr: &AddrKind) -> SocketAddr {
     AddrKind::Domain(_, port) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), *port),
   }
 }
+
+#[cfg(test)]
+#[path = "socks5_local_relay_tests.rs"]
+mod relay_tests;
 
 #[cfg(test)]
 mod tests {

@@ -24,6 +24,8 @@ pub enum XrayError {
     field: &'static str,
     expected: &'static str,
   },
+  #[error("this protocol needs TLS or REALITY to a server on the internet")]
+  Unencrypted,
   #[error("failed to serialize Xray client configuration")]
   Serialization,
 }
@@ -63,6 +65,7 @@ impl XrayError {
       },
       Self::UnsupportedParameter(_) => "parameter",
       Self::DuplicateParameter(_) => "malformed",
+      Self::Unencrypted => "unencrypted",
       Self::InvalidUri | Self::Serialization => "malformed",
     }
   }

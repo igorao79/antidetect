@@ -102,6 +102,27 @@ async fn probe(port: u16) -> serde_json::Value {
 
 /// A running headless core and its DevTools port.
 async fn start(config: &FuryConfig, profile_path: &str, place: &ExitPlace) -> (u16, u32) {
+  // Nothing listens there: about:blank needs no network.
+  let urls = ["about:blank".to_string()];
+  start_with(
+    config,
+    profile_path,
+    place,
+    "socks5://127.0.0.1:9",
+    false,
+    &urls,
+  )
+  .await
+}
+
+async fn start_with(
+  config: &FuryConfig,
+  profile_path: &str,
+  place: &ExitPlace,
+  proxy_url: &str,
+  restore: bool,
+  urls: &[String],
+) -> (u16, u32) {
   let executable = executable().unwrap();
   let version = super::browser::core_version(&executable).expect("core version");
   let launch = launch_config(config, place, &version).expect("launch config");
@@ -116,10 +137,9 @@ async fn start(config: &FuryConfig, profile_path: &str, place: &ExitPlace) -> (u
     profile_id: "live-test",
     config: &launch.core,
     ui_locale: &launch.ui_locale,
-    // Nothing listens there: about:blank needs no network.
-    proxy_url: "socks5://127.0.0.1:9",
-    urls: &["about:blank".to_string()],
-    restore: false,
+    proxy_url,
+    urls,
+    restore,
     remote_debugging_port: port,
     headless: true,
     ephemeral: false,
@@ -234,6 +254,7 @@ async fn a_core_and_owl_read_the_cookies_each_other_wrote() {
     timezone: Some("Europe/Berlin".to_string()),
     locale: Some("de-DE".to_string()),
     coordinates: Some((52.52, 13.40)),
+    ip: Some("203.0.113.7".to_string()),
   };
 
   // Imported into a profile that never ran, the way Owl creates its store.
@@ -270,6 +291,7 @@ async fn a_profile_shows_its_own_machine_and_keeps_it_across_launches() {
     timezone: Some("Europe/Berlin".to_string()),
     locale: Some("de-DE".to_string()),
     coordinates: Some((52.52, 13.40)),
+    ip: Some("203.0.113.7".to_string()),
   };
   // One follows the exit's country, the other speaks this computer's language.
   let first = FuryConfig {
@@ -296,4 +318,157 @@ async fn a_profile_shows_its_own_machine_and_keeps_it_across_launches() {
   assert_eq!(a1["webdriver"], false);
   assert_eq!(a1, a2, "a profile is the same machine at every launch");
   assert_ne!(a1["canvas"], b["canvas"], "two profiles draw differently");
+}
+
+/// A SOCKS5 proxy that answers every connection as a web site whose page may be
+/// cached. Returns its port.
+async fn site_behind_a_proxy() -> u16 {
+  use tokio::io::{AsyncReadExt, AsyncWriteExt};
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let port = listener.local_addr().unwrap().port();
+  tokio::spawn(async move {
+    while let Ok((mut socket, _)) = listener.accept().await {
+      tokio::spawn(async move {
+        let mut bytes = [0; 4096];
+        let _ = socket.read(&mut bytes).await;
+        let _ = socket.write_all(&[5, 0]).await;
+        let _ = socket.read(&mut bytes).await;
+        let _ = socket.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+        let _ = socket.read(&mut bytes).await;
+        let body = format!("<!doctype html><title>p</title>{}", "cached ".repeat(400));
+        let answer = format!(
+          "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: max-age=86400\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+          body.len()
+        );
+        let _ = socket.write_all(answer.as_bytes()).await;
+      });
+    }
+  });
+  port
+}
+
+/// The addresses of the open tabs.
+async fn tabs(port: u16) -> Vec<String> {
+  let client = reqwest::Client::builder().no_proxy().build().unwrap();
+  let list = client
+    .get(format!("http://127.0.0.1:{port}/json/list"))
+    .send()
+    .await
+    .unwrap();
+  let targets: Vec<serde_json::Value> = list.json().await.unwrap();
+  targets
+    .iter()
+    .filter(|t| t["type"] == "page")
+    .map(|t| t["url"].as_str().unwrap_or_default().to_string())
+    .collect()
+}
+
+/// What Chromium's own network log says it looked up or connected to itself.
+fn went_out_directly(net_log: &std::path::Path) -> Vec<String> {
+  let text = std::fs::read_to_string(net_log).unwrap();
+  let log: serde_json::Value = serde_json::from_str(&text).unwrap();
+  let types = &log["constants"]["logEventTypes"];
+  let number = |name: &str| types[name].as_u64();
+  let connect = number("TCP_CONNECT_ATTEMPT").expect("a known event name");
+  let lookups: Vec<u64> = [
+    "DNS_TRANSACTION",
+    "HOST_RESOLVER_DNS_TASK",
+    "HOST_RESOLVER_SYSTEM_TASK",
+  ]
+  .into_iter()
+  .filter_map(number)
+  .collect();
+  assert!(!lookups.is_empty(), "no known lookup event");
+  log["events"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter(|event| {
+      let kind = event["type"].as_u64().unwrap();
+      let address = event["params"]["address"].as_str();
+      lookups.contains(&kind)
+        || (kind == connect && address.is_some_and(|a| !a.starts_with("127.0.0.1:")))
+    })
+    .map(|event| event["params"].to_string())
+    .collect()
+}
+
+const WEBRTC: &str = r#"(async () => {
+  const pc = new RTCPeerConnection({ iceServers: [
+    { urls: 'stun:stun.owl-live-test.invalid:3478' },
+    { urls: 'turn:turn.owl-live-test.invalid:3478', username: 'u', credential: 'p' },
+  ] });
+  pc.createDataChannel('x');
+  const seen = [];
+  pc.onicecandidate = (e) => e.candidate && seen.push(e.candidate.candidate);
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((r) => setTimeout(r, 6000));
+  return JSON.stringify(seen);
+})()"#;
+
+#[tokio::test]
+#[ignore = "needs a Fury core: set OWL_FURY_CORE"]
+async fn a_core_looks_nothing_up_itself_and_keeps_its_cache_and_session_in_the_profile() {
+  let config = FuryConfig::new_profile();
+  let place = ExitPlace {
+    timezone: Some("Europe/Berlin".to_string()),
+    ip: Some("203.0.113.7".to_string()),
+    ..Default::default()
+  };
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("profile").to_string_lossy().to_string();
+  let net_log = dir.path().join("net.json");
+  let proxy = format!("socks5://127.0.0.1:{}", site_behind_a_proxy().await);
+  let run = |restore: bool, urls: Vec<String>| {
+    let (config, path, place, proxy) = (&config, &path, &place, &proxy);
+    async move {
+      start_with(config, path, place, proxy, restore, &urls)
+        .await
+        .0
+    }
+  };
+
+  let log = format!("--log-net-log={}", net_log.display());
+  let port = run(false, vec![log, "http://shop.test/first".to_string()]).await;
+  let params = serde_json::json!({
+    "expression": WEBRTC, "returnByValue": true, "awaitPromise": true,
+  });
+  let answer = cdp(port, "Runtime.evaluate", params).await;
+  let candidates = answer["result"]["value"]
+    .as_str()
+    .unwrap_or_default()
+    .to_string();
+  println!("candidates {candidates}");
+  stop(port, &path).await;
+
+  assert_eq!(went_out_directly(&net_log), Vec::<String>::new());
+  let candidates: Vec<String> = serde_json::from_str(&candidates).unwrap();
+  assert!(candidates.iter().any(|c| c.contains("203.0.113.7")));
+  assert!(candidates.iter().any(|c| c.contains(".local ")));
+  assert!(candidates
+    .iter()
+    .all(|c| c.contains("203.0.113.7") || c.contains(".local ")));
+  let cache = std::path::Path::new(&path).join("Default/Cache/Cache_Data");
+  assert!(std::fs::read_dir(&cache).is_ok_and(|mut files| files.next().is_some()));
+
+  let port = run(true, vec!["http://shop.test/link".to_string()]).await;
+  page_socket(port).await;
+  tokio::time::sleep(Duration::from_secs(3)).await;
+  let joined = tabs(port).await;
+  stop(port, &path).await;
+  println!("restored with a link {joined:?}");
+  for page in ["/first", "/link"] {
+    assert!(joined.iter().any(|url| url.ends_with(page)), "{joined:?}");
+  }
+
+  let port = run(false, vec!["about:blank".to_string()]).await;
+  page_socket(port).await;
+  tokio::time::sleep(Duration::from_secs(3)).await;
+  let blank = tabs(port).await;
+  stop(port, &path).await;
+  println!("without restoring {blank:?}");
+  assert!(
+    !blank.iter().any(|url| url.contains("shop.test")),
+    "{blank:?}"
+  );
 }

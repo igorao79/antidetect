@@ -361,7 +361,13 @@ fn hooked_resources_digest(bundle: &Path) -> String {
   let mut hasher = Sha256::new();
   for relative in HOOKED_RESOURCES {
     hasher.update(relative.as_bytes());
-    match std::fs::read(resources.join(relative)) {
+    // Newer builds call it camoucat.cfg.
+    let path = if *relative == "camoufox.cfg" {
+      crate::api_client::camoufox::config_file(&resources)
+    } else {
+      resources.join(relative)
+    };
+    match std::fs::read(path) {
       Ok(bytes) => {
         hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(&bytes);

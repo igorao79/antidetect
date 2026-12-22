@@ -694,7 +694,11 @@ impl ProfileImporter {
     let mut archive = zip::ZipArchive::new(io::BufReader::new(file))
       .map_err(|e| format!("Failed to read ZIP archive {}: {}", zip_path.display(), e))?;
 
+    let archive_bytes = fs::metadata(zip_path).map_err(|e| e.to_string())?.len();
+    let mut budget = crate::unpack_budget::UnpackBudget::for_archive(archive_bytes);
+
     for i in 0..archive.len() {
+      budget.entry().map_err(|e| e.to_string())?;
       let mut entry = archive
         .by_index(i)
         .map_err(|e| format!("Failed to read ZIP entry at index {i}: {e}"))?;
@@ -716,7 +720,8 @@ impl ProfileImporter {
         }
         let mut outfile = File::create(&outpath)
           .map_err(|e| format!("Failed to create file {}: {}", outpath.display(), e))?;
-        io::copy(&mut entry, &mut outfile)
+        budget
+          .copy(&mut entry, &mut outfile)
           .map_err(|e| format!("Failed to extract file {}: {}", outpath.display(), e))?;
       }
     }
@@ -1117,6 +1122,7 @@ impl ProfileImporter {
           bulk_locked: false,
           created_at: None,
           updated_at: None,
+          extra: Default::default(),
         };
 
         match self
@@ -1208,6 +1214,7 @@ impl ProfileImporter {
           .unwrap_or(0),
       ),
       updated_at: Some(crate::proxy_manager::now_secs()),
+      extra: Default::default(),
     };
 
     self.profile_manager.save_profile(&profile)?;

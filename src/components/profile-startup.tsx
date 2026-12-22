@@ -47,12 +47,14 @@ export function ProfileStartup({
 }) {
   const { t } = useTranslation();
   const [mode, setMode] = useState(
+    // Without a stored choice the launch reopens the session, also when start
+    // pages are left from before the choice existed (`startup.rs`).
     profile.startup_mode ??
-      (profile.start_urls?.length
-        ? "pages"
-        : profile.ephemeral
-          ? "blank"
-          : "session"),
+      (!profile.ephemeral
+        ? "session"
+        : profile.start_urls?.length
+          ? "pages"
+          : "blank"),
   );
   const [text, setText] = useState((profile.start_urls ?? []).join("\n"));
   const [busy, setBusy] = useState(false);

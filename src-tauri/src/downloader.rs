@@ -246,32 +246,9 @@ impl Downloader {
     download_info: &DownloadInfo,
   ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     match browser_type {
-      BrowserType::Camoufox => {
-        // For Camoufox, verify the asset exists and find the correct download URL
-        let releases = self
-          .api_client
-          .fetch_camoufox_releases_with_caching(true)
-          .await?;
-
-        // Never substitute another release: it would be installed under the
-        // requested version's directory and registered with the wrong label.
-        let release = releases
-          .iter()
-          .find(|r| r.tag_name == version)
-          .ok_or(format!("Camoufox version {version} is not available"))?;
-
-        // Get platform and architecture info
-        let (os, arch) = Self::get_platform_info();
-
-        // Find the appropriate asset
-        let asset_url = self
-          .find_camoufox_asset(&release.assets, &os, &arch)
-          .ok_or(format!(
-            "No compatible asset found for Camoufox version {version} on {os}/{arch}"
-          ))?;
-
-        Ok(asset_url)
-      }
+      BrowserType::Camoufox => crate::api_client::ApiClient::camoufox_archive(version)
+        .map(|archive| archive.url)
+        .ok_or_else(|| format!("Camoufox {version} is not the build this Owl offers").into()),
       BrowserType::Fury => crate::api_client::ApiClient::fury_archive(version)
         .map(|archive| archive.url)
         .ok_or_else(|| format!("Fury {version} has no core for this platform").into()),
@@ -321,53 +298,6 @@ impl Downloader {
   /// Get platform and architecture information
   fn get_platform_info() -> (String, String) {
     crate::browser_version_manager::host_platform()
-  }
-
-  /// Find the appropriate Camoufox asset for the current platform and architecture
-  fn find_camoufox_asset(
-    &self,
-    assets: &[crate::browser::GithubAsset],
-    os: &str,
-    arch: &str,
-  ) -> Option<String> {
-    // Camoufox asset naming pattern: camoufox-{version}-beta.{number}-{os}.{arch}.zip
-    // Example: camoufox-135.0.1-beta.24-lin.x86_64.zip
-    let (os_name, arch_name) = match (os, arch) {
-      ("windows", "x64") => ("win", "x86_64"),
-      ("windows", "arm64") => ("win", "arm64"),
-      ("linux", "x64") => ("lin", "x86_64"),
-      ("linux", "arm64") => ("lin", "arm64"),
-      ("macos", "x64") => ("mac", "x86_64"),
-      ("macos", "arm64") => ("mac", "arm64"),
-      _ => return None,
-    };
-
-    // Use ends_with for precise matching to avoid false positives
-    // The separator before OS is a dash: -lin.x86_64.zip, -mac.arm64.zip, etc.
-    let pattern = format!("-{os_name}.{arch_name}.zip");
-    let asset = assets.iter().find(|asset| {
-      let name = asset.name.to_lowercase();
-      name.starts_with("camoufox-") && name.ends_with(&pattern)
-    });
-
-    if let Some(asset) = asset {
-      log::info!(
-        "Selected Camoufox asset for {}/{}: {}",
-        os,
-        arch,
-        asset.name
-      );
-      Some(asset.browser_download_url.clone())
-    } else {
-      log::warn!(
-        "No matching Camoufox asset found for {}/{} with pattern '{}'. Available assets: {:?}",
-        os,
-        arch,
-        pattern,
-        assets.iter().map(|a| &a.name).collect::<Vec<_>>()
-      );
-      None
-    }
   }
 
   /// Ensure version.json exists in the Camoufox installation directory.
@@ -433,21 +363,18 @@ impl Downloader {
     // Every browser asset is published with a `<asset>.sha256` sidecar. Fetch
     // it before the transfer starts: an asset nobody can verify costs one small
     // request to reject here, or a wasted gigabyte to reject later.
-    let expected_sha256 = if browser_type == BrowserType::Camoufox {
-      // Camoufox publishes no sidecar; GitHub's own asset digest serves instead.
-      self.camoufox_asset_digest(version, &download_url).await?
-    } else if browser_type == BrowserType::Fury {
-      // Pinned with the release: the digest GitHub reported for the core.
-      crate::api_client::ApiClient::fury_archive(version)
-        .map(|archive| archive.sha256.to_string())
-        .ok_or_else(|| -> Box<dyn std::error::Error + Send + Sync> {
+    let expected_sha256 = if crate::engine_version::is_pinned(browser_type.as_str()) {
+      // Pinned with the version: the digest GitHub reported for the archive.
+      pinned_sha256(&browser_type, version).ok_or_else(
+        || -> Box<dyn std::error::Error + Send + Sync> {
           serde_json::json!({
             "code": "BROWSER_CHECKSUM_UNAVAILABLE",
-            "params": { "browser": "Fury", "version": version }
+            "params": { "browser": browser_type.display_name(), "version": version }
           })
           .to_string()
           .into()
-        })?
+        },
+      )?
     } else {
       self
         .fetch_expected_archive_checksum(&download_url, browser_type.display_name(), version)
@@ -489,43 +416,6 @@ impl Downloader {
     .await?;
 
     Ok(file_path)
-  }
-
-  /// The SHA-256 GitHub reports for the Camoufox asset at `download_url`.
-  async fn camoufox_asset_digest(
-    &self,
-    version: &str,
-    download_url: &str,
-  ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let unavailable = || -> Box<dyn std::error::Error + Send + Sync> {
-      serde_json::json!({
-        "code": "BROWSER_CHECKSUM_UNAVAILABLE",
-        "params": { "browser": "Camoufox", "version": version }
-      })
-      .to_string()
-      .into()
-    };
-    let releases = self
-      .api_client
-      .fetch_camoufox_releases_with_caching(true)
-      .await
-      .map_err(|e| {
-        log::warn!("Could not read Camoufox releases for the checksum: {e}");
-        unavailable()
-      })?;
-    releases
-      .iter()
-      .filter(|release| release.tag_name == version)
-      .flat_map(|release| release.assets.iter())
-      .find(|asset| asset.browser_download_url == download_url)
-      .and_then(|asset| asset.digest.as_deref())
-      .and_then(|digest| digest.strip_prefix("sha256:"))
-      .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-      .map(str::to_string)
-      .ok_or_else(|| {
-        log::warn!("GitHub reports no SHA-256 digest for Camoufox {version}");
-        unavailable()
-      })
   }
 
   /// Fetch `<asset>.sha256` and return the digest it publishes for the asset.
@@ -605,8 +495,7 @@ impl Downloader {
     // the same partial file. `existing_size` is re-read from disk each pass so
     // the Range offset always matches the bytes already flushed.
     let max_send_retries = 5u32;
-    let max_stream_restarts = 5u32;
-    let mut stream_restarts = 0u32;
+    let mut restarts = StreamRestarts::default();
     let start_time = std::time::Instant::now();
 
     use futures_util::StreamExt;
@@ -876,15 +765,14 @@ impl Downloader {
           return Err("Download cancelled".into());
         }
       }
-      if stream_restarts >= max_stream_restarts {
+      let Some(restart) = restarts.resume_after(downloaded) else {
         // Keep the partial on disk so a later run (or app restart) can resume.
         return Err(err.into());
-      }
-      stream_restarts += 1;
-      let delay = 2u64.pow(stream_restarts.min(4));
+      };
+      let delay = 2u64.pow(restart.min(4));
       log::debug!(
-        "Download stream broke, resuming offset={} restart={stream_restarts}/{max_stream_restarts} retry_in_s={delay} err=\"{}\"",
-        std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0),
+        "Download stream broke, resuming offset={downloaded} restart={restart}/{} retry_in_s={delay} err=\"{}\"",
+        StreamRestarts::LIMIT,
         crate::log_redaction::text(&err.to_string())
       );
       tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
@@ -908,6 +796,9 @@ impl Downloader {
     let browser_type =
       BrowserType::from_str(&browser_str).map_err(|e| format!("Invalid browser type: {e}"))?;
     let browser = create_browser(browser_type.clone());
+    let binaries_dir = crate::app_dirs::binaries_dir();
+    let browser_dir = crate::engine_version::install_dir(&binaries_dir, &browser_str, &version)
+      .ok_or_else(|| crate::backend_error("ENGINE_VERSION_INVALID"))?;
 
     // For Wayfern, only the currently published version can be fetched.
     // Requesting any other not-yet-downloaded version is an error — silently
@@ -953,10 +844,6 @@ impl Downloader {
     // Cleared on drop, whatever exit path this function takes.
     let _in_flight = InFlightDownload(download_key.clone());
 
-    // Use injected registry instance
-
-    let binaries_dir = crate::app_dirs::binaries_dir();
-
     // Check if registry thinks it's downloaded, but also verify files actually exist
     if self.registry.is_browser_downloaded(&browser_str, &version) {
       let actually_exists = browser.is_version_downloaded(&version, &binaries_dir);
@@ -1000,11 +887,6 @@ impl Downloader {
       .version_service
       .get_download_info(&browser_str, &version)
       .map_err(|e| format!("Failed to get download info: {e}"))?;
-
-    // Create browser directory
-    let mut browser_dir = binaries_dir.clone();
-    browser_dir.push(&browser_str);
-    browser_dir.push(&version);
 
     std::fs::create_dir_all(&browser_dir)
       .map_err(|e| format!("Failed to create browser directory: {e}"))?;
@@ -1088,17 +970,7 @@ impl Downloader {
           let _ = self.registry.save();
 
           // Emit error stage so the UI shows a toast
-          let progress = DownloadProgress {
-            browser: browser_str.clone(),
-            version: version.clone(),
-            downloaded_bytes: 0,
-            total_bytes: None,
-            percentage: 0.0,
-            speed_bytes_per_sec: 0.0,
-            eta_seconds: None,
-            stage: "error".to_string(),
-            error: None,
-          };
+          let progress = DownloadProgress::failed(&browser_str, &version, Some(e.to_string()));
           let _ = events::emit("download-progress", &progress);
 
           return Err(format!("Failed to extract browser: {e}").into());
@@ -1127,7 +999,6 @@ impl Downloader {
     // Use the browser's own verification method
     if !browser.is_version_downloaded(&version, &binaries_dir) {
       // Provide detailed error information for debugging
-      let browser_dir = binaries_dir.join(&browser_str).join(&version);
       let mut error_details = format!(
         "Browser download completed but verification failed for {} {}. Expected directory: {}",
         browser_str,
@@ -1198,6 +1069,23 @@ impl Downloader {
       let _ = events::emit("download-progress", &progress);
 
       return Err(error_details.into());
+    }
+
+    // The archive is the pinned one, so a missing file means that the names Owl
+    // knows are not this build's. Better no engine than one without its hooks.
+    if !crate::engine_version::is_complete(&browser_str, &browser_dir) {
+      let failure = serde_json::json!({
+        "code": "ENGINE_INCOMPLETE",
+        "params": { "engine": browser_type.display_name(), "version": version }
+      })
+      .to_string();
+      let _ = self.registry.remove_browser(&browser_str, &version);
+      let _ = self.registry.save();
+      let _ = events::emit(
+        "download-progress",
+        DownloadProgress::failed(&browser_str, &version, Some(failure.clone())),
+      );
+      return Err(failure.into());
     }
 
     // Mark completion in registry - only now add to registry after verification
@@ -1341,6 +1229,43 @@ impl Downloader {
 
     Ok(version)
   }
+}
+
+/// Resumes of a download whose stream broke. A pass that got further than any
+/// before starts the count again, so a link that drops every few minutes
+/// still finishes a 2 GB archive; passes that get no further give up.
+#[derive(Default)]
+struct StreamRestarts {
+  furthest: u64,
+  since_progress: u32,
+}
+
+impl StreamRestarts {
+  const LIMIT: u32 = 5;
+
+  /// Count the break of a stream that had reached `reached` bytes. The number
+  /// of this resume, or `None` once passes without progress use up the limit.
+  fn resume_after(&mut self, reached: u64) -> Option<u32> {
+    if reached > self.furthest {
+      self.furthest = reached;
+      self.since_progress = 0;
+    }
+    if self.since_progress >= Self::LIMIT {
+      return None;
+    }
+    self.since_progress += 1;
+    Some(self.since_progress)
+  }
+}
+
+/// The SHA-256 written into Owl for the archive of a pinned engine.
+fn pinned_sha256(browser_type: &BrowserType, version: &str) -> Option<String> {
+  let sha256 = match browser_type {
+    BrowserType::Camoufox => ApiClient::camoufox_archive(version)?.sha256,
+    BrowserType::Fury => ApiClient::fury_archive(version)?.sha256,
+    BrowserType::Wayfern => return None,
+  };
+  Some(sha256.to_string())
 }
 
 /// Offset of a URL's query or fragment, or its length when it has neither.
@@ -1515,6 +1440,38 @@ mod tests {
   use tempfile::TempDir;
   use wiremock::matchers::{method, path};
   use wiremock::{Mock, MockServer, ResponseTemplate};
+
+  #[test]
+  fn a_download_resumes_while_each_break_gets_further() {
+    let mut restarts = StreamRestarts::default();
+    for pass in 1..=20u64 {
+      assert_eq!(restarts.resume_after(pass * 1_000), Some(1), "pass {pass}");
+    }
+    for restart in 2..=StreamRestarts::LIMIT {
+      assert_eq!(restarts.resume_after(20_000), Some(restart));
+    }
+    assert_eq!(restarts.resume_after(20_000), None);
+    assert_eq!(
+      restarts.resume_after(5_000),
+      None,
+      "a restart from zero is no progress"
+    );
+    assert_eq!(restarts.resume_after(20_001), Some(1));
+  }
+
+  #[test]
+  fn a_pinned_engine_is_checked_against_the_digest_in_the_app() {
+    if let Some(version) = ApiClient::camoufox_version() {
+      let pinned = pinned_sha256(&BrowserType::Camoufox, version);
+      assert_eq!(pinned.map(|sha| sha.len()), Some(64));
+    }
+    assert_eq!(
+      pinned_sha256(&BrowserType::Camoufox, "v159.0-beta.52"),
+      None,
+      "a build Owl does not pin has no digest, so it is not downloaded"
+    );
+    assert_eq!(pinned_sha256(&BrowserType::Wayfern, "155.0.1.2"), None);
+  }
 
   #[test]
   fn a_failed_event_carries_a_code_never_raw_text() {

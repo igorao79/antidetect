@@ -1,7 +1,7 @@
 """Saved logins: a persistent Camoufox profile offers to save a login and fills it next time.
 
 camoufox.cfg switches Firefox's password manager off; Owl turns it back on
-in a persistent profile's user.js (PASSWORD_PREFS in camoufox_manager.rs).
+in a persistent profile's user.js (PASSWORD_PREFS in camoufox/user_prefs.rs).
 This runs the Camoufox build the app downloaded directly, headless, in a
 throwaway profile, so no app is needed and no window opens: once with the
 build's own prefs (no offer expected) and once with Owl's.
@@ -44,7 +44,7 @@ def camoufox_binary():
 
 
 def owl_password_prefs():
-    source = open(os.path.join(ROOT, "src-tauri/src/camoufox_manager.rs"), encoding="utf-8").read()
+    source = open(os.path.join(ROOT, "src-tauri/src/camoufox/user_prefs.rs"), encoding="utf-8").read()
     block = re.search(r"const PASSWORD_PREFS[^=]*=\s*\[(.*?)\];", source, re.S).group(1)
     return re.findall(r'\("([^"]+)",\s*"([^"]+)"\)', block)
 
@@ -77,7 +77,7 @@ def run(binary, profile, url, mode):
     port = free_port()
     browser = subprocess.Popen(
         [binary, "-profile", profile, "--headless", "-no-remote",
-         f"--remote-debugging-port={port}", "--remote-allow-system-access", "about:blank"],
+         f"--remote-debugging-port={port}", "about:blank"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         env={**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"})
     try:

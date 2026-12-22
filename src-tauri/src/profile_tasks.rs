@@ -82,7 +82,11 @@ fn write_tasks(tasks: &[ProfileTask]) -> Result<(), String> {
     tasks: tasks.to_vec(),
   })
   .map_err(|e| crate::backend_error_with_detail("PROFILE_TASKS_SAVE_FAILED", e))?;
-  crate::camoufox::write_atomically(&file_path(), &text)
+  let path = file_path();
+  path
+    .parent()
+    .map_or(Ok(()), std::fs::create_dir_all)
+    .and_then(|()| crate::app_dirs::write_owner_only(&path, text.as_bytes()))
     .map_err(|e| crate::backend_error_with_detail("PROFILE_TASKS_SAVE_FAILED", e))
 }
 

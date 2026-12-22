@@ -1266,9 +1266,7 @@ pub async fn clear_agent_activity() -> Result<(), String> {
 #[tauri::command]
 pub async fn show_profile_window(profile_id: String) -> Result<(), String> {
   profile_exists(&profile_id)?;
-  crate::mcp_server::McpServer::instance()
-    .bring_profile_to_front(&profile_id)
-    .await
+  crate::profile_window::show(&profile_id).await
 }
 
 #[cfg(test)]

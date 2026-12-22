@@ -697,7 +697,7 @@ fn put_back(
       proxy.name = name.to_string();
       proxy.sync_enabled = false;
       proxy.last_sync = None;
-      proxy.updated_at = Some(now);
+      proxy.updated_at = Some(crate::proxy_manager::edit_stamp_at(now, proxy.updated_at));
       // An expired proxy was removed by the expiry sweep; a restore is the
       // person asking for it back, so it returns without that date instead of
       // being removed again at the next pass.
@@ -736,7 +736,7 @@ fn put_back(
       group.name = name.to_string();
       group.sync_enabled = false;
       group.last_sync = None;
-      group.updated_at = Some(now);
+      group.updated_at = Some(crate::proxy_manager::edit_stamp_at(now, group.updated_at));
       lock(&GROUP_MANAGER)
         .upsert_group_internal(&group)
         .map_err(|e| crate::wrap_backend_error(e, "Failed to save group"))?;
@@ -747,7 +747,7 @@ fn put_back(
       ext.name = name.to_string();
       ext.sync_enabled = false;
       ext.last_sync = None;
-      ext.updated_at = now;
+      ext.updated_at = crate::proxy_manager::edit_stamp_at(now, ext.updated_at);
       lock(&EXTENSION_MANAGER)
         .restore_from_trash(&ext, files, &entry.groups, now)
         .map_err(|e| crate::wrap_backend_error(e, "Failed to restore extension"))
@@ -762,7 +762,7 @@ fn put_back(
       group.name = name.to_string();
       group.sync_enabled = false;
       group.last_sync = None;
-      group.updated_at = now;
+      group.updated_at = crate::proxy_manager::edit_stamp_at(now, group.updated_at);
       manager
         .upsert_group_internal(&group)
         .map_err(|e| crate::wrap_backend_error(e, "Failed to save extension group"))?;
@@ -771,7 +771,7 @@ fn put_back(
     EntityKind::Template => {
       let mut template: ProfileTemplate = from_value(&entry.entity)?;
       template.name = name.to_string();
-      template.updated_at = now;
+      template.updated_at = crate::proxy_manager::edit_stamp_at(now, template.updated_at);
       if !crate::profile_templates::restore_from_trash(template)? {
         return Err(crate::backend_error("TRASH_RESTORE_CONFLICT"));
       }
@@ -888,42 +888,14 @@ fn cloud_delete_key(kind: EntityKind, id: &str) -> String {
 
 /// Delete the cloud copy the way a permanent delete does, keeping the task
 /// so a restore can wait for it.
-fn spawn_cloud_delete(app_handle: &tauri::AppHandle, kind: EntityKind, id: &str) {
-  let app_handle = app_handle.clone();
-  let id_owned = id.to_string();
-  let task = tauri::async_runtime::spawn(async move {
-    let engine = match crate::sync::SyncEngine::create_from_settings(&app_handle).await {
-      Ok(engine) => engine,
-      Err(e) => {
-        log::debug!(
-          "Remote delete skipped: sync not configured kind={} id={id_owned} err=\"{e}\"",
-          kind.key()
-        );
-        return;
-      }
-    };
-    let result = match kind {
-      EntityKind::Proxy => engine.delete_proxy(&id_owned).await,
-      EntityKind::Vpn => engine.delete_vpn(&id_owned).await,
-      EntityKind::Group => engine.delete_group(&id_owned).await,
-      EntityKind::Extension => engine.delete_extension(&id_owned).await,
-      EntityKind::ExtensionGroup => engine.delete_extension_group(&id_owned).await,
-      EntityKind::Template => {
-        engine
-          .delete_config(
-            crate::sync::config_entities::ConfigKind::Template,
-            &id_owned,
-          )
-          .await
-      }
-    };
-    if let Err(e) = result {
-      log::warn!(
-        "Remote delete failed kind={} id={id_owned} err=\"{e}\"",
-        kind.key()
-      );
-    }
-  });
+fn spawn_cloud_delete(
+  app_handle: &tauri::AppHandle,
+  kind: EntityKind,
+  id: &str,
+  edited_at: Option<u64>,
+) {
+  let folder = kind.cloud_folder();
+  let task = crate::sync::owed_deletes::delete_remote(app_handle, folder, id, edited_at);
   let mut running = lock(&CLOUD_DELETES);
   running.retain(|_, task| !task.inner().is_finished());
   running.insert(cloud_delete_key(kind, id), task);
@@ -939,6 +911,7 @@ async fn wait_for_cloud_delete(kind: EntityKind, id: &str) {
       );
     }
   }
+  crate::sync::owed_deletes::forget(kind.cloud_folder(), id);
 }
 
 async fn clear_tombstone(
@@ -1043,7 +1016,8 @@ async fn trash_batch(
           if let Some(scheduler) = crate::sync::get_global_scheduler() {
             scheduler.drop_pending_config_sync(kind.key(), &id).await;
           }
-          spawn_cloud_delete(app_handle, kind, &id);
+          let edited_at = entry.entity["updated_at"].as_u64();
+          spawn_cloud_delete(app_handle, kind, &id, edited_at);
         }
         Ok(entry.sync_enabled)
       }
@@ -1252,6 +1226,7 @@ mod tests {
       sync_enabled,
       last_sync: Some(NOW - 50),
       updated_at: Some(NOW - 100),
+      extra: Default::default(),
     };
     lock(&GROUP_MANAGER).upsert_group_internal(&group).unwrap();
     group
@@ -1296,6 +1271,7 @@ mod tests {
       source_kind: crate::extension_manager::SOURCE_KIND_ARCHIVE.to_string(),
       linked_path: None,
       web_store_id: None,
+      extra: Default::default(),
     };
     let manager = lock(&EXTENSION_MANAGER);
     manager.update_extension_internal(&ext).unwrap();
@@ -1341,6 +1317,7 @@ mod tests {
   fn a_proxy_comes_back_with_its_credentials_and_history() {
     let (_dir, _guard, trash) = data_root();
     let proxy = new_proxy("Residential");
+    let edited = proxy.updated_at.unwrap();
     let history = proxy_history_path(&proxy.id);
     fs::create_dir_all(history.parent().unwrap()).unwrap();
     fs::write(&history, b"[]").unwrap();
@@ -1354,7 +1331,8 @@ mod tests {
     restore_now(&trash, EntityKind::Proxy, &proxy.id, NOW + 1).unwrap();
     let back = stored_proxy(&proxy.id).unwrap();
     assert_eq!(back.proxy_settings.password.as_deref(), Some("pass"));
-    assert_eq!(back.updated_at, Some(NOW + 1));
+    // Made today, long after NOW: a restore is an edit newer than any before.
+    assert_eq!(back.updated_at, Some(edited + 1));
     assert!(PROXY_MANAGER.get_proxy_file_path(&proxy.id).is_file());
     assert_eq!(fs::read(&history).unwrap(), b"[]");
     PROXY_MANAGER.remove_from_memory(&proxy.id);
@@ -1390,11 +1368,8 @@ mod tests {
     assert_eq!(entry.groups, vec![group.id.clone()]);
     assert_eq!(entry.detail.as_deref(), Some("1.2.3"));
     assert!(lock(&EXTENSION_MANAGER).get_extension(&ext.id).is_err());
-    assert!(lock(&EXTENSION_MANAGER)
-      .get_group(&group.id)
-      .unwrap()
-      .extension_ids
-      .is_empty());
+    let left = lock(&EXTENSION_MANAGER).get_group(&group.id).unwrap();
+    assert!(left.extension_ids.is_empty());
     assert!(summaries(&trash, DAYS)[0].size_bytes > 7);
 
     let (_, _, rejoined) = restore_now(&trash, EntityKind::Extension, &ext.id, NOW + 9).unwrap();
@@ -1409,7 +1384,8 @@ mod tests {
     );
     let group = manager.get_group(&group.id).unwrap();
     assert_eq!(group.extension_ids, vec![ext.id.clone()]);
-    assert_eq!(group.updated_at, NOW + 9);
+    // Made today, long after NOW: a restore is an edit newer than any before.
+    assert_eq!(group.updated_at, left.updated_at + 1);
   }
 
   #[test]
@@ -1432,6 +1408,7 @@ mod tests {
       settings: Default::default(),
       position: 3,
       updated_at: NOW - 10,
+      extra: Default::default(),
     };
     assert!(crate::profile_templates::restore_from_trash(template.clone()).unwrap());
     trash_now(&trash, EntityKind::Template, &template.id, NOW, DAYS).unwrap();

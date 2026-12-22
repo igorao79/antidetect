@@ -67,6 +67,7 @@ export type BackendErrorCode =
   | "PROFILE_NOT_FOUND"
   | "PROFILE_OTHER_OS"
   | "PROFILE_NOT_PROTECTED"
+  | "PROFILE_NOT_SEALED"
   | "PROFILE_ALREADY_PROTECTED"
   | "PROFILE_RUNNING"
   | "SITE_STORAGE_NOT_FOUND"
@@ -101,6 +102,7 @@ export type BackendErrorCode =
   | "TOTP_LIMIT_REACHED"
   | "TOTP_ENTRY_NOT_FOUND"
   | "DNS_BLOCKLIST_INVALID"
+  | "DNS_ALLOWLIST_UNREADABLE"
   | "WEBRTC_MODE_INVALID"
   | "TEMPLATE_NOT_FOUND"
   | "TEMPLATE_EXISTS"
@@ -145,6 +147,7 @@ export type BackendErrorCode =
   | "EXTENSION_MANIFEST_MISSING"
   | "EXTENSION_MANIFEST_INVALID"
   | "EXTENSION_DIR_TOO_LARGE"
+  | "EXTENSION_TOO_LARGE"
   | "EXTENSION_PATH_HAS_COMMA"
   | "EXTENSION_LINK_REQUIRES_DIRECTORY"
   | "EXTENSION_LINKED_CANNOT_SYNC"
@@ -172,6 +175,8 @@ export type BackendErrorCode =
   | "WAYFERN_NOT_RESPONDING"
   | "UPDATE_CHECKSUMS_UNAVAILABLE"
   | "UPDATE_CHECKSUM_MISMATCH"
+  | "UPDATE_SIGNATURE_INVALID"
+  | "APP_UPDATE_NOT_FOUND"
   | "BROWSER_CHECKSUM_UNAVAILABLE"
   | "BROWSER_CHECKSUM_MISMATCH"
   | "SYSTEM_PROXY_UNREACHABLE"
@@ -486,6 +491,24 @@ export type BackendErrorCode =
   | "PROFILES_EXPORT_PATH_INVALID"
   | "PROFILES_EXPORT_TOO_LARGE"
   | "LOCAL_STORAGE_OPERATION_FAILED"
+  | "LOCAL_BACKUP_NO_SPACE"
+  | "PROFILE_REPAIR_FAILED"
+  | "PROFILE_REPAIR_NO_COPY"
+  | "PROFILE_SAVE_FAILED"
+  | "PROFILE_CREATE_FAILED"
+  | "CLOUDFLARE_IO_FAILED"
+  | "CLOUDFLARE_SETTINGS_FAILED"
+  | "CLOUDFLARE_ACCOUNTS_FAILED"
+  | "CLOUDFLARE_ACCOUNT_NOT_FOUND"
+  | "CLOUDFLARE_NODE_MISSING"
+  | "CLOUDFLARE_SCRIPT_MISSING"
+  | "CLOUDFLARE_KEY_INVALID"
+  | "CLOUDFLARE_SECRET_INVALID"
+  | "CLOUDFLARE_MAILHUB_UNREACHABLE"
+  | "CLOUDFLARE_RUNNING"
+  | "CLOUDFLARE_MAILHUB_MISSING"
+  | "CLOUDFLARE_PROXY_FAILED"
+  | "CLOUDFLARE_SPAWN_FAILED"
   | "PROFILES_EXPORT_FAILED"
   | "VPN_KEY_UNREADABLE"
   // Synchronised windows.
@@ -496,6 +519,10 @@ export type BackendErrorCode =
   | "SYNC_DISPLAY_TOO_SMALL"
   | "SYNC_ARRANGE_FAILED"
   | "ENGINE_REMOVED"
+  | "ENGINE_VERSION_INVALID"
+  | "ENGINE_OLDER_THAN_PROFILE"
+  | "ENGINE_DOWNLOADING"
+  | "ENGINE_INCOMPLETE"
   | "FURY_CONFIG_INVALID"
   | "FURY_CORE_UNREADABLE"
   | "WORKSPACE_NOT_JOINED"
@@ -518,11 +545,16 @@ export type BackendErrorCode =
   | "WORKSPACE_DEPLOY_HTTPS_FAILED"
   | "WORKSPACE_DEPLOY_HAS_OWNER"
   | "WORKSPACE_DEPLOY_PORTS_BUSY"
+  | "WORKSPACE_DEPLOY_HOST_KEY_UNKNOWN"
+  | "WORKSPACE_DEPLOY_HOST_KEY_CHANGED"
+  | "PROFILE_BULK_LOCKED"
   | "WORKSPACE_PROFILES_RUNNING"
   | "WORKSPACE_SAVED_NOT_FOUND"
   | "WORKSPACE_SAVED_IS_ACTIVE"
   | "WORKSPACE_API_KEY_NOT_STORED"
   | "LOCATION_DATABASE_UNAVAILABLE"
+  | "EXIT_LOCATION_UNKNOWN"
+  | "PROFILE_SETTINGS_NOT_WRITTEN"
   | "COOKIE_ROBOT_INVALID_URL"
   | "COOKIE_ROBOT_NO_SITES"
   | "COOKIE_ROBOT_TOO_MANY_SITES"
@@ -546,6 +578,7 @@ export type BackendErrorCode =
   | "SYNC_CROSS_OS_PROFILE"
   | "SYNC_EPHEMERAL_PROFILE"
   | "SYNC_TOMBSTONE_NOT_CLEARED"
+  | "SYNC_OTHER_COPY_NOT_KEPT"
   | "SYNC_NOT_ENABLED"
   // Proxy and VPN route checks and route health.
   | "PROXY_UPSTREAM_UNREACHABLE"
@@ -648,6 +681,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return parsed.params?.os
         ? t("crossOs.cannotLaunch", { os: remoteOsLabel(parsed.params.os) })
         : t("crossOs.cannotLaunchUnknown");
+    case "PROFILE_NOT_SEALED":
+      return t("backendErrors.profileNotSealed");
     case "PROFILE_NOT_PROTECTED":
       return t("backendErrors.profileNotProtected");
     case "PROFILE_ALREADY_PROTECTED":
@@ -729,6 +764,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.totpLimitReached");
     case "TOTP_ENTRY_NOT_FOUND":
       return t("backendErrors.totpEntryNotFound");
+    case "DNS_ALLOWLIST_UNREADABLE":
+      return t("backendErrors.dnsAllowlistUnreadable");
     case "DNS_BLOCKLIST_INVALID":
       return t("backendErrors.dnsBlocklistInvalid");
     case "WEBRTC_MODE_INVALID":
@@ -830,6 +867,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.extensionManifestInvalid");
     case "EXTENSION_DIR_TOO_LARGE":
       return t("backendErrors.extensionDirTooLarge");
+    case "EXTENSION_TOO_LARGE":
+      return t("backendErrors.extensionTooLarge");
     case "EXTENSION_PATH_HAS_COMMA":
       return t("backendErrors.extensionPathHasComma");
     case "EXTENSION_LINK_REQUIRES_DIRECTORY":
@@ -903,6 +942,10 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.updateChecksumMismatch", {
         file: parsed.params?.file ?? "",
       });
+    case "UPDATE_SIGNATURE_INVALID":
+      return t("backendErrors.updateSignatureInvalid");
+    case "APP_UPDATE_NOT_FOUND":
+      return t("backendErrors.appUpdateNotFound");
     case "BROWSER_CHECKSUM_UNAVAILABLE":
       return t("backendErrors.browserChecksumUnavailable", {
         browser: parsed.params?.browser ?? "",
@@ -1094,6 +1137,7 @@ export function translateBackendError(t: TFunction, err: unknown): string {
         "scheme",
         "parameter",
         "malformed",
+        "unencrypted",
       ];
       if (reason && known.includes(reason)) {
         return t(`backendErrors.vlessUnsupported.${reason}`);
@@ -1605,6 +1649,47 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.localStorageOperationFailed", {
         detail: parsed.params?.detail ?? "",
       });
+    case "LOCAL_BACKUP_NO_SPACE":
+      return t("backendErrors.localBackupNoSpace");
+    case "PROFILE_REPAIR_FAILED":
+      return t("backendErrors.profileRepairFailed", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "PROFILE_REPAIR_NO_COPY":
+      return t("backendErrors.profileRepairNoCopy");
+    case "PROFILE_SAVE_FAILED":
+      return t("backendErrors.profileSaveFailed", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "PROFILE_CREATE_FAILED":
+      return t("backendErrors.profileCreateFailed", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "CLOUDFLARE_IO_FAILED":
+    case "CLOUDFLARE_SETTINGS_FAILED":
+    case "CLOUDFLARE_ACCOUNTS_FAILED":
+      return t("backendErrors.cloudflareStorageFailed", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "CLOUDFLARE_ACCOUNT_NOT_FOUND":
+      return t("backendErrors.cloudflareAccountNotFound");
+    case "CLOUDFLARE_NODE_MISSING":
+    case "CLOUDFLARE_SCRIPT_MISSING":
+      return t("backendErrors.cloudflareToolsMissing");
+    case "CLOUDFLARE_KEY_INVALID":
+    case "CLOUDFLARE_SECRET_INVALID":
+      return t("backendErrors.cloudflareKeyInvalid");
+    case "CLOUDFLARE_MAILHUB_UNREACHABLE":
+      return t("backendErrors.cloudflareMailhubUnreachable");
+    case "CLOUDFLARE_RUNNING":
+      return t("backendErrors.cloudflareRunning");
+    case "CLOUDFLARE_MAILHUB_MISSING":
+      return t("cloudflare.needMailhub");
+    case "CLOUDFLARE_PROXY_FAILED":
+    case "CLOUDFLARE_SPAWN_FAILED":
+      return t("backendErrors.cloudflareRunFailed", {
+        detail: parsed.params?.detail ?? "",
+      });
     case "PROFILES_EXPORT_FAILED":
       return t("backendErrors.profilesExportFailed", {
         detail: parsed.params?.detail ?? "",
@@ -1639,6 +1724,24 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.syncArrangeFailed");
     case "ENGINE_REMOVED":
       return t("backendErrors.engineRemoved");
+    case "ENGINE_VERSION_INVALID":
+      return t("backendErrors.engineVersionInvalid");
+    case "ENGINE_OLDER_THAN_PROFILE":
+      return t("backendErrors.engineOlderThanProfile", {
+        engine: parsed.params?.engine ?? "",
+        used: parsed.params?.used ?? "",
+        offered: parsed.params?.offered ?? "",
+      });
+    case "ENGINE_DOWNLOADING":
+      return t("backendErrors.engineDownloading", {
+        engine: parsed.params?.engine ?? "",
+        version: parsed.params?.version ?? "",
+      });
+    case "ENGINE_INCOMPLETE":
+      return t("backendErrors.engineIncomplete", {
+        engine: parsed.params?.engine ?? "",
+        version: parsed.params?.version ?? "",
+      });
     case "FURY_CONFIG_INVALID":
       return t("backendErrors.furyConfigInvalid");
     case "FURY_CORE_UNREADABLE":
@@ -1707,8 +1810,26 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.workspaceDeployPortsBusy", {
         process: parsed.params?.process ?? "",
       });
+    case "WORKSPACE_DEPLOY_HOST_KEY_UNKNOWN":
+      return t("backendErrors.workspaceDeployHostKeyUnknown", {
+        host: parsed.params?.host ?? "",
+        fingerprint: parsed.params?.fingerprint ?? "",
+      });
+    case "WORKSPACE_DEPLOY_HOST_KEY_CHANGED":
+      return t("backendErrors.workspaceDeployHostKeyChanged", {
+        host: parsed.params?.host ?? "",
+        fingerprint: parsed.params?.fingerprint ?? "",
+      });
+    case "PROFILE_BULK_LOCKED":
+      return t("backendErrors.profileBulkLocked");
     case "LOCATION_DATABASE_UNAVAILABLE":
       return t("backendErrors.locationDatabaseUnavailable");
+    case "EXIT_LOCATION_UNKNOWN":
+      return t("backendErrors.exitLocationUnknown");
+    case "PROFILE_SETTINGS_NOT_WRITTEN":
+      return t("backendErrors.profileSettingsNotWritten", {
+        detail: parsed.params?.detail ?? "",
+      });
     case "COOKIE_ROBOT_INVALID_URL":
       return t("backendErrors.cookieRobotInvalidUrl", {
         url: parsed.params?.url ?? "",
@@ -1765,6 +1886,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.syncEphemeralProfile");
     case "SYNC_TOMBSTONE_NOT_CLEARED":
       return t("backendErrors.syncTombstoneNotCleared");
+    case "SYNC_OTHER_COPY_NOT_KEPT":
+      return t("backendErrors.syncOtherCopyNotKept");
     case "SYNC_NOT_ENABLED":
       return t("backendErrors.syncNotEnabled");
     case "PROXY_UPSTREAM_UNREACHABLE":

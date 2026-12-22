@@ -545,15 +545,11 @@ fn checksum_node(node: &Value, md5: &mut Md5) {
   }
 }
 
-/// Resolve the group bookmarks a profile should carry, or `None` when it is in
-/// no group.
-/// Every profile's bookmarks, then its group's. `None` when the profile is in
-/// no group and no shared list was ever saved, so its file stays untouched; an
-/// emptied shared list still clears the folder it once wrote.
+/// Every profile's bookmarks, then its group's, then the profile's own
+/// (`managed_bookmarks`). `None` when the profile is in no group, has none of
+/// its own and no shared list was ever saved, so its file stays untouched; an
+/// emptied list still clears the folder it once wrote.
 pub(crate) fn bookmarks_for(profile: &BrowserProfile) -> Option<Vec<GroupBookmark>> {
-  if let Some(items) = &profile.managed_bookmarks {
-    return Some(items.clone());
-  }
   let shared = saved_shared_bookmarks();
   let group = profile.group_id.as_deref().and_then(|group_id| {
     let manager = crate::group_manager::GROUP_MANAGER.lock().ok()?;
@@ -563,7 +559,8 @@ pub(crate) fn bookmarks_for(profile: &BrowserProfile) -> Option<Vec<GroupBookmar
       .find(|g| g.id == group_id)
       .map(|g| g.bookmarks)
   });
-  if shared.is_none() && group.is_none() {
+  let own = profile.managed_bookmarks.as_deref();
+  if shared.is_none() && group.is_none() && own.is_none() {
     return None;
   }
   let mut all = shared.unwrap_or_default();
@@ -575,7 +572,22 @@ pub(crate) fn bookmarks_for(profile: &BrowserProfile) -> Option<Vec<GroupBookmar
       all.push(bookmark);
     }
   }
+  put_all(&mut all, own.unwrap_or_default());
   Some(all)
+}
+
+/// Add `items` to `list`; one for an address the list has in that folder takes
+/// its place.
+fn put_all(list: &mut Vec<GroupBookmark>, items: &[GroupBookmark]) {
+  for item in items {
+    match list
+      .iter_mut()
+      .find(|b| b.url == item.url && b.folder == item.folder)
+    {
+      Some(current) => *current = item.clone(),
+      None => list.push(item.clone()),
+    }
+  }
 }
 
 /// The bookmarks every profile on this device gets. Kept beside the
@@ -853,42 +865,26 @@ pub async fn bulk_profile_bookmarks(
       if !seen.insert(id) {
         continue;
       }
-      // Group reads take their own lock. Keep them outside METADATA_WRITES.
-      let inherited = if replace {
-        Vec::new()
-      } else {
-        let current = manager
-          .find_profile(&id.to_string())
-          .map_err(|e| crate::coded_failure("LOCAL_STORAGE_OPERATION_FAILED", e))?;
-        bookmarks_for(&current).unwrap_or_default()
-      };
       let mut applied = false;
       let p = manager
         .update_stored(&id, |p| {
           if p.bulk_locked || p.temporary || p.ephemeral {
             return false;
           }
+          // Only the profile's own: its group's are added at each launch, so
+          // later changes there still reach it.
           let mut list = if replace {
             Vec::new()
           } else {
-            p.managed_bookmarks.clone().unwrap_or(inherited)
+            p.managed_bookmarks.clone().unwrap_or_default()
           };
-          for item in &items {
-            if let Some(current) = list
-              .iter_mut()
-              .find(|i| i.url == item.url && i.folder == item.folder)
-            {
-              *current = item.clone();
-            } else {
-              list.push(item.clone());
-            }
-          }
+          put_all(&mut list, &items);
           applied = true;
           if p.managed_bookmarks.as_ref() == Some(&list) {
             return false;
           }
           p.managed_bookmarks = Some(list);
-          p.updated_at = Some(crate::proxy_manager::now_secs());
+          p.updated_at = Some(crate::proxy_manager::edit_stamp(p.updated_at));
           true
         })
         .map_err(|e| crate::coded_failure("LOCAL_STORAGE_OPERATION_FAILED", e))?;
@@ -968,6 +964,42 @@ mod tests {
       .iter()
       .filter(|child| is_managed_folder(child))
       .collect()
+  }
+
+  #[test]
+  fn a_profiles_own_bookmarks_join_the_shared_ones() {
+    let data = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(data.path().to_path_buf());
+    let profile = |own: Option<Vec<GroupBookmark>>| BrowserProfile {
+      managed_bookmarks: own,
+      ..Default::default()
+    };
+    assert_eq!(bookmarks_for(&profile(None)), None);
+
+    let share = |list: &[GroupBookmark]| {
+      let path = shared_bookmarks_path();
+      std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+      std::fs::write(path, serde_json::to_vec(list).unwrap()).unwrap();
+    };
+    share(&[bookmark("Docs", "https://docs.example")]);
+    let own = profile(Some(vec![
+      bookmark("My docs", "https://docs.example"),
+      bookmark("Mine", "https://mine.example"),
+    ]));
+    let titles = |p: &BrowserProfile| -> Vec<String> {
+      let all = bookmarks_for(p).unwrap();
+      all.into_iter().map(|b| b.title).collect()
+    };
+    assert_eq!(titles(&own), ["My docs", "Mine"]);
+
+    // A later change of the shared list reaches the profile too.
+    share(&[
+      bookmark("Docs", "https://docs.example"),
+      bookmark("New", "https://new.example"),
+    ]);
+    assert_eq!(titles(&own), ["My docs", "New", "Mine"]);
+    // An emptied own list leaves the shared one.
+    assert_eq!(titles(&profile(Some(Vec::new()))), ["Docs", "New"]);
   }
 
   #[test]

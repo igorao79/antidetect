@@ -1043,6 +1043,24 @@ impl AppAutoUpdater {
     std::env::temp_dir().join("donut_app_update")
   }
 
+  /// Empties the download folder and returns it. What an earlier attempt left
+  /// there would mix with this one's files.
+  fn clear_download_dir() -> std::io::Result<PathBuf> {
+    // The update prepared for the next restart lives in this folder.
+    #[cfg(target_os = "windows")]
+    PENDING_UPDATE.lock().unwrap().take();
+    let dir = Self::download_dir();
+    // A portable copy's folder also holds what its last update replaced, which
+    // the next start removes; staging clears its own part.
+    #[cfg(target_os = "windows")]
+    if crate::app_dirs::portable_dir().is_some() {
+      fs::create_dir_all(&dir)?;
+      return Ok(dir);
+    }
+    empty_dir(&dir)?;
+    Ok(dir)
+  }
+
   /// Download the update file, reporting progress on `app-update-progress`.
   async fn download_update_silent(
     &self,
@@ -1086,6 +1104,9 @@ impl AppAutoUpdater {
     _app_handle: &tauri::AppHandle,
     update_info: &AppUpdateInfo,
   ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // One at a time: both attempts would use the same folder and the same app.
+    static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _running = RUNNING.lock().await;
     let started = std::time::Instant::now();
     let mut stage = "checksums";
     match self.download_and_prepare(update_info, &mut stage).await {
@@ -1107,6 +1128,8 @@ impl AppAutoUpdater {
           update_info.new_version,
           started.elapsed().as_millis()
         );
+        // A failed attempt often means a full disk; its files only add to it.
+        let _ = Self::clear_download_dir();
         Err(e)
       }
     }
@@ -1118,8 +1141,7 @@ impl AppAutoUpdater {
     update_info: &AppUpdateInfo,
     stage: &mut &'static str,
   ) -> Result<(String, u64, &'static str), Box<dyn std::error::Error + Send + Sync>> {
-    let temp_dir = Self::download_dir();
-    fs::create_dir_all(&temp_dir)?;
+    let temp_dir = Self::clear_download_dir()?;
 
     let filename = update_info
       .download_url
@@ -1305,17 +1327,10 @@ impl AppAutoUpdater {
       // Get the current application bundle path
       let current_app_path = self.get_current_app_path()?;
 
-      // Create a backup of the current app
-      let backup_path = current_app_path.with_extension("app.backup");
-      if backup_path.exists() {
-        fs::remove_dir_all(&backup_path)?;
-      }
-
-      // Move current app to backup
-      fs::rename(&current_app_path, &backup_path)?;
-
-      // Move new app to current location
-      fs::rename(installer_path, &current_app_path)?;
+      let new_app_path = installer_path.to_path_buf();
+      let target = current_app_path.clone();
+      tokio::task::spawn_blocking(move || crate::app_bundle::install(&new_app_path, &target))
+        .await??;
 
       // Remove the macOS quarantine attribute from the freshly-installed app
       // so Gatekeeper doesn't block its first launch — but only if it's
@@ -1346,26 +1361,6 @@ impl AppAutoUpdater {
           ]),
           "clear quarantine on updated app",
         );
-      }
-
-      // Clean up backup after successful installation
-      let _ = fs::remove_dir_all(&backup_path);
-
-      // Clean up old "Donut Browser.app" if it exists (from before the project rename)
-      if let Some(parent_dir) = current_app_path.parent() {
-        let old_app_path = parent_dir.join("Donut Browser.app");
-        if old_app_path.exists() && old_app_path != current_app_path {
-          match fs::remove_dir_all(&old_app_path) {
-            Ok(()) => log::info!(
-              "Removed pre-rename app bundle path=\"{}\"",
-              old_app_path.display()
-            ),
-            Err(e) => log::warn!(
-              "Pre-rename app bundle removal failed path=\"{}\" err=\"{e}\"",
-              old_app_path.display()
-            ),
-          }
-        }
       }
 
       Ok(())
@@ -2046,6 +2041,7 @@ rm "{}"
       tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
       // Exit the current process
+      crate::startup_report::end_run();
       std::process::exit(0);
     }
 
@@ -2153,6 +2149,7 @@ rm "{}"
       }
 
       tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+      crate::startup_report::end_run();
       std::process::exit(0);
     }
 
@@ -2213,6 +2210,7 @@ rm "{}"
       tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
       // Exit the current process
+      crate::startup_report::end_run();
       std::process::exit(0);
     }
 
@@ -2254,14 +2252,37 @@ fn with_install_policy(update: Option<AppUpdateInfo>) -> Option<AppUpdateInfo> {
   // Releases ship a portable ZIP for Windows only. Anywhere else a `.portable`
   // copy would lose its marker to the installer.
   let replaced_by_hand = crate::app_dirs::is_portable() && !cfg!(target_os = "windows");
-  update.map(|info| info.with_install_policy(replaced_by_hand, auto_updates_disabled))
+  let found = update.map(|info| info.with_install_policy(replaced_by_hand, auto_updates_disabled));
+  // A check that finds nothing keeps the last one: the window may still offer
+  // it, for instance while a newer release is being uploaded.
+  if let Some(info) = &found {
+    *FOUND_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(info.clone());
+  }
+  found
 }
 
+/// The update the last check found, with the addresses it is installed from.
+static FOUND_UPDATE: std::sync::Mutex<Option<AppUpdateInfo>> = std::sync::Mutex::new(None);
+
+/// The found update, if it is still the version the window asks for.
+fn found_update(version: &str) -> Result<AppUpdateInfo, String> {
+  FOUND_UPDATE
+    .lock()
+    .unwrap_or_else(|e| e.into_inner())
+    .as_ref()
+    .filter(|info| info.new_version == version)
+    .cloned()
+    .ok_or_else(|| crate::backend_error("APP_UPDATE_NOT_FOUND"))
+}
+
+/// Installs the update a check found. The window names only its version; what
+/// is downloaded, and from where, is what the check stored here.
 #[tauri::command]
 pub async fn download_and_prepare_app_update(
   app_handle: tauri::AppHandle,
-  update_info: AppUpdateInfo,
+  version: String,
 ) -> Result<(), String> {
+  let update_info = found_update(&version)?;
   let updater = AppAutoUpdater::instance();
   updater
     .download_and_prepare_update(&app_handle, &update_info)
@@ -2361,6 +2382,15 @@ pub async fn run_periodic_checks() {
       }
     }
   }
+}
+
+/// Makes `dir` an empty folder.
+fn empty_dir(dir: &Path) -> std::io::Result<()> {
+  match fs::remove_dir_all(dir) {
+    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+    _ => {}
+  }
+  fs::create_dir_all(dir)
 }
 
 fn exit_code(status: &std::process::ExitStatus) -> String {
@@ -2972,6 +3002,36 @@ mod tests {
       asset_digest: None,
       auto_install: !manual_update_required,
     }
+  }
+
+  #[test]
+  fn an_update_attempt_starts_in_an_empty_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("donut_app_update");
+    empty_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("Owl.app/Contents")).unwrap();
+    fs::write(dir.join("Owl.app/Contents/half"), b"x").unwrap();
+    empty_dir(&dir).unwrap();
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+  }
+
+  #[test]
+  fn only_the_update_a_check_found_can_be_installed() {
+    let stored = AppUpdateInfo {
+      new_version: "v0.99.0".to_string(),
+      download_url: "https://github.com/found.dmg".to_string(),
+      ..update_info(false)
+    };
+    *FOUND_UPDATE.lock().unwrap() = Some(stored);
+    assert_eq!(
+      found_update("v0.99.0").unwrap().download_url,
+      "https://github.com/found.dmg"
+    );
+    assert!(found_update("v0.99.1")
+      .unwrap_err()
+      .contains("APP_UPDATE_NOT_FOUND"));
+    *FOUND_UPDATE.lock().unwrap() = None;
+    assert!(found_update("v0.99.0").is_err());
   }
 
   #[test]

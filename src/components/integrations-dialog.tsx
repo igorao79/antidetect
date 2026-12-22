@@ -21,6 +21,7 @@ import {
 import { DeleteConfirmationDialog } from "@/components/delete-confirmation-dialog";
 import { IntegrationDiagnostics } from "@/components/integration-diagnostics";
 import { LoadingButton } from "@/components/loading-button";
+import { LocalApiPanel } from "@/components/local-api-panel";
 import { AgentIcon } from "@/components/mcp-agent-icon";
 import { AnimatedDisclosureContent } from "@/components/ui/animated-disclosure";
 import { AnimatedSwitch } from "@/components/ui/animated-switch";
@@ -1202,6 +1203,8 @@ export function IntegrationsDialog({
                     />
                   </div>
                 </AnimatedDisclosureContent>
+
+                <LocalApiPanel />
 
                 <div className="mt-4">
                   <ServerApiLink

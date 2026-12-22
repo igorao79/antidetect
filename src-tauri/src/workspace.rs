@@ -175,7 +175,32 @@ fn http() -> reqwest::Client {
     .unwrap_or_default()
 }
 
-async fn member_token(app_handle: &tauri::AppHandle) -> Option<String> {
+/// Ends this member's place on a server the app has left: the token stops
+/// working there. The server refuses its owner, who stays, and one that does
+/// not answer only keeps a member who can no longer be reached from here, so
+/// nobody waits for the answer.
+pub(crate) fn end_membership(info: WorkspaceInfo, token: String) {
+  if !info.member.is_owner() {
+    tauri::async_runtime::spawn(async move { tell_leaving(&info.server, &token).await });
+  }
+}
+
+async fn tell_leaving(server: &str, token: &str) {
+  let request = http().delete(format!("{server}/v1/me")).bearer_auth(token);
+  match request.send().await {
+    Ok(response) if response.status().is_success() => {}
+    Ok(response) => log::warn!(
+      "The Owl server kept this member after leaving status={}",
+      response.status().as_u16()
+    ),
+    Err(e) => log::warn!(
+      "The Owl server was not told about leaving err=\"{}\"",
+      e.without_url()
+    ),
+  }
+}
+
+pub(crate) async fn member_token(app_handle: &tauri::AppHandle) -> Option<String> {
   SettingsManager::instance()
     .get_sync_token(app_handle)
     .await
@@ -322,7 +347,7 @@ pub fn stamp_shared_by(profile: &mut BrowserProfile) -> bool {
     id: info.member.id,
     name: info.member.name,
   });
-  profile.updated_at = Some(crate::proxy_manager::now_secs());
+  profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
   true
 }
 
@@ -481,7 +506,6 @@ pub(crate) async fn disconnect(app_handle: &tauri::AppHandle) -> Result<(), Stri
     .release_all_held_within(Duration::from_secs(2))
     .await;
   crate::team_lock::PROFILE_LOCK.disconnect().await;
-  crate::sync::stop_pipeline();
   let manager = SettingsManager::instance();
   manager
     .save_sync_server_url(None)
@@ -495,6 +519,7 @@ pub(crate) async fn disconnect(app_handle: &tauri::AppHandle) -> Result<(), Stri
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
     Err(e) => return Err(e.to_string()),
   }
+  crate::sync::leave_server().await;
   let _ = crate::events::emit("workspace-changed", ());
   Ok(())
 }

@@ -19,9 +19,13 @@ type Launch = (profile: BrowserProfile) => Promise<{ status: string }>;
 /**
  * Quick profiles: a temporary Camoufox profile made and launched at once.
  * When its browser stops the backend keeps it and announces it here, and the
- * prompt asks whether to keep it as a regular profile or discard it.
+ * prompt asks whether to keep it as a regular profile or discard it. `waiting`
+ * are those the app was closed or crashed over: they are asked about again.
  */
-export function useQuickProfile(launch: Launch) {
+export function useQuickProfile(
+  launch: Launch,
+  waiting: readonly StoppedQuickProfile[],
+) {
   const { t } = useTranslation();
   const [starting, setStarting] = useState(false);
   const [stopped, setStopped] = useState<StoppedQuickProfile[]>([]);
@@ -41,6 +45,14 @@ export function useQuickProfile(launch: Launch) {
       void pending.then((unlisten) => unlisten());
     };
   }, []);
+
+  useEffect(() => {
+    setStopped((current) => {
+      const known = new Set(current.map((item) => item.id));
+      const added = waiting.filter((item) => !known.has(item.id));
+      return added.length > 0 ? [...current, ...added] : current;
+    });
+  }, [waiting]);
 
   const discard = useCallback(
     async (id: string) => {

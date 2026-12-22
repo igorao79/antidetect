@@ -25,47 +25,60 @@ Fork-specific rules:
 - Paid-plan gates on local features (API/MCP automation, any fingerprint OS) are removed in
   `cloud_auth.rs` and `src/lib/entitlements.ts`. Features that need Donut's cloud stay off.
 - Engines: Camoufox (anti-detect Firefox, free, restored from upstream `23dab4c8e4`) is the
-  engine; Wayfern stays available for a paid subscription and is only downloaded on demand.
-  Only Camoufox is fetched at startup. The product is to stay free, so CloakBrowser (Chromium,
-  with a paid Pro tier) was removed in October 2026, with its camera video, licence and
-  Chromium language override. Its profiles stay listed so their data can be exported; a
-  launch answers `ENGINE_REMOVED`, and the downloaded build is cleaned up once no profile uses
-  it.
-- Fury (December 2026, `fury/`, `browser_runner/fury.rs`, `api_client/fury.rs`,
-  `profile/fury.rs`) is a second, free engine: an anti-detect Chromium,
+  engine, pinned like Fury (`PINNED` in `api_client/camoufox.rs`: tag, SHA-256 per platform and
+  the names its files go by; the project became daijro/camoucat with beta.45 and renamed the app,
+  the executable and `camoufox.cfg`, so both sets are in `KNOWN_NAMES`, and a move there is a
+  change of `PINNED` and a run of the scenarios); Wayfern stays available for a paid subscription
+  and is only downloaded on demand. Only Camoufox is fetched at startup. The product is to stay
+  free, so CloakBrowser (Chromium, with a paid Pro tier) was removed in October 2026, with its
+  camera video, licence and Chromium language override. Its profiles stay listed so their data can
+  be exported; a launch answers `ENGINE_REMOVED`, and the downloaded build is cleaned up once no
+  profile uses it.
+- Fury (December 2026, `fury/`, `browser_runner/fury.rs`, `api_client/fury.rs`, `profile/fury.rs`)
+  is a second, free engine: an anti-detect Chromium,
   github.com/furyteamtop/fury-antidetect-browser, AGPL-3.0-or-later. Its core is pinned to the
-  release of the `fury-shared` and `fury-platform` git dependencies (v0.9.1, Chromium 158;
-  `FURY_VERSION` and the archives' SHA-256 in `api_client/fury.rs`; bump them together), built
-  only for Apple silicon and Windows x64, so the engine is offered only there
-  (`get_supported_browsers`). It is downloaded on demand, never at startup; the create dialog
-  waits for it before creating. A profile stores `fury_config`: a seed and a persona drawn at
-  creation from Fury's catalogue for this computer's OS (the core gives away any other OS) and
-  kept for life, so a profile is the same machine at every launch and two profiles differ
-  (canvas, audio, screen, cores); a clone draws new ones and keeps the language. At every launch
-  `fury-shared` builds the core config from the seed and the exit (timezone and coordinates of
-  the address measured through the local SOCKS5 worker; the language as for Camoufox: unset is
-  this computer's, `proxy` follows the exit's country, a tag stays), and `fury-platform` hands it
-  to the core in an inherited file (`--fury-fp-fd=3`), never in argv. A stop asks for
-  `Browser.close` over DevTools so cookies are written, then kills after 8 s. Cookies,
-  extensions and the Octo API treat it as Chromium. Its cookies have no `os_crypt_key`: on
-  macOS the core seals them with the mock keychain's password, which `cookie_manager.rs` uses
+  release of the `fury-shared` and `fury-platform` git dependencies (v0.10.7, Chromium 159;
+  `FURY_VERSION` and the archives' SHA-256 in `api_client/fury.rs`; bump them together, after
+  comparing the config every persona gives under the old and the new crate: a bump must leave
+  stored profiles on the same machine), built only for Apple silicon and Windows x64, so the
+  engine is offered only there (`get_supported_browsers`). It is downloaded on demand, never at
+  startup; the create dialog waits for it before creating. A profile stores `fury_config`: a seed
+  and a persona drawn at creation from Fury's catalogue for this computer's OS (the core gives
+  away any other OS) and kept for life, so a profile is the same machine at every launch and two
+  profiles differ (canvas, audio, screen, cores); a clone draws new ones and keeps the language.
+  At every launch `fury-shared` builds the core config from the seed and the exit (timezone and
+  coordinates of the address measured through the local SOCKS5 worker; the language as for
+  Camoufox: unset is this computer's, `proxy` follows the exit's country, a tag stays), and
+  `fury-platform` hands it to the core in an inherited file (`--fury-fp-fd=3`), never in argv. A
+  stop asks for `Browser.close` over DevTools so cookies are written, then kills after 8 s.
+  Cookies, extensions and the Octo API treat it as Chromium. Its cookies have no `os_crypt_key`:
+  on macOS the core seals them with the mock keychain's password, which `cookie_manager.rs` uses
   to open them (not on Windows yet, where reading them fails), and its schema migration stores
   sealed values as TEXT. A value that cannot be opened fails the read, export or copy
   (`COOKIE_DECRYPT_FAILED`) instead of coming out empty; one that opens to something other than
-  text is left out and counted in the log. Existing profiles are not moved to it.
-  `fury::live_test` (ignored; `OWL_FURY_CORE=<Fury.app>`) launches a real core headless and
-  checks that. The Mac archive carries AppleDouble entries (`._*`, a Mac tar's extended
+  text is left out and counted in the log. Existing profiles are not moved to it. The core
+  resolves no names itself (`--host-resolver-rules`), keeps its cache in the profile
+  (`--disk-cache-dir`; `fury/old_cache.rs` removes the older ones) and announces its IPv4 exit in
+  WebRTC. `fury::live_test` (ignored; `OWL_FURY_CORE=<Fury.app>`) launches a real core headless
+  and checks that. The Mac archive carries AppleDouble entries (`._*`, a Mac tar's extended
   attributes); unpacked as files inside `Fury.app` they broke its seal and macOS called it
   damaged, so tar extraction skips them (`extraction::is_apple_double`) and a core unpacked by
   0.34.2 is cleaned before launch (`fury::browser::remove_apple_double`). Once macOS has shown
-  "damaged" for a path, launches from it wait until that dialog is answered. A Fury profile
-  always follows its exit, so the exit/fingerprint gate skips it as it does Camoufox.
-- `octo_compat_api.rs` serves an Octo Browser compatible API on `127.0.0.1:58888` (no token,
-  loopback only): profile start/stop/active, one-time profiles (`/api/profiles/one_time/start`,
-  deleted when their browser stops) plus Octo's automation calls against local data: profiles
-  (list with `search`, `search_tags`, `page`/`page_len`; read; create; `PATCH` of title,
-  description, tags and proxy; delete; `import_cookies`, and `GET .../cookies` as an extension),
-  proxies (list, create, `PATCH`, delete) and `GET /tags`.
+  "damaged" for a path, launches from it wait until that dialog is answered. A Fury profile always
+  follows its exit, so the exit/fingerprint gate skips it as it does Camoufox.
+- `octo_compat_api.rs` serves an Octo Browser compatible API on `127.0.0.1:58888` (loopback only;
+  open to programs on this computer by default, or behind a token, or off: `local_api_access.rs`;
+  never open to a web page): profile start/stop/active, one-time profiles
+  (`/api/profiles/one_time/start`, deleted when their browser stops) plus Octo's automation calls
+  against local data: profiles (list with `search`, `search_tags`, `page`/`page_len`; read;
+  create; `PATCH` of title, description, tags and proxy; delete; `import_cookies`, and `GET
+  .../cookies` as an extension), proxies (list, create, `PATCH`, delete) and `GET /tags`. Request
+  bodies are read in `octo_compat_api/request.rs`: a field that changes what a profile is or how
+  it goes online and has no effect here is refused by name (`FIELD_NOT_SUPPORTED`) and nothing is
+  done; fields that only mean something in Octo's cloud are in the `IGNORED_*` lists and named in
+  the answer. A proxy sent as data becomes a stored one (`inline_proxy.rs`); one made for a
+  one-time profile never syncs and goes when no profile uses it. A delete goes to the trash unless
+  `skip_trash_bin` is true.
 - Cookie Robot (`cookie_robot.rs`, `cookie-robot-dialog.tsx`, "Warm up cookies" in the selection
   bar's menu) is the local counterpart of Donut's cloud Cookie Bot: it launches each selected
   profile, walks a site list over CDP or WebDriver BiDi with pauses and scrolling, and closes it.
@@ -100,30 +113,30 @@ Fork-specific rules:
   local API as `POST/DELETE /api/v2/automation/synchronizer`, where `headless` runs a session
   without windows; debug builds add `POST /api/v2/automation/synchronizer/bidi`, which sends
   a BiDi command through the held session (how `s12_synchronizer.py` drives and reads it).
-- A persistent Camoufox profile reopens its session at launch: tabs, their session storage
-  and session cookies (`SESSION_RESTORE_PREFS` in `camoufox_manager.rs`, written to `user.js`
-  at every launch). camoufox.cfg starts on a blank page and drops the session. A stop first
-  asks the browser to quit over WebDriver BiDi (`close_over_bidi`: `Services.startup.quit` in
-  the parent process, which Camoufox is launched with `--remote-allow-system-access` for), so
-  it writes its session, cookies and storage, and falls back to SIGTERM and a kill when it
-  cannot ask (an automation client holds Firefox's one BiDi session). BiDi's own
-  `browser.close` is not a quit: it closes the tabs one by one, the session records each
-  closure, and on macOS the browser stays running without windows until the kill, so only
-  the last tab or none came back. After a clean quit Firefox
-  reopens tabs and session cookies but drops session storage, which only a crashed session
-  brings back, so each launch moves `sessionstore.jsonlz4` to
-  `sessionstore-backups/recovery.jsonlz4` (`resume_as_recovery`) and the session resumes as
-  after a crash, without the restore prompt. Ephemeral profiles keep their no-history prefs.
-  `s16_session_restore.py` checks it; session storage comes back a moment after the
-  restored page loads, and a value set from outside over BiDi is not recorded at all.
-  Only the tab in front loads at launch, the rest when they come to the front
-  (`restore_on_demand`, over camoufox.cfg's `false`): a session of 58 tabs loading through one
-  proxy got 429s from the provider, and a page with no answer to a failed request (the bare
-  `web.telegram.org/`) stayed blank. `restore_tabs_lazily` stays off, or BiDi sees only the
+- A persistent Camoufox profile reopens its session at launch: tabs, their session storage and
+  session cookies (`SESSION_RESTORE_PREFS` in `camoufox/user_prefs.rs`, written to `user.js` at
+  every launch). camoufox.cfg starts on a blank page and drops the session. A stop asks the
+  browser to quit through Owl's own hook (`camoufox/quit.js`, `quit.rs`): camoufox.cfg answers
+  `POST /owl/quit` with the `X-Owl-Quit` header on the port the browser listens on, also while an
+  automation client holds Firefox's one BiDi session. It then writes its session, cookies and
+  storage; SIGTERM and a kill follow when it does not answer. Camoufox is not launched with
+  `--remote-allow-system-access`; a scenario that reads the browser itself sets
+  `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`. BiDi's own `browser.close` is not a quit: it closes the tabs
+  one by one, the session records each closure, and on macOS the browser stays running without
+  windows until the kill, so only the last tab or none came back. After a clean quit Firefox
+  reopens tabs and session cookies but drops session storage, which only a crashed session brings
+  back, so each launch moves `sessionstore.jsonlz4` to `sessionstore-backups/recovery.jsonlz4`
+  (`resume_as_recovery`) and the session resumes as after a crash, without the restore prompt.
+  Ephemeral profiles keep their no-history prefs. `s16_session_restore.py` checks it; session
+  storage comes back a moment after the restored page loads, and a value set from outside over
+  BiDi is not recorded at all. Only the tab in front loads at launch, the rest when they come to
+  the front (`restore_on_demand`, over camoufox.cfg's `false`): a session of 58 tabs loading
+  through one proxy got 429s from the provider, and a page with no answer to a failed request (the
+  bare `web.telegram.org/`) stayed blank. `restore_tabs_lazily` stays off, or BiDi sees only the
   loaded tabs.
-- Saved logins: camoufox.cfg switches Firefox's password manager off (Librewolf's form prefs),
-  so a site's login had to be typed again after every logout. A persistent profile's `user.js`
-  turns it back on at every launch (`PASSWORD_PREFS` in `camoufox_manager.rs`:
+- Saved logins: camoufox.cfg switches Firefox's password manager off (Librewolf's form prefs), so
+  a site's login had to be typed again after every logout. A persistent profile's `user.js` turns
+  it back on at every launch (`PASSWORD_PREFS` in `camoufox/user_prefs.rs`:
   `signon.rememberSignons`, `signon.autofillForms`, `signon.formlessCapture.enabled`), so Firefox
   offers "Save login" and fills the form next time; ephemeral profiles keep it off. Firefox 159
   keeps logins in `logins.db` (earlier `logins.json`), sealed with `key4.db`; both sync and copy
@@ -148,21 +161,27 @@ Fork-specific rules:
   keeping only the entitlements: with the flags kept, the ad-hoc executable refused the core's
   own libraries.
 - A profile launches only through a proxy or VPN: one with no route is refused
-  (`PROFILE_ROUTE_REQUIRED`), and no setting allows it. Upstream's "Block launches without a
-  proxy or VPN" switch is therefore always on (`launch_gate::route_required`), with what it
-  does to live sessions (below); its rows, the "Ask before a launch" one and the tip about it
-  are hidden by `ROUTE_OPTIONAL` in `src/lib/cloud-only-pages.ts`, and the two settings fields
-  are kept unread for merges. Only a debug build run with `OWL_ALLOW_DIRECT_LAUNCH=1` launches
-  direct (the E2E harness and `scripts/scenarios` need it; a test of the refusal passes `0`).
-  A configured proxy or VPN is probed live before every launch; a route no probe can judge
-  passes. A profile whose `proxy_id` or `vpn_id` names one that
-  is no longer stored never launches direct: every launch path refuses with
-  `PROFILE_PROXY_MISSING` / `PROFILE_VPN_MISSING` (`browser_runner.rs`), and deleting a proxy or
-  VPN that profiles use is refused with `ENTITY_IN_USE` everywhere, as the Network page already
-  did. Stored proxies are validated in `normalize_proxy_settings`: a host is an IP address or a
-  name (no scheme, path, port or spaces; `src/lib/proxy-host.ts` mirrors it in the form), port
-  1-65535 and a known type (`PROXY_HOST_INVALID`, `PROXY_PORT_INVALID`,
-  `PROXY_TYPE_UNSUPPORTED`), so JSON and TXT imports skip such entries.
+  (`PROFILE_ROUTE_REQUIRED`), and no setting allows it. Upstream's "Block launches without a proxy
+  or VPN" switch is therefore always on (`launch_gate::route_required`), with what it does to live
+  sessions (below); its rows, the "Ask before a launch" one and the tip about it are hidden by
+  `ROUTE_OPTIONAL` in `src/lib/cloud-only-pages.ts`, and the two settings fields are kept unread
+  for merges. Only a debug build run with `OWL_ALLOW_DIRECT_LAUNCH=1` launches direct (the E2E
+  harness and `scripts/scenarios` need it; a test of the refusal passes `0`). Each launch asks its
+  route once (`browser_runner/launch_route.rs`): a profile placed by its exit proves the route by
+  measuring the exit through its own local proxy, and the proxy or VPN itself is asked only when
+  that takes over 2 s or fails; a route no probe can judge passes. The checks the interface makes
+  before a launch use stored answers and no network. A launch that follows its exit is refused
+  with `EXIT_LOCATION_UNKNOWN` when the exit cannot be measured or placed and the proxy has no
+  valid earlier check (`engine_common::located_exit`). A profile's launch hook is called through
+  the profile's local proxy; only a hook on this computer is called directly, without redirects. A
+  profile whose `proxy_id` or `vpn_id` names one that is no longer stored never launches direct:
+  every launch path refuses with `PROFILE_PROXY_MISSING` / `PROFILE_VPN_MISSING`
+  (`browser_runner.rs`), and deleting a proxy or VPN that profiles use is refused with
+  `ENTITY_IN_USE` everywhere, as the Network page already did. Stored proxies are validated in
+  `normalize_proxy_settings`: a host is an IP address or a name (no scheme, path, port or spaces;
+  `src/lib/proxy-host.ts` mirrors it in the form), port 1-65535 and a known type
+  (`PROXY_HOST_INVALID`, `PROXY_PORT_INVALID`, `PROXY_TYPE_UNSUPPORTED`), so JSON and TXT imports
+  skip such entries.
 - Proxy expiry (`StoredProxy.expires_at`, unix seconds, synced; `src/lib/proxy-expiry.ts`,
   `proxy-expiry.tsx`, `proxy-expiry-calendar.tsx`): optional in the proxy form, valid through
   the end of that local day. The field takes a date typed in the locale's order (the year may be
@@ -180,25 +199,28 @@ Fork-specific rules:
   `use-proxy-outages.ts`, `proxy-outage-banner.tsx`): a non-modal banner at the top of the main
   window lists the profiles with the reason and "Open details" / "Stop", until they recover, stop
   or are deleted; a `cleared` for a profile still running (the kill switch cut its worker) keeps
-  the row. The cut session then waits for its proxy (`proxy_reconnect.rs`, row says it
-  reconnects by itself): after 15 s, 30 s, then every minute a throwaway worker on another port
-  measures the exit, and once the proxy answers the session's worker is started again on the
-  port the browser points at (`--port`, same upstream, credentials and DNS;
-  `ProxyManager::reconnect_session` re-checks under the worker lifecycle lock that the browser
-  runs and no stop, relaunch or proxy change came in between, and claims the worker for the
-  browser so its supervisor keeps it). The browser has no route at all until then; a rotating
-  upstream may still give the restarted worker another exit than the probe saw. The probed exit
-  is compared with the place the fingerprint was launched for: the same country with the same
-  UTC offset counts as the same place (`America/Monterrey` for `America/Mexico_City`), and any
-  exit does for a profile with automatic location off. An exit elsewhere, or one GeoIP cannot
-  place, reconnects all the same (a generator proxy of "any country" comes back from a random
-  country after every drop, and leaving those sessions offline was worse than the mismatch):
-  the log says `Session reconnected elsewhere ... from= to=`, `reconnected_elsewhere` names
-  both places, and a warning section of the banner says where the exit is now and offers
-  "Restart" (stop and launch, so the fingerprint follows the new exit) until the profile stops
-  or goes down again. A launch with no recorded place (Wayfern) or a cut of an upstream other
-  than the recorded start's stays cut.
-  Camoufox's `user.js` sets `network.proxy.failover_direct` false. One native notification per outage, grouped when several
+  the row. The cut session then waits for its proxy (`proxy_reconnect.rs`, row says it reconnects
+  by itself): after 15 s, 30 s, then every minute a throwaway worker on another port measures the
+  exit, and once the proxy answers the session's worker is started again on the port the browser
+  points at (`--port`, same upstream, credentials and DNS; `ProxyManager::reconnect_session`
+  re-checks under the worker lifecycle lock that the browser runs and no stop, relaunch or proxy
+  change came in between, and claims the worker for the browser so its supervisor keeps it). Until
+  then the app holds the port and closes every connection (`local_ports.rs`), so the browser has
+  no route and no other program can take the port; a rotating upstream may still give the
+  restarted worker another exit than the probe saw. The probed exit is compared with the place the
+  fingerprint was launched for: the same country with the same UTC offset counts as the same place
+  (`America/Monterrey` for `America/Mexico_City`), and any exit does for a profile with automatic
+  location off. An exit elsewhere, or one GeoIP cannot place, reconnects all the same (a generator
+  proxy of "any country" comes back from a random country after every drop, and leaving those
+  sessions offline was worse than the mismatch): the log says `Session reconnected elsewhere ...
+  from= to=`, `reconnected_elsewhere` names both places, and a warning section of the banner says
+  where the exit is now and offers "Restart" (stop and launch, so the fingerprint follows the new
+  exit) until the profile stops or goes down again. A launch with no recorded place (Wayfern) or a
+  cut of an upstream other than the recorded start's stays cut. A worker that ends before its
+  browser leaves a claim (`port-<n>.claim` beside the worker records), and no worker is given a
+  claimed port. After a restart of the app `proxy_manager/adoption.rs` takes over the running
+  sessions and resumes the wait of the cut ones. Camoufox's `user.js` sets
+  `network.proxy.failover_direct` false. One native notification per outage, grouped when several
   profiles go down within 3 s, and only while the window is not in front (`notifySystem`).
   `degraded` stays a calm dot in the traffic cell.
 - Proxy conveniences (fork): every proxy picker (profile details' `proxy-picker.tsx`, the create
@@ -239,29 +261,33 @@ Fork-specific rules:
 - Profile table conveniences (fork): pinned profiles stay on top (per device, `localStorage`
   `owl.pinnedProfiles`, `src/lib/pinned-profiles.ts`) with a Pinned filter; "Check proxies" checks
   the selection's proxies without launching (`src/lib/bulk-proxy-check.ts`); a profile can be
-  locked against bulk actions (`bulk_locked`, synced metadata, `update_profile_bulk_locked`):
-  bulk launch, stop, delete and assignments skip it and say how many; a shared profile open on
-  another member's machine shows who holds it (`lock-holder-chip.tsx`), and the server owner or
-  the holder can release a stale lock from its details (`release_team_lock`, `force` on the
-  locks DELETE, `lock-held-banner.tsx`). Clone takes a copy count (`clone_profile_copies`,
-  `profile/clone_copies.rs`; a Camoufox clone gets new noise seeds; cookies, logins and tabs
-  are copied with the folder). "Quick profile" beside New creates and launches a temporary
-  Camoufox profile (a small dialog picks its proxy first, remembering the last one in
-  `owl.quickProfileProxy`; it cannot start without one) and asks on stop whether to keep it (`profile/quick.rs`: temporary and not
-  ephemeral, unlike the local API's one-time profiles; `quick-profile-prompt.tsx`).
+  locked against bulk actions (`bulk_locked`, synced metadata, `update_profile_bulk_locked`): bulk
+  launch, stop, delete and assignments skip it and say how many; a shared profile open on another
+  member's machine shows who holds it (`lock-holder-chip.tsx`), and the server owner or the holder
+  can release a stale lock from its details (`release_team_lock`, `force` on the locks DELETE,
+  `lock-held-banner.tsx`). Clone takes a copy count (`clone_profile_copies`,
+  `profile/clone_copies.rs`) and makes a new device (`newDevice`: new fingerprint and seeds, no
+  data, proxy or VPN) or an exact copy, cookies and logins included; `clone_profile` always makes
+  an exact copy. "Quick profile" beside New creates and launches a temporary Camoufox profile (a
+  small dialog picks its proxy first, remembering the last one in `owl.quickProfileProxy`; it
+  cannot start without one) and asks on stop whether to keep it (`profile/quick.rs`: temporary and
+  not ephemeral, unlike the local API's one-time profiles; `quick-profile-prompt.tsx`).
 - Disk and backups in Settings (`local_backups.rs`, `local-storage-settings.tsx`) measures profile
-  data and clears only listed cache directories on stopped, unprotected profiles. Local copies
-  in `data/local-backups` include the stored profile and metadata, leaving password-protected
-  data sealed. Restoring verifies the digest before publishing a new, independent profile.
-  The automatic option keeps three copies, taken at most daily after a profile stops while
-  Owl is open. Manual copies stay until explicitly removed. `use-profile-maintenance.ts`
-  checks the profile traffic counters for a local monthly warning threshold.
-- `profile/startup.rs` resolves interactive startup for Camoufox and Fury. A profile or
-  template can request the last session, a blank tab or a list of sites. Older profiles
-  with start URLs keep opening those pages. Bulk bookmark actions save a per-profile list
-  for the next launch. Camoufox imports it through Places (`camoufox/bookmarks.js`), Fury
-  writes the managed folder in Default/Bookmarks. Mod+Shift+P/E/X/B open Quick profile,
-  bulk edit, CSV export and bookmarks respectively.
+  data and clears only listed cache directories on stopped, unprotected profiles. Local copies in
+  `data/local-backups` include the stored profile and metadata, leaving password-protected data
+  sealed. Restoring verifies the digest before publishing a new, independent profile. The
+  automatic option keeps three copies, taken at most daily by the backend after a profile stops
+  while Owl is open (`local_backups::after_stop`). Manual copies stay until explicitly removed.
+  `use-profile-maintenance.ts` checks the profile traffic counters for a local monthly warning
+  threshold.
+- `profile/startup.rs` resolves interactive startup for Camoufox and Fury. A profile or template
+  can request the last session, a blank tab or a list of sites. A profile without a stored mode
+  reopens its session, also when it has start URLs; setting start URLs stores the `pages` mode. A
+  link joins the session. A profile gets the shared bookmarks, its group's and its own
+  (`managed_bookmarks`), in that order. Bulk bookmark actions save a per-profile list for the next
+  launch. Camoufox imports it through Places (`camoufox/bookmarks.js`), Fury writes the managed
+  folder in Default/Bookmarks. Mod+Shift+P/E/X/B open Quick profile, bulk edit, CSV export and
+  bookmarks respectively.
 - Profile tasks (`profile_tasks.rs`, `profile-tasks-section.tsx`, device only, not synced):
   to-dos with an optional due time in a profile's details, a system notification when one
   falls due while the app runs (`use-profile-task-reminders.ts`); purging a profile drops its
@@ -295,13 +321,14 @@ Fork-specific rules:
   (`fixedSourceProfileId` in `cookie-copy-dialog.tsx`); the row menu's "copy cookies to
   profile" keeps it the target. "Select all" there takes every target, and on the cookie list
   every domain the search shows.
-- Firefox's remote agent, which every Camoufox launch starts (`--remote-debugging-port`),
-  applies its test suite's prefs (`RecommendedPreferences` in the build's `omni.ja`) wherever a
-  pref has no user value. `apz.content_response_timeout` 60000 made the wheel wait up to a
-  minute for a busy page (one just back from the background), so scrolling sometimes did
-  nothing after returning to the browser; `SCROLL_PREFS` in `camoufox_manager.rs` writes
-  Firefox's own scrolling values to `user.js` at every launch. The other recommended prefs
-  stay, since the automation may rely on them.
+- Firefox's remote agent, which every Camoufox launch starts (`--remote-debugging-port`), applies
+  its test suite's prefs (`RecommendedPreferences` in the build's `omni.ja`) wherever a pref has
+  no user value. `apz.content_response_timeout` 60000 made the wheel wait up to a minute for a
+  busy page (one just back from the background), so scrolling sometimes did nothing after
+  returning to the browser; `SCROLL_PREFS` in `camoufox/user_prefs.rs` writes Firefox's own
+  scrolling values to `user.js` at every launch. `PAGE_LIMIT_PREFS` restores Firefox's own values
+  of the limits a page can observe (pop-up blocker, navigation rate); the comment there names the
+  agent prefs that stay and why.
 - Own Owl server (`donut-sync/`, `workspace.rs`, `workspace-page.tsx`,
   `workspace-share-dialog.tsx`, the Integrations page's Server tab). Anyone runs one with
   `docker compose up` in `donut-sync/` (one container, objects on its own disk in the
@@ -346,31 +373,61 @@ Fork-specific rules:
 - An app syncs with one Owl server at a time and keeps every server it joined
   (`workspace_servers.rs`, `workspace-server-list.tsx`, "Add server" on the Server tab):
   `workspaces.json` lists them, each member token sealed in its own file under
-  `workspace-tokens/`. Joining another server, or switching, parks what the server being
-  left syncs: profiles, proxies, groups, VPNs, extensions and extension groups with sync on
-  get it turned off locally (no `updated_at` bump, nothing sent) and are listed in that
-  server's entry; switching back turns it on again, so nothing of one server reaches another.
-  Leaving a server forgets it and leaves its entities as local copies with sync off. A switch
-  or a leave waits while a shared profile is open (`WORKSPACE_PROFILES_RUNNING`).
+  `workspace-tokens/`. Joining another server, or switching, parks what the server being left
+  syncs: profiles, proxies, groups, VPNs, extensions and extension groups with sync on get it
+  turned off locally (no `updated_at` bump, nothing sent) and are listed in that server's entry;
+  switching back turns it on again, so nothing of one server reaches another. Leaving a server
+  ends the membership there (`DELETE /v1/me`), forgets it and leaves its entities as local copies
+  with sync off. A switch or a leave waits while a shared profile is open
+  (`WORKSPACE_PROFILES_RUNNING`).
+- What a sync may not lose (fork; the rules of the Sync section below still hold). A download is
+  staged beside the profile, every file checked against the manifest's hash and size, and put in
+  place at once (`sync/incoming.rs`), so a transfer cut in the middle leaves the profile as it
+  was; one cut while its files were being moved in is finished at the next start and before a
+  launch, which answers `PROFILE_STILL_SYNCING` when it cannot be. A profile changed on both sides
+  since its last sync keeps this computer's copy in use and the other one is kept first
+  (`sync/conflict_copy.rs`): as a restore point, or, on a server without them (the Owl server), in
+  this computer's local backups. A copy that cannot be kept is not overwritten
+  (`SYNC_OTHER_COPY_NOT_KEPT`). A record read before a transfer is never written back after it
+  (`sync/records.rs`), and fields a version does not know stay in the record (`unknown_fields.rs`;
+  every struct that syncs carries `extra`, flattened). An edit stamps `updated_at` with
+  `proxy_manager::edit_stamp(previous)`, never with `now_secs()`: later than the edit before it,
+  whatever the clocks say. A delete on the server takes a local record with it unless that record
+  was edited after the last sync and later than the delete; one shared anew (`last_sync` empty) is
+  not touched by an old delete (`tombstone_outranks_local`). A failed sync is tried again by
+  itself after 15 s, 1, 3, 10 and 30 minutes (`sync/retries.rs`), a delete the server missed is
+  owed and sent later, to the server it was made on (`sync/owed_deletes.rs`,
+  `sync/pending_deletes.rs`), and quitting waits up to 60 s for the uploads of profiles that just
+  stopped. A server put back from a backup does not take profiles back: a published copy this
+  device already went past (`.donut-sync/seen`) gives way to its own.
+- Stopping a profile's sharing on an Owl server also takes its proxy, VPN, group and extensions
+  off the server (`sync/withdraw.rs`), unless another shared profile uses them. Only for a profile
+  this member shared, and only records this computer put there first (`sync/shared_here.rs`,
+  `shared_from_here.json`): one shared by a version before that list, or by a colleague, stays.
+  An expired proxy that syncs is looked up on the server before it is removed
+  (`proxy_expiry.rs`), since a colleague may have extended it. Templates and statuses belong to
+  the server in use as well: a switch marks them `local_only` until the return, and a switch cut
+  short is parked again at the next start (`workspace_servers::finish_interrupted_switch`).
 - The Server tab also installs an Owl server on a VPS (`workspace_deploy.rs`,
-  `workspace-deploy-form.tsx`): the app logs in over SSH (password, or a key file; root, or
-  sudo with or without the password), uploads the server's sources it carries
-  (`build_owl_server.rs` packs `donut-sync/` into `OUT_DIR/owl-server.tar` at build time) and
-  runs `workspace_deploy.sh` as root. The script needs Debian or Ubuntu, installs Docker
-  (get.docker.com, the distribution's packages when that refuses a release), writes
-  `/opt/owl-server/donut-sync/.env` (keeping settings it does not manage), opens ufw, starts
-  the compose file with the `https` profile and prints the owner link. When nginx already
-  holds ports 80/443 (a VPS with a site on it), Caddy stays off: the script adds its own
-  nginx site for the domain (`owl-server.conf`, kept only if `nginx -t` accepts it) and runs
-  `certbot --nginx` for it, leaving the other sites alone; any other program on those ports is
-  refused before anything is installed (`WORKSPACE_DEPLOY_PORTS_BUSY`). What it installed
-  (Docker, certbot, the nginx site, the certificate) is listed in `/opt/owl-server/installed`.
-  Without a domain the server is named `<ip-with-dashes>.sslip.io`, so a certificate comes
-  with no DNS setup; a private address is refused. The app then waits for HTTPS and joins as the owner. Running it
-  again updates the server and keeps its data (`WORKSPACE_DEPLOY_HAS_OWNER` once it has an
-  owner). Host keys are accepted and logged, not pinned. The E2E test of a real install runs
-  only with `OWL_DEPLOY_SSH`/`OWL_DEPLOY_KEY` pointing at a disposable machine (a Lima VM),
-  over plain HTTP, which only debug builds allow.
+  `workspace-deploy-form.tsx`): the app logs in over SSH (password, or a key file; root, or sudo
+  with or without the password), uploads the server's sources it carries (`build_owl_server.rs`
+  packs `donut-sync/` into `OUT_DIR/owl-server.tar` at build time) and runs `workspace_deploy.sh`
+  as root. The script needs Debian or Ubuntu, installs Docker (get.docker.com, the distribution's
+  packages when that refuses a release), writes `/opt/owl-server/donut-sync/.env` (keeping
+  settings it does not manage), opens ufw, starts the compose file with the `https` profile and
+  prints the owner link. When nginx already holds ports 80/443 (a VPS with a site on it), Caddy
+  stays off: the script adds its own nginx site for the domain (`owl-server.conf`, kept only if
+  `nginx -t` accepts it) and runs `certbot --nginx` for it, leaving the other sites alone; any
+  other program on those ports is refused before anything is installed
+  (`WORKSPACE_DEPLOY_PORTS_BUSY`). What it installed (Docker, certbot, the nginx site, the
+  certificate) is listed in `/opt/owl-server/installed`. Without a domain the server is named
+  `<ip-with-dashes>.sslip.io`, so a certificate comes with no DNS setup; a private address is
+  refused. The app then waits for HTTPS and joins as the owner. Running it again updates the
+  server and keeps its data (`WORKSPACE_DEPLOY_HAS_OWNER` once it has an owner). The first SSH
+  connection shows the host key's SHA-256 and sends the password only after a yes; keys are
+  remembered (`workspace_host_keys.rs`), and a changed one is refused until it is confirmed. The
+  E2E test of a real install runs only with `OWL_DEPLOY_SSH`/`OWL_DEPLOY_KEY` pointing at a
+  disposable machine (a Lima VM), over plain HTTP, which only debug builds allow.
 - Donut's cloud is switched off in the interface by one flag, `DONUT_CLOUD` in
   `src/lib/cloud-only-pages.ts`, with the lists beside it: the Account page (signing in, sync
   setup), the cloud Cookie Bot and the Agent console are out of the rail, the shortcuts and
@@ -393,55 +450,56 @@ Fork-specific rules:
   Camoufox. The ui suite's tests that create through the dialog, and the motion suite's
   Chromium import, are skipped with `WAYFERN_ONLY`; upstream's Wayfern code and tests stay
   for merges.
-- Owl updates itself from the fork's GitHub releases (`RELEASES_REPO` in
-  `app_auto_updater.rs`, the only source: upstream also asks donutbrowser.com, which lists
-  Donut's builds; upstream's updater, which checks at start and every hour, downloads
-  the .dmg, verifies it against the release's `SHA256SUMS.txt` and offers a restart). Only a
-  build made with `STABLE_RELEASE` (version `v<x.y.z>`) takes updates; a plain `pnpm tauri
-  build` calls itself `dev-<x.y.z>` and never updates. Every push to `main-antidetect` that
-  changes the app (not only `*.md`, `.github/`, `e2e/`, `scripts/scenarios/`, `landing/`) ships a release:
-  `release-macos.yml` asks `scripts/next-version.mjs`, which, when the version in
-  `src-tauri/tauri.conf.json` is already released, writes the next patch number to
-  `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `tauri.conf.json`; the
-  workflow commits that to the branch as "Owl <version>" and builds it. A version raised by
-  hand (a minor one) ships as it is. Pull before working on the branch again, the bump commit
-  is only on GitHub (`gh workflow run release-macos.yml` starts a release by hand). A release
-  carries the Windows installer `Owl_<v>_x64-setup.exe` (a `windows-latest` job builds it
-  natively, as upstream does, unsigned; a failure there does not hold back the macOS images,
-  and `publish` attaches and checksums it only when it is in `release-out/`) and two disk
-  images, `Owl_<v>_aarch64.dmg` and `Owl_<v>_x64.dmg` for Intel Macs
-  (cross-compiled as `x86_64-apple-darwin`; the updater picks its own architecture's): two
-  macOS runners run `scripts/release-macos.sh compile <target>` side by side and hand over
-  unsigned images; a build runs the code of every dependency, so these jobs get no secret. Two
-  `sign` jobs, which install nothing, sign, notarize and repack them (`release-macos.sh sign
-  <target>`), and a last job runs `release-macos.sh publish`, which writes `SHA256SUMS.txt`
-  and publishes only when both are signed and the `checks` jobs passed (lint, types, JS and server
-  tests on Linux; clippy and `cargo test --lib` on a Mac; `-f skip_checks=true` publishes without
-  them). The signing jobs use the `release` environment, so its secrets and required reviewers can
-  be set on GitHub. (`tauri build --target`
-  hands the triple to the sidecar build as `TAURI_ENV_TARGET_TRIPLE`; the release sidecar build in
+- Owl updates itself from the fork's GitHub releases (`RELEASES_REPO` in `app_auto_updater.rs`,
+  the only source: upstream also asks donutbrowser.com, which lists Donut's builds; upstream's
+  updater, which checks at start and every hour, downloads the .dmg, verifies it against the
+  release's `SHA256SUMS.txt` and offers a restart). On macOS `app_bundle.rs` lays the new app
+  beside the current one, checks its signature (whole, and by the running app's Developer Team for
+  the same bundle id) and swaps them, putting the current one back on a failure;
+  `download_and_prepare_app_update` takes a version only. Only a build made with `STABLE_RELEASE`
+  (version `v<x.y.z>`) takes updates; a plain `pnpm tauri build` calls itself `dev-<x.y.z>` and
+  never updates. Every push to `main-antidetect` that changes the app (not only `*.md`,
+  `.github/`, `e2e/`, `scripts/scenarios/`, `landing/`) ships a release: `release-macos.yml` asks
+  `scripts/next-version.mjs`, which, when the version in `src-tauri/tauri.conf.json` is already
+  released, writes the next patch number to `package.json`, `src-tauri/Cargo.toml`,
+  `src-tauri/Cargo.lock` and `tauri.conf.json`; the workflow commits that to the branch as "Owl
+  <version>" and builds it. A version raised by hand (a minor one) ships as it is. Pull before
+  working on the branch again, the bump commit is only on GitHub (`gh workflow run
+  release-macos.yml` starts a release by hand). A release carries the Windows installer
+  `Owl_<v>_x64-setup.exe` (a `windows-latest` job builds it natively, as upstream does, unsigned;
+  a failure there does not hold back the macOS images, and `publish` attaches and checksums it
+  only when it is in `release-out/`) and two disk images, `Owl_<v>_aarch64.dmg` and
+  `Owl_<v>_x64.dmg` for Intel Macs (cross-compiled as `x86_64-apple-darwin`; the updater picks its
+  own architecture's): two macOS runners run `scripts/release-macos.sh compile <target>` side by
+  side and hand over unsigned images; a build runs the code of every dependency, so these jobs get
+  no secret. Two `sign` jobs, which install nothing, sign, notarize and repack them
+  (`release-macos.sh sign <target>`), and a last job runs `release-macos.sh publish`, which writes
+  `SHA256SUMS.txt` and publishes only when both are signed and the `checks` jobs passed (lint,
+  types, JS and server tests on Linux; clippy and `cargo test --lib` on a Mac; `-f
+  skip_checks=true` publishes without them). The signing jobs use the `release` environment, so
+  its secrets and required reviewers can be set on GitHub. (`tauri build --target` hands the
+  triple to the sidecar build as `TAURI_ENV_TARGET_TRIPLE`; the release sidecar build in
   `copy-proxy-binary.mjs` sets `MACOSX_DEPLOYMENT_TARGET` from `minimumSystemVersion` as `tauri
   build` does: without it every crate with C code got other fingerprints and the app build
   compiled the whole crate graph a second time, about 15 minutes), with the signing certificate
-  and the API key from the repository's Actions secrets (listed in the workflow). The script
-  also runs on this Mac (`build <target>` does both halves).
-  Publishing is public (the repository is public): ask before pushing app changes to
-  `main-antidetect` or starting the workflow. Settings → Advanced
-  turns the automatic install off (`disable_auto_updates`), and About checks for updates when
-  it opens and has its own button (upstream's, through `check_for_app_updates_manual`). A
-  known update also has a button in the rail (`rail-update-button.tsx`) that stays after its
-  toast is put off: it starts the download, shows progress and restarts. The download reports
-  `app-update-progress` every 250 ms (percentage, MB/s, seconds left; `DownloadProgress` in
-  `app_auto_updater.rs`, the fork's addition: upstream's silent download left the bar at 0% until
-  ready), then `verifying` and `installing`; the rail button and About draw it as a bar. The tray's "Check for
-  updates" brings the window forward and reports the result in a toast
-  (`checkForAppUpdatesNow`). A release is signed
-  with the Developer ID certificate in the keychain and notarized (`sign_target`: the sidecars and
-  the app with the hardened runtime and `entitlements.plist`, then the .dmg; both stapled), so macOS opens it without a
-  warning and keeps camera and microphone grants across updates; the identity and the App
-  Store Connect API key come from `~/.config/owl/release.env`, outside the repository, and the
-  script refuses to publish without them. Local builds stay ad-hoc signed (`signingIdentity`
-  `-` in `tauri.conf.json`).
+  and the API key from the repository's Actions secrets (listed in the workflow). The script also
+  runs on this Mac (`build <target>` does both halves). Publishing is public (the repository is
+  public): ask before pushing app changes to `main-antidetect` or starting the workflow. Settings
+  → Advanced turns the automatic install off (`disable_auto_updates`), and About checks for
+  updates when it opens and has its own button (upstream's, through
+  `check_for_app_updates_manual`). A known update also has a button in the rail
+  (`rail-update-button.tsx`) that stays after its toast is put off: it starts the download, shows
+  progress and restarts. The download reports `app-update-progress` every 250 ms (percentage,
+  MB/s, seconds left; `DownloadProgress` in `app_auto_updater.rs`, the fork's addition: upstream's
+  silent download left the bar at 0% until ready), then `verifying` and `installing`; the rail
+  button and About draw it as a bar. The tray's "Check for updates" brings the window forward and
+  reports the result in a toast (`checkForAppUpdatesNow`). A release is signed with the Developer
+  ID certificate in the keychain and notarized (`sign_target`: the sidecars and the app with the
+  hardened runtime and `entitlements.plist`, then the .dmg; both stapled), so macOS opens it
+  without a warning and keeps camera and microphone grants across updates; the identity and the
+  App Store Connect API key come from `~/.config/owl/release.env`, outside the repository, and the
+  script refuses to publish without them. Local builds stay ad-hoc signed (`signingIdentity` `-`
+  in `tauri.conf.json`).
 - A Windows installer can also be built on this Mac (`scripts/build-windows.sh`), when the
   release's Windows job cannot run: the fork cross-compiles `x86_64-pc-windows-msvc` with
   cargo-xwin (clang-cl, lld-link from Homebrew's `llvm@22`/`lld@22`) and bundles NSIS with
@@ -510,24 +568,84 @@ Fork-specific rules:
 - SSH is a proxy type (`ssh://user:password@host:port`, password or keyboard-interactive
   login). `ssh_upstream.rs` runs inside the local proxy worker: one session per upstream, one
   `direct-tcpip` channel per browser connection, TCP only. Host keys are not pinned.
-- Put fork code in its own modules and keep edits to upstream files small, so upstream merges
-  stay easy. Fork modules: `browser_runner/{launch_network,engine_common,camoufox,fury}.rs`,
+- `engine_version.rs` decides which engine a profile opens with. A profile moves up and never down
+  (`check_move`, `on_installed_engine`), its files are checked against the engine before a launch
+  (`check_profile_files`), and a version becomes a path only through `install_dir`. Every unpacker
+  counts against an `UnpackBudget` (`unpack_budget.rs`).
+- What a page can reach on this computer. Camoufox sends loopback addresses to the local proxy
+  worker too (`network.proxy.allow_hijacking_localhost`, also in `CAMOU_PREFS_1`), and with an
+  upstream the worker refuses `localhost`, loopback, link-local and unspecified addresses unless a
+  bypass rule names them (`local_destinations.rs`); private ranges stay reachable.
+  `OWL_ALLOW_LOCAL_TARGETS=1` lifts this for TCP in debug builds, for tests whose sites run on
+  this computer.
+- Plain `http://` bodies are streamed both ways (`plain_http.rs`). Block and allow lists are one
+  sorted table file per list, memory-mapped by every worker (`domain_index.rs`). In allow-list
+  mode a list that cannot be read stops the launch (`DNS_ALLOWLIST_UNREADABLE`).
+- Xray-core is v26.11.9. It refuses VLESS and Trojan without TLS or REALITY to a server outside
+  the local network, so such links are refused when parsed. A proxy of type `https` is a plaintext
+  hop, `httpstls` is TLS to the proxy; checks and launches agree on this (`reqwest_upstream_url`).
+- Text with proxies is read by `proxy_text.rs`. A line that reads in two ways is reported as
+  ambiguous, and a login is never changed to make a line fit.
+- Both local APIs are served through `local_api_guard.rs`: it raises the open-file limit, closes
+  requests that are never finished, caps connections and refuses requests a web site sends. An
+  edit through the REST or Octo API goes through `profile/edit.rs`: every value is checked first,
+  then one save, so a new editable field belongs there. Batch calls leave `bulk_locked` profiles
+  alone and report how many (`profile/bulk_lock.rs`); a call that names one profile still works on
+  it. Bulk edit writes the switches to the config of the profile's own engine (`profile/patch.rs`;
+  `src/lib/bulk-edit-fields.ts` mirrors which engine has which). Camoufox's switches for images,
+  WebRTC and WebGL are launch prefs (`DeviceSwitches` in `camoufox/user_prefs.rs`), and the drawn
+  device keeps its graphics card either way.
+- Files that hold a list, settings or a secret are written only through
+  `app_dirs::write_owner_only` (a temp file beside the target, owner-only, flushed, renamed) and
+  read through `app_dirs::read_json`, which sets a damaged file aside as `<name>.damaged-<time>`
+  instead of reading it as empty. `startup_report.rs` (`startup-notice.tsx`) shows once what the
+  last run left behind: a crash, damaged files, profiles with unreadable settings (repairable from
+  a local copy) and Quick profiles still waiting for an answer.
+- A change of a profile's password seals every file with the new key beside its old copy and drops
+  the old ones only once the new salt is saved (`rekey_profile_dir`), so one of the two passwords
+  opens the profile wherever the app stops in between. Setting or removing one replaces the whole
+  folder (`profile/sealed_swap.rs`): the old folder waits beside it until the record is saved, and
+  a start finishes or takes back what was cut short. Each of the three is an edit (`updated_at`),
+  since another device needs the salt along with the files. A record from the server never lifts a
+  password by itself: a device whose files arrived unsealed says so (`PROFILE_NOT_SEALED`) and
+  lets the person remove it there. A key held from before a change made elsewhere is dropped,
+  never used to seal: sealing deletes every file the key does not name
+  (`reencrypt_changed_files`), and a decrypted copy older than the sealed files is thrown away
+  unless it has changes. When a pull brings sealed files over readable ones, everything the sealed
+  copy does not list goes, key files and caches included (`pull_seals`, `files_outside`). A
+  profile whose files are sealed while its record knows no password does not launch
+  (`refuse_unknown_seal`). A copy with no record of its last sync is never merged with the
+  server's when only one of them is sealed: the newer is taken whole (`without_mixing`).
+- "Show window" raises Camoufox and Fury by process (`profile_window.rs`); Wayfern raises its own
+  over DevTools.
+- The macOS RAM disk of ephemeral profiles is mounted in an owner-only folder of the app cache
+  (`ephemeral_dirs/macos_ram_disk.rs`), since a volume in `/Volumes` ignores file ownership. A
+  proxy worker is signalled only when its command line names it
+  (`proxy_storage::is_proxy_worker`): a PID alone may belong to another program after a restart.
+  The GeoIP database is looked up at GitHub at most once in 10 minutes and used only when its
+  SHA-256 matches the release's `digest`. The Cloudflare page is offered only where its script
+  exists (`cloudflare_available`).
+- Put fork code in its own modules and keep edits to upstream files small, so upstream merges stay
+  easy. Fork modules:
+  `browser_runner/{launch_network,launch_route,engine_common,camoufox,fury}.rs`,
   `api_client/{camoufox,fury}.rs`, `camoufox/`, `camoufox_manager.rs`, `fury/`,
-  `interface_language.rs`, `donut_cloud.rs`,
-  `profile/{after_exit,camoufox,fury}.rs`, `ssh_upstream.rs`,
-  `cookie_robot.rs`, `dropped_files.rs`, `octo_compat_api.rs`, `synchronizer_bidi.rs`,
-  `profile_tasks.rs`, `profiles_export.rs`, `proxy_expiry.rs`, `proxy_replace.rs`,
-  `proxy_reconnect.rs`,
-  `profile/{quick,clone_copies}.rs`,
-  `proxy_generator/`,
-  `workspace.rs`,
+  `interface_language.rs`, `donut_cloud.rs`, `unknown_fields.rs`, `profile_window.rs`,
+  `startup_report.rs`, `engine_version.rs`, `app_bundle.rs`, `unpack_budget.rs`,
+  `local_api_guard.rs`, `local_api_access.rs`, `local_ports.rs`, `local_destinations.rs`,
+  `plain_http.rs`, `domain_index.rs`, `proxy_text.rs`, `workspace_host_keys.rs`,
+  `proxy_manager/adoption.rs`, `ephemeral_dirs/macos_ram_disk.rs`,
+  `vpn_extension_detect/firefox_scan.rs`, `octo_compat_api/`,
+  `sync/{incoming,conflict_copy,records,retries,owed_deletes,shared_here,withdraw}.rs`,
+  `profile/{after_exit,camoufox,fury}.rs`, `ssh_upstream.rs`, `cookie_robot.rs`,
+  `dropped_files.rs`, `octo_compat_api.rs`, `synchronizer_bidi.rs`, `profile_tasks.rs`,
+  `profiles_export.rs`, `proxy_expiry.rs`, `proxy_replace.rs`, `proxy_reconnect.rs`,
+  `profile/{quick,clone_copies,edit,bulk_lock,sealed_swap}.rs`, `proxy_generator/`, `workspace.rs`,
   `workspace_deploy.rs` (with `workspace_deploy.sh` and `build_owl_server.rs`),
-  `workspace_servers.rs`, `workspace_api.rs`, and on the
-  frontend `camoufox-config-dialog.tsx`, `shared-camoufox-config-form.tsx`,
-  `cookie-robot-dialog.tsx`, `interface-language-field.tsx`,
+  `workspace_servers.rs`, `workspace_api.rs`, and on the frontend `camoufox-config-dialog.tsx`,
+  `shared-camoufox-config-form.tsx`, `cookie-robot-dialog.tsx`, `interface-language-field.tsx`,
   `workspace-page.tsx`, `workspace-share-dialog.tsx`, `workspace-deploy-form.tsx`,
-  `workspace-server-list.tsx`, `workspace-api-panel.tsx`, `proxy-generator-*.tsx`; on the server `donut-sync/src/storage/`,
-  `donut-sync/src/workspace/` and `donut-sync/src/cli.ts`.
+  `workspace-server-list.tsx`, `workspace-api-panel.tsx`, `proxy-generator-*.tsx`; on the server
+  `donut-sync/src/storage/`, `donut-sync/src/workspace/` and `donut-sync/src/cli.ts`.
 - Keep the AGPL license and upstream copyright notices.
 - Commit only when the user asks.
 
@@ -791,7 +909,21 @@ evidence to the owning suite. `e2e:smoke` fails if command registration and the 
 Three log surfaces, in order of usefulness:
 
 - Owl GUI: `~/Library/Logs/com.company.antidetect/Antidetect.log` on macOS (newest = active session; older `Antidetect_<date>.log` are rotated). The GUI, Tauri, `browser_runner`, `proxy_manager`, and `sync` all log here, and uncaught frontend errors arrive with the `webview` target. Search for `profile=<uuid>` to follow a launch: `Proxy worker started`, then `Browser launched` (or `Browser launch failed` / `Browser launch blocked`), then `Browser stopped` or `Browser exited`. Dev builds write to `AntidetectDev.log` instead.
-- donut-proxy worker: `$TMPDIR/donut-proxy-<config_id>.log`. One file per worker process (each profile launch spawns a fresh one); same line shape as the app log, with UTC timestamps. Its first line is `Worker started kind=proxy|vpn id= pid= listen= upstream=<scheme://host:port|direct> ...` (never credentials) and, when it stops on its own, its last is `Worker exiting ... reason=`; a worker the app kills writes no last line, so read the app's `Proxy worker stopped id=<id>` instead. Map a worker to its launch via `Proxy worker started id=<id> ... profile=<uuid>` and `Proxy worker stopped id=<id> ... reason=...` (`browser_exited(<browser pid>)`, `orphan_at_startup`, ...) in Antidetect.log. Upstream rejects (status lines like `HTTP/1.1 402 user reached limit`) and tunnel errors are at WARN as `CONNECT tunnel failed err="..." suppressed_30s=N`, at most once per 30s per message, with the destination host replaced by `<target>`. Destinations (accepted CONNECT requests, per-request detail) are at DEBUG or TRACE on purpose, so the log is not a list of visited sites; set `RUST_LOG=donutbrowser_lib::proxy_server=debug` (or `=trace`) in the app's environment to see them; it overrides the INFO default. The worker writes its traffic stats file at most once a minute, and again when it gets SIGTERM.
+- donut-proxy worker: `$TMPDIR/donut-proxy-<config_id>.log`. One file per worker process (each
+  profile launch spawns a fresh one); same line shape as the app log, with UTC timestamps. Its
+  first line is `Worker started kind=proxy|vpn id= pid= listen=
+  upstream=<scheme://host:port|direct> ...` (never credentials) and, when it stops on its own, its
+  last is `Worker exiting ... reason=`; a worker the app kills writes no last line, so read the
+  app's `Proxy worker stopped id=<id>` instead. Map a worker to its launch via `Proxy worker
+  started id=<id> ... profile=<uuid>` and `Proxy worker stopped id=<id> ... reason=...`
+  (`browser_exited(<browser pid>)`, `orphan_at_startup`, ...) in Antidetect.log. Upstream rejects
+  (status lines like `HTTP/1.1 402 user reached limit`) and tunnel errors are at WARN as `CONNECT
+  tunnel failed err="..." suppressed_30s=N`, at most once per 30s per message, with the
+  destination host replaced by `<target>`. Destinations (accepted CONNECT requests, per-request
+  detail) are at DEBUG or TRACE on purpose, so the log is not a list of visited sites; set
+  `RUST_LOG=donutbrowser_lib::proxy_server=debug` (or `=trace`) in the app's environment to see
+  them; it overrides the INFO default. The worker writes its traffic stats file at most once every
+  five minutes, and again when it gets SIGTERM.
 
 Linux/Windows swap `~/Library/Logs/com.company.antidetect/` for the platform-appropriate location (see `app_dirs::app_name()`), but the `$TMPDIR` worker logs are always under the system temp dir.
 

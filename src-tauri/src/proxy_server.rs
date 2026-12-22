@@ -1,11 +1,10 @@
 use crate::bypass_rules::BypassMatcher;
+use crate::domain_index::DomainSet;
+use crate::plain_http::{answer, RelayBody};
 use crate::proxy_storage::ProxyConfig;
 use crate::traffic_stats::{
   get_traffic_tracker, init_traffic_tracker, LiveTrafficTracker, UpstreamOutcome,
 };
-use http_body_util::{BodyExt, Full};
-use hyper::body::Bytes;
-use hyper::header::{HeaderName, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
@@ -28,89 +27,6 @@ pub(crate) trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncStream for T {}
 pub(crate) type BoxedAsyncStream = Box<dyn AsyncStream>;
 use url::Url;
-
-/// Domain names sorted and deduplicated in one byte buffer, found by binary
-/// search. Every worker loads its own copy of a list of up to ~700k names; a
-/// `HashSet<String>` of that many costs several times the bytes of the names.
-#[derive(Default)]
-struct DomainSet {
-  bytes: Vec<u8>,
-  /// Where each name starts in `bytes`; it ends where the next one starts.
-  starts: Vec<u32>,
-}
-
-impl DomainSet {
-  /// One name per line, lowercased and trimmed; blank lines and lines that
-  /// start with `#` are skipped.
-  fn from_lines(content: &str) -> Result<Self, Box<dyn std::error::Error>> {
-    let mut buf: Vec<u8> = Vec::with_capacity(content.len());
-    let mut spans: Vec<(u32, u32)> = Vec::new();
-    for line in content.lines() {
-      if line.starts_with('#') {
-        continue;
-      }
-      let name = line.trim();
-      if name.is_empty() {
-        continue;
-      }
-      let start = buf.len();
-      if name.is_ascii() {
-        buf.extend(name.bytes().map(|b| b.to_ascii_lowercase()));
-      } else {
-        buf.extend_from_slice(name.to_lowercase().as_bytes());
-      }
-      let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(buf.len())) else {
-        return Err("blocklist is larger than 4 GB".into());
-      };
-      spans.push((start, end));
-    }
-    let name = |&(start, end): &(u32, u32)| &buf[start as usize..end as usize];
-    spans.sort_unstable_by(|a, b| name(a).cmp(name(b)));
-    spans.dedup_by(|a, b| name(&*a) == name(&*b));
-
-    let mut set = DomainSet {
-      bytes: Vec::with_capacity(spans.iter().map(|s| (s.1 - s.0) as usize).sum()),
-      starts: Vec::with_capacity(spans.len()),
-    };
-    for span in &spans {
-      // Fits: the result is never longer than `buf`, checked above.
-      set.starts.push(set.bytes.len() as u32);
-      set.bytes.extend_from_slice(name(span));
-    }
-    Ok(set)
-  }
-
-  fn len(&self) -> usize {
-    self.starts.len()
-  }
-
-  fn is_empty(&self) -> bool {
-    self.starts.is_empty()
-  }
-
-  fn name(&self, index: usize) -> &[u8] {
-    let start = self.starts[index] as usize;
-    let end = self
-      .starts
-      .get(index + 1)
-      .map_or(self.bytes.len(), |&end| end as usize);
-    &self.bytes[start..end]
-  }
-
-  fn contains(&self, name: &str) -> bool {
-    let needle = name.as_bytes();
-    let (mut low, mut high) = (0, self.starts.len());
-    while low < high {
-      let mid = low + (high - low) / 2;
-      match self.name(mid).cmp(needle) {
-        std::cmp::Ordering::Less => low = mid + 1,
-        std::cmp::Ordering::Greater => high = mid,
-        std::cmp::Ordering::Equal => return true,
-      }
-    }
-    false
-  }
-}
 
 #[derive(Clone)]
 pub struct BlocklistMatcher {
@@ -146,9 +62,7 @@ impl BlocklistMatcher {
     path: &str,
     allowlist_mode: bool,
   ) -> Result<Self, Box<dyn std::error::Error>> {
-    let content = std::fs::read_to_string(path)?;
-    let domains = DomainSet::from_lines(&content)?;
-    drop(content);
+    let domains = DomainSet::load(std::path::Path::new(path))?;
     log::debug!(
       "Blocklist loaded domains={} mode={} path=\"{path}\"",
       domains.len(),
@@ -315,17 +229,17 @@ async fn handle_request(
   bypass_matcher: BypassMatcher,
   blocklist_matcher: BlocklistMatcher,
   resolver: Option<crate::profile_dns::ProfileResolver>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
+) -> Result<Response<RelayBody>, Infallible> {
   // CONNECT cannot be tunneled on the hyper path: hyper owns the connection
   // and would keep parsing the post-200 tunnel bytes (TLS) as HTTP. This is
   // only reachable when a kept-alive connection that started as plain HTTP
   // later sends CONNECT — refuse and close so the browser retries on a fresh
   // connection, which the peek path classifies as CONNECT and tunnels.
   if req.method() == Method::CONNECT {
-    let mut response = Response::new(Full::new(Bytes::from(
+    let mut response = answer(
+      StatusCode::NOT_IMPLEMENTED,
       "CONNECT is not supported on a reused connection",
-    )));
-    *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
+    );
     response.headers_mut().insert(
       hyper::header::CONNECTION,
       hyper::header::HeaderValue::from_static("close"),
@@ -333,15 +247,16 @@ async fn handle_request(
     return Ok(response);
   }
 
-  // Handle regular HTTP requests
-  handle_http(
-    req,
-    upstream_url,
-    bypass_matcher,
-    blocklist_matcher,
-    resolver,
+  Ok(
+    handle_http(
+      req,
+      upstream_url,
+      bypass_matcher,
+      blocklist_matcher,
+      resolver,
+    )
+    .await,
   )
-  .await
 }
 
 /// Extract percent-decoded (username, password) from the upstream URL.
@@ -352,7 +267,7 @@ async fn handle_request(
 /// we must decode here — otherwise the upstream SOCKS5 / HTTP CONNECT
 /// receives `%40` instead of `@`, breaking RFC1929 user/password
 /// authentication or HTTP Basic-Auth
-fn upstream_userpass(upstream: &Url) -> (String, String) {
+pub(crate) fn upstream_userpass(upstream: &Url) -> (String, String) {
   let username = urlencoding::decode(upstream.username())
     .map(|cow| cow.into_owned())
     .unwrap_or_default();
@@ -570,595 +485,6 @@ async fn connect_via_socks(
   }
 }
 
-/// How the body of a buffered response is framed on the wire.
-enum BufferedBody {
-  /// The body follows the header block in `bytes` exactly as the upstream sent
-  /// it.
-  AsSent,
-  /// The upstream used `Transfer-Encoding: chunked`; this is the de-framed body.
-  Dechunked(Vec<u8>),
-  /// The upstream declared chunked but the framing never completed. Nothing can
-  /// be forwarded: the chunk-size lines are not body bytes, and a half-decoded
-  /// body reaches the browser as a complete-looking short one.
-  BrokenChunks,
-}
-
-/// A buffered HTTP response read off a raw upstream stream.
-struct BufferedHttpResponse {
-  bytes: Vec<u8>,
-  body: BufferedBody,
-  /// True when the read stopped at `MAX_HTTP_HEADER_BUFFER` /
-  /// `MAX_HTTP_RESPONSE_BUFFER` rather than at the end of the response, so
-  /// `bytes` holds only a prefix. Callers must fail the request instead of
-  /// forwarding it: hyper derives a fresh Content-Length from whatever body it
-  /// is handed, so a truncated response reaches the browser as a well-formed,
-  /// self-consistent short one and silently corrupts the download.
-  truncated: bool,
-}
-
-/// Progress of a chunked body walk.
-enum ChunkedState {
-  /// The terminating zero-length chunk was reached.
-  Complete,
-  /// Well-formed so far, but the terminating chunk has not arrived yet.
-  Incomplete,
-  /// The framing itself is broken, so no further byte of it can be trusted.
-  Malformed,
-}
-
-/// Decode as much of a `Transfer-Encoding: chunked` body as `body` holds,
-/// appending the payload to `out` and advancing `cursor` past every chunk
-/// consumed in full. Carrying the cursor across reads keeps a body that arrives
-/// in many pieces a single linear walk instead of one per read.
-///
-/// Any trailer section after the zero-length chunk is dropped; hyper re-derives
-/// the framing of the response it sends.
-fn decode_chunked(body: &[u8], cursor: &mut usize, out: &mut Vec<u8>) -> ChunkedState {
-  loop {
-    let rest = &body[*cursor..];
-    let Some(line_end) = rest.windows(2).position(|w| w == b"\r\n") else {
-      return ChunkedState::Incomplete;
-    };
-    let Ok(header) = std::str::from_utf8(&rest[..line_end]) else {
-      return ChunkedState::Malformed;
-    };
-    // A chunk extension (`;name=value`) may follow the size and carries nothing
-    // this proxy acts on.
-    let size_text = header.split(';').next().unwrap_or("").trim();
-    let Ok(size) = usize::from_str_radix(size_text, 16) else {
-      return ChunkedState::Malformed;
-    };
-    // A chunk larger than the whole buffer cap can never be satisfied, and
-    // rejecting it here keeps the offset arithmetic below overflow-free.
-    if size > MAX_HTTP_RESPONSE_BUFFER {
-      return ChunkedState::Malformed;
-    }
-    if size == 0 {
-      return ChunkedState::Complete;
-    }
-    let data_start = line_end + 2;
-    let data_end = data_start + size;
-    let Some(trailing) = rest.get(data_end..) else {
-      return ChunkedState::Incomplete;
-    };
-    if trailing.len() < 2 {
-      return ChunkedState::Incomplete;
-    }
-    if !trailing.starts_with(b"\r\n") {
-      return ChunkedState::Malformed;
-    }
-    out.extend_from_slice(&rest[data_start..data_end]);
-    *cursor += data_end + 2;
-  }
-}
-
-/// True when this raw header block declares `Transfer-Encoding: chunked`.
-fn declares_chunked(header_block: &[u8]) -> bool {
-  String::from_utf8_lossy(header_block).lines().any(|line| {
-    let line = line.to_lowercase();
-    line.starts_with("transfer-encoding:") && line.contains("chunked")
-  })
-}
-
-/// Headers hyper re-derives for the `Full<Bytes>` body this proxy builds, plus
-/// the hop-by-hop set. Forwarding the upstream's own framing would fight
-/// hyper's and corrupt every response through these paths.
-const NON_FORWARDED_RESPONSE_HEADERS: &[&str] = &[
-  "content-length",
-  "transfer-encoding",
-  "connection",
-  "keep-alive",
-  "proxy-connection",
-  "upgrade",
-  "trailer",
-  "te",
-];
-
-/// Copy an upstream's response headers onto a response assembled from raw
-/// bytes. The SOCKS4 and Shadowsocks paths speak HTTP by hand, and without this
-/// a redirect loses its `Location`, a sign-in loses its `Set-Cookie` and a
-/// compressed body arrives with no `Content-Encoding` to undo it.
-///
-/// `header_block` is the raw header bytes including the status line; a trailing
-/// blank line is tolerated. A line that does not parse is dropped rather than
-/// failing the whole response, and `HeaderName`/`HeaderValue` do the rejecting,
-/// so a hostile upstream cannot smuggle a header past this.
-fn forward_upstream_headers(response: &mut Response<Full<Bytes>>, header_block: &[u8]) {
-  let block = String::from_utf8_lossy(header_block);
-  for line in block.split("\r\n").skip(1) {
-    let Some((name, value)) = line.split_once(':') else {
-      continue;
-    };
-    let name = name.trim();
-    if NON_FORWARDED_RESPONSE_HEADERS
-      .iter()
-      .any(|skipped| name.eq_ignore_ascii_case(skipped))
-    {
-      continue;
-    }
-    let (Ok(name), Ok(value)) = (
-      HeaderName::from_bytes(name.as_bytes()),
-      HeaderValue::from_str(value.trim()),
-    ) else {
-      continue;
-    };
-    // `append`, not `insert`: every `Set-Cookie` has to survive.
-    response.headers_mut().append(name, value);
-  }
-}
-
-/// Read a full HTTP response from `stream` into a buffer: headers first
-/// (capped at `MAX_HTTP_HEADER_BUFFER` — a peer streaming data that never
-/// contains CRLFCRLF must not grow memory unboundedly), then the body per
-/// Content-Length or until close, with the total capped at
-/// `MAX_HTTP_RESPONSE_BUFFER`. Hitting either cap sets `truncated`.
-async fn read_http_response_buffer<S: AsyncRead + Unpin>(stream: &mut S) -> BufferedHttpResponse {
-  let mut response_buffer = Vec::with_capacity(8192);
-  let mut temp_buf = [0u8; 4096];
-  let mut content_length: Option<usize> = None;
-  let mut is_chunked = false;
-  let mut truncated = false;
-  let mut body = BufferedBody::AsSent;
-
-  // Read until we have complete headers
-  loop {
-    if response_buffer.len() > MAX_HTTP_HEADER_BUFFER {
-      log::warn!(
-        "Upstream response headers too large; read aborted limit_bytes={MAX_HTTP_HEADER_BUFFER}"
-      );
-      truncated = true;
-      break;
-    }
-    match stream.read(&mut temp_buf).await {
-      Ok(0) => break, // Connection closed
-      Ok(n) => {
-        response_buffer.extend_from_slice(&temp_buf[..n]);
-        // Check for end of headers (\r\n\r\n)
-        if let Some(pos) = response_buffer.windows(4).position(|w| w == b"\r\n\r\n") {
-          // Parse headers
-          let headers_str = String::from_utf8_lossy(&response_buffer[..pos + 4]);
-          for line in headers_str.lines() {
-            let line_lower = line.to_lowercase();
-            if line_lower.starts_with("content-length:") {
-              if let Some(len_str) = line.split(':').nth(1) {
-                if let Ok(len) = len_str.trim().parse::<usize>() {
-                  content_length = Some(len);
-                }
-              }
-            } else if line_lower.starts_with("transfer-encoding:") && line_lower.contains("chunked")
-            {
-              is_chunked = true;
-            }
-          }
-          // Read body if Content-Length is specified and we don't have it all
-          if let Some(cl) = content_length {
-            let body_start = pos + 4;
-            let body_received = response_buffer.len() - body_start;
-            if body_received < cl {
-              // Read remaining body (but don't use read_exact as connection might close)
-              let remaining = cl - body_received;
-              let mut read_so_far = 0;
-              while read_so_far < remaining {
-                if response_buffer.len() >= MAX_HTTP_RESPONSE_BUFFER {
-                  log::warn!(
-                    "Upstream response too large; not forwarded limit_bytes={MAX_HTTP_RESPONSE_BUFFER}"
-                  );
-                  truncated = true;
-                  break;
-                }
-                match stream.read(&mut temp_buf).await {
-                  Ok(0) => break, // Connection closed
-                  Ok(m) => {
-                    let to_read = (remaining - read_so_far).min(m);
-                    response_buffer.extend_from_slice(&temp_buf[..to_read]);
-                    read_so_far += to_read;
-                    if to_read < m {
-                      // More data than needed, might be next response - stop here
-                      break;
-                    }
-                  }
-                  Err(_) => break,
-                }
-              }
-            }
-          } else if is_chunked {
-            // A chunked body has no Content-Length, so the framing itself says
-            // where it ends. Walk it as the bytes arrive, and de-frame it here:
-            // the chunk-size lines are not body bytes, and forwarding them left
-            // the browser rendering the framing.
-            let body_start = pos + 4;
-            let mut cursor = 0;
-            let mut decoded = Vec::new();
-            let state = loop {
-              match decode_chunked(&response_buffer[body_start..], &mut cursor, &mut decoded) {
-                ChunkedState::Incomplete => {}
-                terminal => break terminal,
-              }
-              if response_buffer.len() >= MAX_HTTP_RESPONSE_BUFFER {
-                log::warn!(
-                  "Upstream chunked response too large; not forwarded limit_bytes={MAX_HTTP_RESPONSE_BUFFER}"
-                );
-                truncated = true;
-                break ChunkedState::Incomplete;
-              }
-              match stream.read(&mut temp_buf).await {
-                Ok(0) => break ChunkedState::Incomplete,
-                Ok(n) => response_buffer.extend_from_slice(&temp_buf[..n]),
-                Err(_) => break ChunkedState::Incomplete,
-              }
-            };
-            body = match state {
-              ChunkedState::Complete => BufferedBody::Dechunked(decoded),
-              _ => BufferedBody::BrokenChunks,
-            };
-          } else {
-            // No Content-Length and not chunked - read until connection closes
-            // But limit to reasonable size to avoid memory issues
-            loop {
-              if response_buffer.len() >= MAX_HTTP_RESPONSE_BUFFER {
-                log::warn!(
-                  "Upstream response too large; not forwarded limit_bytes={MAX_HTTP_RESPONSE_BUFFER}"
-                );
-                truncated = true;
-                break;
-              }
-              match stream.read(&mut temp_buf).await {
-                Ok(0) => break, // Connection closed
-                Ok(n) => {
-                  response_buffer.extend_from_slice(&temp_buf[..n]);
-                }
-                Err(_) => break,
-              }
-            }
-          }
-          break;
-        }
-      }
-      Err(e) => {
-        warn_upstream_failure("Upstream response read failed", &e.to_string(), None);
-        break;
-      }
-    }
-  }
-
-  BufferedHttpResponse {
-    bytes: response_buffer,
-    body,
-    truncated,
-  }
-}
-
-async fn handle_http_via_socks4(
-  req: Request<hyper::body::Incoming>,
-  upstream_url: &str,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-  // Parse upstream SOCKS4 proxy URL
-  let upstream = match Url::parse(upstream_url) {
-    Ok(url) => url,
-    Err(e) => {
-      warn_upstream_failure("SOCKS4 upstream URL invalid", &e.to_string(), None);
-      let mut response = Response::new(Full::new(Bytes::from("Invalid proxy URL")));
-      *response.status_mut() = StatusCode::BAD_GATEWAY;
-      return Ok(response);
-    }
-  };
-
-  let (socks_host, socks_port) = upstream_endpoint(&upstream, 1080);
-
-  // Parse target from request URI
-  let target_uri = req.uri();
-  let target_host = target_uri.host().unwrap_or("localhost");
-  let target_port = target_uri.port_u16().unwrap_or(80);
-
-  // Connect to SOCKS4 proxy
-  let mut socks_stream = match crate::dialer::connect_host(
-    "SOCKS4 upstream",
-    socks_host,
-    socks_port,
-    UPSTREAM_DIAL_TIMEOUT,
-  )
-  .await
-  {
-    Ok(stream) => stream,
-    Err(e) => {
-      warn_upstream_failure("SOCKS4 upstream connect failed", &e.to_string(), None);
-      let mut response = Response::new(Full::new(Bytes::from(format!(
-        "Failed to connect to SOCKS4 proxy: {e}"
-      ))));
-      *response.status_mut() = if e.kind() == io::ErrorKind::TimedOut {
-        StatusCode::GATEWAY_TIMEOUT
-      } else {
-        StatusCode::BAD_GATEWAY
-      };
-      return Ok(response);
-    }
-  };
-
-  // Build a SOCKS4a CONNECT request. We deliberately do NOT resolve the target
-  // hostname locally: tokio::net::lookup_host would call the HOST resolver
-  // (getaddrinfo), leaking the destination domain to the host's DNS server and
-  // defeating the per-profile proxy. SOCKS4a has the PROXY resolve the name —
-  // send the sentinel IP 0.0.0.x (x != 0), then the NULL-terminated userid, then
-  // the NULL-terminated hostname. (Most SOCKS4 proxies support 4a; a legacy
-  // SOCKS4-only proxy without remote DNS cannot be used leak-free for plaintext
-  // HTTP — prefer SOCKS5 there.)
-  let mut socks_request = vec![0x04, 0x01]; // SOCKS4, CONNECT
-  socks_request.extend_from_slice(&target_port.to_be_bytes());
-  socks_request.extend_from_slice(&[0, 0, 0, 1]); // 0.0.0.1 => SOCKS4a remote-DNS marker
-  socks_request.push(0); // empty userid, NULL-terminated
-  socks_request.extend_from_slice(target_host.as_bytes()); // hostname for the proxy to resolve
-  socks_request.push(0); // NULL-terminated hostname
-
-  // Send SOCKS4 CONNECT request
-  if let Err(e) = socks_stream.write_all(&socks_request).await {
-    warn_upstream_failure("SOCKS4 upstream request send failed", &e.to_string(), None);
-    let mut response = Response::new(Full::new(Bytes::from(format!(
-      "Failed to send SOCKS4 request: {}",
-      e
-    ))));
-    *response.status_mut() = StatusCode::BAD_GATEWAY;
-    return Ok(response);
-  }
-
-  // Read SOCKS4 response
-  let mut socks_response = [0u8; 8];
-  match tokio::time::timeout(
-    UPSTREAM_DIAL_TIMEOUT,
-    socks_stream.read_exact(&mut socks_response),
-  )
-  .await
-  {
-    Ok(Ok(_)) => {}
-    Ok(Err(e)) => {
-      warn_upstream_failure("SOCKS4 upstream reply read failed", &e.to_string(), None);
-      let mut response = Response::new(Full::new(Bytes::from(format!(
-        "Failed to read SOCKS4 response: {}",
-        e
-      ))));
-      *response.status_mut() = StatusCode::BAD_GATEWAY;
-      return Ok(response);
-    }
-    Err(_) => {
-      warn_upstream_failure("SOCKS4 upstream reply read failed", "timed out", None);
-      let mut response = Response::new(Full::new(Bytes::from(
-        "SOCKS4 handshake response timed out",
-      )));
-      *response.status_mut() = StatusCode::GATEWAY_TIMEOUT;
-      return Ok(response);
-    }
-  }
-
-  // Check SOCKS4 response (second byte should be 0x5A for success)
-  if socks_response[1] != 0x5A {
-    warn_upstream_failure(
-      "SOCKS4 upstream rejected",
-      &format!("code={:#04x}", socks_response[1]),
-      None,
-    );
-    let mut response = Response::new(Full::new(Bytes::from("SOCKS4 connection failed")));
-    *response.status_mut() = StatusCode::BAD_GATEWAY;
-    return Ok(response);
-  }
-
-  forward_http_over_stream(req, socks_stream, "SOCKS4").await
-}
-
-/// Send a plain-HTTP request over a stream that already reaches the origin (a
-/// SOCKS4 tunnel, or a tunnel to an address from the profile DNS server) and
-/// buffer the response. `via` names the path in warnings.
-async fn forward_http_over_stream<S: AsyncRead + AsyncWrite + Unpin>(
-  req: Request<hyper::body::Incoming>,
-  mut stream: S,
-  via: &str,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-  // Extract domain for traffic tracking
-  let domain = req
-    .uri()
-    .host()
-    .map(|h| h.to_string())
-    .unwrap_or_else(|| "unknown".to_string());
-  let target_uri = req.uri().clone();
-  let target_host = target_uri.host().unwrap_or("localhost");
-  let target_port = target_uri.port_u16().unwrap_or(80);
-
-  // Build HTTP request line
-  let method = req.method().as_str();
-  let path = target_uri
-    .path_and_query()
-    .map(|pq| pq.as_str())
-    .unwrap_or("/");
-  let http_version = if req.version() == hyper::Version::HTTP_11 {
-    "HTTP/1.1"
-  } else {
-    "HTTP/1.0"
-  };
-
-  let mut http_request = format!("{} {} {}\r\n", method, path, http_version);
-
-  // Add Host header if not present
-  let mut has_host = false;
-  for (name, value) in req.headers().iter() {
-    if name.as_str().eq_ignore_ascii_case("host") {
-      has_host = true;
-    }
-    // Skip proxy-specific headers
-    if name.as_str().eq_ignore_ascii_case("proxy-authorization")
-      || name.as_str().eq_ignore_ascii_case("proxy-connection")
-      || name.as_str().eq_ignore_ascii_case("proxy-authenticate")
-    {
-      continue;
-    }
-    // Skip Content-Length and Transfer-Encoding - we'll add our own Content-Length
-    // based on the collected body size. Having both violates HTTP/1.1 (RFC 7230).
-    if name.as_str().eq_ignore_ascii_case("content-length")
-      || name.as_str().eq_ignore_ascii_case("transfer-encoding")
-    {
-      continue;
-    }
-    if let Ok(val) = value.to_str() {
-      http_request.push_str(&format!("{}: {}\r\n", name.as_str(), val));
-    }
-  }
-
-  if !has_host {
-    http_request.push_str(&format!("Host: {}:{}\r\n", target_host, target_port));
-  }
-
-  // Get body
-  let body_bytes = match req.collect().await {
-    Ok(collected) => collected.to_bytes(),
-    Err(_) => Bytes::new(),
-  };
-
-  // Add Content-Length if there's a body
-  if !body_bytes.is_empty() {
-    http_request.push_str(&format!("Content-Length: {}\r\n", body_bytes.len()));
-  }
-
-  http_request.push_str("\r\n");
-
-  // Send HTTP request
-  if let Err(e) = stream.write_all(http_request.as_bytes()).await {
-    warn_upstream_failure(
-      &format!("HTTP request send via {via} failed"),
-      &e.to_string(),
-      Some(&domain),
-    );
-    let mut response = Response::new(Full::new(Bytes::from(format!(
-      "Failed to send HTTP request: {}",
-      e
-    ))));
-    *response.status_mut() = StatusCode::BAD_GATEWAY;
-    return Ok(response);
-  }
-
-  // Send body if present
-  if !body_bytes.is_empty() {
-    if let Err(e) = stream.write_all(&body_bytes).await {
-      warn_upstream_failure(
-        &format!("HTTP body send via {via} failed"),
-        &e.to_string(),
-        Some(&domain),
-      );
-      let mut response = Response::new(Full::new(Bytes::from(format!(
-        "Failed to send HTTP body: {}",
-        e
-      ))));
-      *response.status_mut() = StatusCode::BAD_GATEWAY;
-      return Ok(response);
-    }
-  }
-
-  // Read HTTP response, bounded in both size and time so a stalled or
-  // never-terminating upstream cannot pin this task (and its connection
-  // permit) forever.
-  let buffered = match tokio::time::timeout(
-    PLAIN_HTTP_EXCHANGE_TIMEOUT,
-    read_http_response_buffer(&mut stream),
-  )
-  .await
-  {
-    Ok(buffer) => buffer,
-    Err(_) => {
-      warn_upstream_failure(
-        &format!("HTTP response via {via} failed"),
-        "timed out",
-        None,
-      );
-      let mut response = Response::new(Full::new(Bytes::from("Upstream response timed out")));
-      *response.status_mut() = StatusCode::GATEWAY_TIMEOUT;
-      return Ok(response);
-    }
-  };
-
-  // A capped read holds only a prefix of the body. Forwarding it would hand the
-  // browser a complete-looking short response, so fail the request instead.
-  if buffered.truncated {
-    warn_upstream_failure(
-      &format!("HTTP response via {via} failed"),
-      "exceeded the buffer cap; truncated body not forwarded",
-      None,
-    );
-    let mut response = Response::new(Full::new(Bytes::from(
-      "Upstream response too large to buffer",
-    )));
-    *response.status_mut() = StatusCode::BAD_GATEWAY;
-    return Ok(response);
-  }
-  let BufferedHttpResponse {
-    bytes: response_buffer,
-    body: buffered_body,
-    ..
-  } = buffered;
-
-  // Parse HTTP response
-  let response_str = String::from_utf8_lossy(&response_buffer);
-  let mut lines = response_str.lines();
-  let status_line = lines.next().unwrap_or("HTTP/1.1 500 Internal Server Error");
-  let status_parts: Vec<&str> = status_line.split_whitespace().collect();
-  let status_code = status_parts
-    .get(1)
-    .and_then(|s| s.parse::<u16>().ok())
-    .unwrap_or(500);
-
-  // Find header/body boundary
-  let header_end = response_buffer
-    .windows(4)
-    .position(|w| w == b"\r\n\r\n")
-    .map(|p| p + 4)
-    .unwrap_or(response_buffer.len());
-
-  let body = match buffered_body {
-    BufferedBody::AsSent => response_buffer[header_end..].to_vec(),
-    BufferedBody::Dechunked(body) => body,
-    BufferedBody::BrokenChunks => {
-      warn_upstream_failure(
-        &format!("HTTP response via {via} failed"),
-        "chunked body did not decode",
-        None,
-      );
-      let mut response = Response::new(Full::new(Bytes::from("Malformed upstream response")));
-      *response.status_mut() = StatusCode::BAD_GATEWAY;
-      return Ok(response);
-    }
-  };
-
-  // Record request in traffic tracker
-  let response_size = body.len() as u64;
-  if let Some(tracker) = get_traffic_tracker() {
-    tracker.record_request(&domain, body_bytes.len() as u64, response_size);
-  }
-
-  let mut hyper_response = Response::new(Full::new(Bytes::from(body)));
-  // A status line carrying something outside 100..=999 must not panic the
-  // connection task.
-  *hyper_response.status_mut() =
-    StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY);
-  forward_upstream_headers(&mut hyper_response, &response_buffer[..header_end]);
-
-  Ok(hyper_response)
-}
-
 /// Dial the Shadowsocks server and open a tunnel to `target` over it. The
 /// tunnel header goes out with the first write.
 async fn connect_via_shadowsocks(
@@ -1182,167 +508,38 @@ async fn connect_via_shadowsocks(
   )
 }
 
-/// Handle plain HTTP requests through a Shadowsocks upstream.
-/// reqwest doesn't support SS natively, so we connect through the SS tunnel
-/// manually and forward the HTTP request/response.
-async fn handle_http_via_shadowsocks(
-  req: Request<hyper::body::Incoming>,
-  upstream: &Url,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-  let domain = req
-    .uri()
-    .host()
-    .map(|h| h.to_string())
-    .unwrap_or_else(|| "unknown".to_string());
-  let port = req.uri().port_u16().unwrap_or(80);
-
-  let (ss_host, ss_port) = upstream_endpoint(upstream, 8388);
-  let method_str = urlencoding::decode(upstream.username())
-    .unwrap_or_default()
-    .to_string();
-  let password = urlencoding::decode(upstream.password().unwrap_or(""))
-    .unwrap_or_default()
-    .to_string();
-
-  let cipher = match method_str.parse::<shadowsocks::crypto::CipherKind>() {
-    Ok(c) => c,
-    Err(_) => {
-      let mut resp = Response::new(Full::new(Bytes::from(format!(
-        "Bad SS cipher: {method_str}"
-      ))));
-      *resp.status_mut() = StatusCode::BAD_GATEWAY;
-      return Ok(resp);
-    }
-  };
-
-  let svr_cfg = match shadowsocks::config::ServerConfig::new(
-    shadowsocks::config::ServerAddr::from((ss_host.to_string(), ss_port)),
-    &password,
-    cipher,
-  ) {
-    Ok(c) => c,
-    Err(e) => {
-      let mut resp = Response::new(Full::new(Bytes::from(format!("SS config error: {e}"))));
-      *resp.status_mut() = StatusCode::BAD_GATEWAY;
-      return Ok(resp);
-    }
-  };
-
-  let target_addr = shadowsocks::relay::Address::DomainNameAddress(domain.clone(), port);
-
-  let mut stream = match connect_via_shadowsocks(ss_host, ss_port, &svr_cfg, target_addr).await {
-    Ok(s) => s,
-    Err(e) => {
-      let mut resp = Response::new(Full::new(Bytes::from(format!("SS connect: {e}"))));
-      *resp.status_mut() = StatusCode::BAD_GATEWAY;
-      return Ok(resp);
-    }
-  };
-
-  // Build and send the HTTP request through the SS tunnel
-  let path = req
-    .uri()
-    .path_and_query()
-    .map(|pq| pq.as_str())
-    .unwrap_or("/");
-  let method = req.method().as_str();
-  let mut raw_req = format!("{method} {path} HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n");
-  for (name, value) in req.headers() {
-    if name != "host" && name != "connection" {
-      raw_req.push_str(&format!("{}: {}\r\n", name, value.to_str().unwrap_or("")));
-    }
-  }
-  raw_req.push_str("\r\n");
-
-  use tokio::io::{AsyncReadExt, AsyncWriteExt};
-  if let Err(e) = stream.write_all(raw_req.as_bytes()).await {
-    let mut resp = Response::new(Full::new(Bytes::from(format!("SS write: {e}"))));
-    *resp.status_mut() = StatusCode::BAD_GATEWAY;
-    return Ok(resp);
-  }
-
-  let mut response_buf = Vec::new();
-  if let Err(e) = stream.read_to_end(&mut response_buf).await {
-    warn_upstream_failure(
-      "Shadowsocks response read failed; forwarding what arrived",
-      &e.to_string(),
-      Some(&domain),
-    );
-  }
-
-  if let Some(tracker) = get_traffic_tracker() {
-    tracker.record_request(&domain, raw_req.len() as u64, response_buf.len() as u64);
-  }
-
-  // Parse the raw HTTP response. The boundary is found in the raw bytes, not in
-  // a lossy UTF-8 copy of them, so a body byte that is not valid UTF-8 cannot
-  // shift the offset the body is sliced at.
-  let header_end = response_buf
-    .windows(4)
-    .position(|w| w == b"\r\n\r\n")
-    .map(|p| p + 4)
-    .unwrap_or(response_buf.len());
-  let header_block = &response_buf[..header_end];
-  let header_text = String::from_utf8_lossy(header_block);
-  let status_line = header_text
-    .lines()
-    .next()
-    .unwrap_or("HTTP/1.1 502 Bad Gateway");
-  let status_code: u16 = status_line
-    .split_whitespace()
-    .nth(1)
-    .and_then(|s| s.parse().ok())
-    .unwrap_or(502);
-
-  let raw_body = &response_buf[header_end..];
-  let body = if declares_chunked(header_block) {
-    let mut cursor = 0;
-    let mut decoded = Vec::new();
-    match decode_chunked(raw_body, &mut cursor, &mut decoded) {
-      ChunkedState::Complete => decoded,
-      _ => {
-        warn_upstream_failure(
-          "HTTP response via Shadowsocks failed",
-          "chunked body did not decode",
-          None,
-        );
-        let mut resp = Response::new(Full::new(Bytes::from("Malformed upstream response")));
-        *resp.status_mut() = StatusCode::BAD_GATEWAY;
-        return Ok(resp);
-      }
-    }
-  } else {
-    raw_body.to_vec()
-  };
-
-  let mut hyper_response = Response::new(Full::new(Bytes::from(body)));
-  *hyper_response.status_mut() =
-    StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY);
-  forward_upstream_headers(&mut hyper_response, header_block);
-
-  Ok(hyper_response)
+/// Whether plain HTTP to this upstream needs a tunnel to the site: the client
+/// that forwards whole requests does not speak these protocols.
+fn needs_tunnel_for_http(upstream_url: &str) -> bool {
+  Url::parse(upstream_url).is_ok_and(|url| {
+    matches!(
+      url.scheme(),
+      "socks4" | "ss" | "shadowsocks" | crate::ssh_upstream::SCHEME
+    )
+  })
 }
 
+/// Serve one plain `http://` request. Its body and the answer's are passed on
+/// as they arrive (see [`crate::plain_http`]).
 async fn handle_http(
   req: Request<hyper::body::Incoming>,
   upstream_url: Option<String>,
   bypass_matcher: BypassMatcher,
   blocklist_matcher: BlocklistMatcher,
   resolver: Option<crate::profile_dns::ProfileResolver>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-  // Extract domain for traffic tracking
-  let domain = req
-    .uri()
-    .host()
-    .map(|h| h.to_string())
-    .unwrap_or_else(|| "unknown".to_string());
+) -> Response<RelayBody> {
+  let Some(domain) = req.uri().host().map(str::to_string) else {
+    return answer(StatusCode::BAD_REQUEST, "The request names no host");
+  };
 
   // Block if domain is in the DNS blocklist (before any connection)
   if blocklist_matcher.is_blocked(&domain) {
     log::debug!("Blocklist blocked HTTP request host={domain}");
-    let mut response = Response::new(Full::new(Bytes::from("Blocked by DNS blocklist")));
-    *response.status_mut() = StatusCode::FORBIDDEN;
-    return Ok(response);
+    return answer(StatusCode::FORBIDDEN, "Blocked by DNS blocklist");
+  }
+  if crate::local_destinations::refused(&domain, upstream_url.as_deref(), &bypass_matcher) {
+    log::debug!("HTTP request to the computer itself refused");
+    return answer(StatusCode::FORBIDDEN, crate::local_destinations::REFUSAL);
   }
 
   log::trace!(
@@ -1353,187 +550,71 @@ async fn handle_http(
   );
 
   let should_bypass = bypass_matcher.should_bypass(&domain);
+  let upstream = upstream_url
+    .as_deref()
+    .filter(|url| *url != "DIRECT" && !should_bypass);
+  // The forwarding client would hand the name to the proxy, so with a profile
+  // DNS server the request goes through a tunnel to the address it resolved.
+  let resolver = resolver.as_ref().filter(|_| !should_bypass);
+  if resolver.is_some() || upstream.is_some_and(needs_tunnel_for_http) {
+    return forward_http_over_tunnel(req, &domain, upstream, &bypass_matcher, resolver).await;
+  }
 
-  // reqwest would hand the name to the proxy, so with a profile DNS server
-  // the request goes through a tunnel to the address it resolved.
-  if let Some(resolver) = resolver.as_ref().filter(|_| !should_bypass) {
-    let port = req.uri().port_u16().unwrap_or(80);
-    let tunnel = connect_to_target_via_upstream(
-      &domain,
-      port,
-      upstream_url.as_deref(),
-      &bypass_matcher,
-      Some(resolver),
-    )
+  let client = match upstream {
+    None => direct_http_client(),
+    Some(upstream) => match proxied_http_client(upstream) {
+      Ok(client) => client,
+      Err(e) => {
+        let e = e.to_string();
+        warn_upstream_failure("Upstream HTTP client build failed", &e, None);
+        return answer(
+          StatusCode::BAD_GATEWAY,
+          format!("Proxy configuration error: {e}"),
+        );
+      }
+    },
+  };
+  crate::plain_http::forward_with_client(&client, req, &domain).await
+}
+
+/// Open a tunnel to the site through the route and send the request over it.
+async fn forward_http_over_tunnel(
+  req: Request<hyper::body::Incoming>,
+  domain: &str,
+  upstream: Option<&str>,
+  bypass_matcher: &BypassMatcher,
+  resolver: Option<&crate::profile_dns::ProfileResolver>,
+) -> Response<RelayBody> {
+  let port = req.uri().port_u16().unwrap_or(80);
+  let host = crate::proxy_storage::bare_host(domain);
+  // The dial error is not `Send`, so what is needed of it is taken before the
+  // next await.
+  let dialed = connect_to_target_via_upstream(host, port, upstream, bypass_matcher, resolver)
     .await
     .map_err(|e| {
       (
+        crate::local_destinations::is_refusal(e.as_ref()),
         crate::profile_dns::is_missing_name(e.as_ref()),
         e.to_string(),
       )
     });
-    return match tunnel {
-      Ok(stream) => forward_http_over_stream(req, stream, "the profile DNS server").await,
-      Err((missing_name, e)) => {
-        if missing_name {
-          log::debug!("HTTP request to a name the profile DNS server does not know");
-        } else {
-          warn_upstream_failure(
-            "HTTP request via the profile DNS server failed",
-            &e,
-            Some(&domain),
-          );
-        }
-        let mut response = Response::new(Full::new(Bytes::from(format!("Request failed: {e}"))));
-        *response.status_mut() = StatusCode::BAD_GATEWAY;
-        Ok(response)
-      }
-    };
+  let (refused, missing_name, reason) = match dialed {
+    Ok(stream) => return crate::plain_http::forward_over_stream(req, stream, domain).await,
+    Err(failure) => failure,
+  };
+  if refused {
+    return answer(StatusCode::FORBIDDEN, reason);
   }
-
-  // Handle proxy types that reqwest doesn't support natively
-  if !should_bypass {
-    if let Some(ref upstream) = upstream_url {
-      if upstream != "DIRECT" {
-        if let Ok(url) = Url::parse(upstream) {
-          match url.scheme() {
-            "socks4" => {
-              return handle_http_via_socks4(req, upstream).await;
-            }
-            "ss" | "shadowsocks" => {
-              return handle_http_via_shadowsocks(req, &url).await;
-            }
-            crate::ssh_upstream::SCHEME => {
-              return crate::ssh_upstream::handle_http(req, &url).await;
-            }
-            _ => {}
-          }
-        }
-      }
-    }
-  }
-
-  // Use reqwest for HTTP/HTTPS/SOCKS5 proxies
-  let client = if should_bypass {
-    direct_http_client()
-  } else if let Some(ref upstream) = upstream_url {
-    if upstream == "DIRECT" {
-      direct_http_client()
-    } else {
-      match proxied_http_client(upstream) {
-        Ok(c) => c,
-        Err(e) => {
-          warn_upstream_failure("Upstream HTTP client build failed", &e.to_string(), None);
-          let mut response = Response::new(Full::new(Bytes::from(format!(
-            "Proxy configuration error: {}",
-            e
-          ))));
-          *response.status_mut() = StatusCode::BAD_GATEWAY;
-          return Ok(response);
-        }
-      }
-    }
+  if missing_name {
+    log::debug!("HTTP request to a name the profile DNS server does not know");
   } else {
-    direct_http_client()
-  };
-
-  // Convert hyper request to reqwest request
-  let uri = req.uri().to_string();
-  let method = req.method().clone();
-  let headers = req.headers().clone();
-
-  let mut request_builder = match method.as_str() {
-    "GET" => client.get(&uri),
-    "POST" => client.post(&uri),
-    "PUT" => client.put(&uri),
-    "DELETE" => client.delete(&uri),
-    "PATCH" => client.patch(&uri),
-    "HEAD" => client.head(&uri),
-    _ => {
-      let mut response = Response::new(Full::new(Bytes::from("Unsupported method")));
-      *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
-      return Ok(response);
-    }
-  };
-
-  // Copy headers, but skip proxy-specific headers that shouldn't be forwarded
-  for (name, value) in headers.iter() {
-    // Skip proxy-specific headers - these are for the local proxy, not the upstream
-    if name.as_str().eq_ignore_ascii_case("proxy-authorization")
-      || name.as_str().eq_ignore_ascii_case("proxy-connection")
-      || name.as_str().eq_ignore_ascii_case("proxy-authenticate")
-    {
-      continue;
-    }
-    if let Ok(val) = value.to_str() {
-      request_builder = request_builder.header(name.as_str(), val);
-    }
+    warn_upstream_failure(
+      "HTTP request through the upstream failed",
+      &reason,
+      Some(domain),
+    );
   }
-
-  // Get body
-  let body_bytes = match req.collect().await {
-    Ok(collected) => collected.to_bytes(),
-    Err(_) => Bytes::new(),
-  };
-
-  if !body_bytes.is_empty() {
-    request_builder = request_builder.body(body_bytes.to_vec());
-  }
-
-  // Execute request
-  match request_builder.send().await {
-    Ok(response) => {
-      let status = response.status();
-      let headers = response.headers().clone();
-      // Never swallow a body error into an empty body: the status and headers
-      // are already captured, so an empty `Full` would be forwarded as a
-      // well-formed short 200 that the browser cannot distinguish from a real
-      // one (hyper drops the mismatched Content-Length and writes 0).
-      let body = match response.bytes().await {
-        Ok(b) => b,
-        Err(e) => {
-          let body = format!("Response body failed: {e}");
-          warn_upstream_failure(
-            "Upstream response body read failed",
-            &e.without_url().to_string(),
-            Some(&domain),
-          );
-          let mut error_response = Response::new(Full::new(Bytes::from(body)));
-          *error_response.status_mut() = StatusCode::BAD_GATEWAY;
-          return Ok(error_response);
-        }
-      };
-
-      // Record request in traffic tracker
-      let response_size = body.len() as u64;
-      if let Some(tracker) = get_traffic_tracker() {
-        tracker.record_request(&domain, body_bytes.len() as u64, response_size);
-      }
-
-      let mut hyper_response = Response::new(Full::new(body));
-      *hyper_response.status_mut() = StatusCode::from_u16(status.as_u16()).unwrap();
-
-      // `append`, not `insert`: every `Set-Cookie` has to survive.
-      for (name, value) in headers.iter() {
-        hyper_response
-          .headers_mut()
-          .append(name.clone(), value.clone());
-      }
-
-      Ok(hyper_response)
-    }
-    Err(e) => {
-      let body = format!("Request failed: {}", e);
-      warn_upstream_failure(
-        "Upstream HTTP request failed",
-        &e.without_url().to_string(),
-        Some(&domain),
-      );
-      let mut response = Response::new(Full::new(Bytes::from(body)));
-      *response.status_mut() = StatusCode::BAD_GATEWAY;
-      Ok(response)
-    }
-  }
+  answer(StatusCode::BAD_GATEWAY, format!("Request failed: {reason}"))
 }
 
 /// Shared reqwest client for direct (no-upstream / bypass) plain-HTTP
@@ -1558,7 +639,6 @@ fn direct_http_client() -> reqwest::Client {
 fn forwarding_client_builder() -> reqwest::ClientBuilder {
   reqwest::Client::builder()
     .connect_timeout(UPSTREAM_DIAL_TIMEOUT)
-    .read_timeout(PLAIN_HTTP_EXCHANGE_TIMEOUT)
     .redirect(reqwest::redirect::Policy::none())
 }
 
@@ -1588,26 +668,10 @@ fn build_reqwest_client_with_proxy(
 
   let proxy = match scheme {
     "http" => Proxy::all(upstream_url)?,
-    "https" => {
-      // `https` is only a provider label: the hop to the proxy is plaintext,
-      // as the tunnel path has it. reqwest reads the same word as TLS to the
-      // proxy, which such a proxy does not speak, so every `http://` page
-      // failed through it.
-      let mut plaintext = url.clone();
-      plaintext
-        .set_scheme("http")
-        .map_err(|()| "Proxy address cannot be used over HTTP")?;
-      if url.port().is_none() {
-        let _ = plaintext.set_port(url.port_or_known_default());
-      }
-      Proxy::all(plaintext)?
-    }
-    "httpstls" => {
-      // TLS to the proxy. reqwest spells that `https://`, which is what
-      // `reqwest_upstream_url` produces; the scheme rewrite is the whole
-      // difference, the endpoint and credentials are unchanged.
-      Proxy::all(crate::proxy_storage::reqwest_upstream_url(upstream_url))?
-    }
+    // `https` is only a provider label for a plaintext hop, as the tunnel path
+    // has it, and `httpstls` is TLS to the proxy. reqwest has other words for
+    // both, which `reqwest_upstream_url` gives.
+    "https" | "httpstls" => Proxy::all(crate::proxy_storage::reqwest_upstream_url(upstream_url))?,
     "socks5" => {
       // Force REMOTE (proxy-side) DNS for plaintext HTTP over a SOCKS5
       // upstream. reqwest maps the bare `socks5` scheme to DnsResolve::Local,
@@ -1624,9 +688,9 @@ fn build_reqwest_client_with_proxy(
       Proxy::all(remote_dns_url)?
     }
     "socks4" => {
-      // SOCKS4 is handled manually in handle_http_via_socks4
-      // This should not be reached, but return error as fallback
-      return Err("SOCKS4 should be handled manually".into());
+      // Plain HTTP to a SOCKS4 upstream goes through a tunnel instead (see
+      // `needs_tunnel_for_http`).
+      return Err("SOCKS4 needs a tunnel to the site".into());
     }
     _ => {
       return Err(format!("Unsupported proxy scheme: {}", scheme).into());
@@ -1781,29 +845,39 @@ pub fn redacted_upstream(upstream: &str) -> String {
   }
 }
 
-/// Set by the SIGTERM handler. A plain thread acts on it, so a busy async
-/// runtime cannot keep a stopped worker alive.
+/// The writing end of the pipe a plain thread waits on: a busy async runtime
+/// cannot keep a stopped worker alive, and an idle worker is not woken ten
+/// times a second to look for a signal.
 #[cfg(unix)]
-static TERMINATE_REQUESTED: std::sync::atomic::AtomicBool =
-  std::sync::atomic::AtomicBool::new(false);
+static TERMINATE_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 #[cfg(unix)]
 extern "C" fn on_terminate(_signal: libc::c_int) {
-  TERMINATE_REQUESTED.store(true, Ordering::SeqCst);
+  let pipe = TERMINATE_PIPE.load(Ordering::SeqCst);
+  // SAFETY: `write` is async-signal-safe, and the pipe is never closed.
+  unsafe { libc::write(pipe, [1_u8].as_ptr().cast(), 1) };
 }
 
 /// The app stops a worker with SIGTERM: write the last minute of traffic,
 /// then exit. A write that hangs still exits after 3 s.
 #[cfg(unix)]
 fn exit_cleanly_on_terminate() {
+  let mut ends = [0; 2];
+  // SAFETY: `pipe` fills the two descriptors it is given.
+  if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+    return;
+  }
+  let [reading, writing] = ends;
+  TERMINATE_PIPE.store(writing, Ordering::SeqCst);
   let handler = on_terminate as extern "C" fn(libc::c_int) as libc::sighandler_t;
-  // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+  // SAFETY: the handler only writes to a pipe, which is async-signal-safe.
   if unsafe { libc::signal(libc::SIGTERM, handler) } == libc::SIG_ERR {
     return;
   }
-  std::thread::spawn(|| loop {
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    if TERMINATE_REQUESTED.load(Ordering::SeqCst) {
+  std::thread::spawn(move || loop {
+    let mut byte = 0_u8;
+    // SAFETY: reads at most one byte into `byte`. A signal can interrupt it.
+    if unsafe { libc::read(reading, (&raw mut byte).cast(), 1) } == 1 {
       std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(3));
         std::process::exit(0);
@@ -1812,6 +886,48 @@ fn exit_cleanly_on_terminate() {
       std::process::exit(0);
     }
   });
+}
+
+/// The process exit code that tells the app its worker had no allow list.
+pub(crate) const EXIT_ALLOWLIST_UNREADABLE: i32 = 4;
+
+/// The profile may reach only the sites of its allow list, and the list could
+/// not be read.
+#[derive(Debug)]
+struct AllowlistUnreadable(String);
+
+impl std::fmt::Display for AllowlistUnreadable {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(f, "the allow list could not be read: {}", self.0)
+  }
+}
+
+impl std::error::Error for AllowlistUnreadable {}
+
+/// The exit code of a worker that ended with `error`.
+pub fn worker_exit_code(error: &(dyn std::error::Error + 'static)) -> i32 {
+  if error.is::<AllowlistUnreadable>() {
+    EXIT_ALLOWLIST_UNREADABLE
+  } else {
+    1
+  }
+}
+
+/// The profile's block or allow list. Without a block list the worker serves
+/// unfiltered and says so in the log; without an allow list it does not start,
+/// since every site would be open.
+fn load_domain_list(config: &ProxyConfig) -> Result<BlocklistMatcher, AllowlistUnreadable> {
+  let Some(path) = config.blocklist_file.as_deref() else {
+    return Ok(BlocklistMatcher::new());
+  };
+  match BlocklistMatcher::from_file_with_mode(path, config.dns_allowlist_mode) {
+    Ok(matcher) => Ok(matcher),
+    Err(e) if config.dns_allowlist_mode => Err(AllowlistUnreadable(e.to_string())),
+    Err(e) => {
+      log::warn!("Blocklist load failed; filtering off path=\"{path}\" err=\"{e}\"");
+      Ok(BlocklistMatcher::new())
+    }
+  }
 }
 
 pub async fn run_proxy_server(config: ProxyConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -1879,6 +995,21 @@ pub async fn run_proxy_server(config: ProxyConfig) -> Result<(), Box<dyn std::er
   let local_protocol = config.local_protocol_or_default();
   let serve_socks5 = local_protocol == "socks5";
 
+  let upstream_url = Some(config.upstream_url.clone()).filter(|url| url != "DIRECT");
+  // What the profile asked of its traffic comes before the worker says it is
+  // ready: one that cannot do it must fail the launch, not serve without it.
+  let blocklist_matcher = load_domain_list(&config)?;
+  let resolver = match config.dns_server.as_deref() {
+    None => None,
+    Some(value) => match crate::profile_dns::DnsServer::parse(value) {
+      Ok(server) => Some(crate::profile_dns::ProfileResolver::new(
+        server,
+        upstream_url.clone(),
+      )),
+      Err(_) => return Err("Invalid DNS server in proxy config".into()),
+    },
+  };
+
   // Update config with actual port and local_url (scheme matches the protocol
   // we serve, so the parent's readiness check and any consumer see the truth)
   let mut updated_config = config.clone();
@@ -1893,12 +1024,6 @@ pub async fn run_proxy_server(config: ProxyConfig) -> Result<(), Box<dyn std::er
   if !crate::proxy_storage::update_proxy_config(&updated_config) {
     return Err("Failed to update proxy config".into());
   }
-
-  let upstream_url = if updated_config.upstream_url == "DIRECT" {
-    None
-  } else {
-    Some(updated_config.upstream_url.clone())
-  };
 
   // The worker's traffic loop. Every 2 s it collects the counters and, when
   // they changed, rewrites the small session snapshot the GUI reads. The
@@ -1992,30 +1117,6 @@ pub async fn run_proxy_server(config: ProxyConfig) -> Result<(), Box<dyn std::er
   }
 
   let bypass_matcher = BypassMatcher::new(&config.bypass_rules);
-  let blocklist_matcher = if let Some(ref path) = config.blocklist_file {
-    match BlocklistMatcher::from_file_with_mode(path, config.dns_allowlist_mode) {
-      Ok(m) => m,
-      Err(e) => {
-        log::warn!("Blocklist load failed; filtering off path=\"{path}\" err=\"{e}\"");
-        BlocklistMatcher::new()
-      }
-    }
-  } else {
-    BlocklistMatcher::new()
-  };
-
-  // Fail closed: a worker that ignored the profile's DNS server would quietly
-  // send every name to the proxy's resolver instead.
-  let resolver = match config.dns_server.as_deref() {
-    None => None,
-    Some(value) => match crate::profile_dns::DnsServer::parse(value) {
-      Ok(server) => Some(crate::profile_dns::ProfileResolver::new(
-        server,
-        upstream_url.clone(),
-      )),
-      Err(_) => return Err("Invalid DNS server in proxy config".into()),
-    },
-  };
 
   // `dns` names the transport only: a DoH path can carry an account id.
   log::info!(
@@ -2088,6 +1189,18 @@ pub async fn run_proxy_server(config: ProxyConfig) -> Result<(), Box<dyn std::er
   }
 }
 
+async fn refuse_connect(
+  mut client_stream: TcpStream,
+  reason: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+  let refusal = format!(
+    "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\n\r\n{reason}",
+    reason.len()
+  );
+  let _ = client_stream.write_all(refusal.as_bytes()).await;
+  Ok(())
+}
+
 async fn handle_connect_from_buffer(
   mut client_stream: TcpStream,
   request_buffer: Vec<u8>,
@@ -2121,10 +1234,12 @@ async fn handle_connect_from_buffer(
   // Block if domain is in the DNS blocklist (before any connection)
   if blocklist_matcher.is_blocked(target_host) {
     log::debug!("Blocklist blocked CONNECT host={target_host}");
-    let _ = client_stream
-      .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 24\r\n\r\nBlocked by DNS blocklist")
-      .await;
-    return Ok(());
+    return refuse_connect(client_stream, "Blocked by DNS blocklist").await;
+  }
+
+  if crate::local_destinations::refused(target_host, upstream_url.as_deref(), &bypass_matcher) {
+    log::debug!("CONNECT to the computer itself refused");
+    return refuse_connect(client_stream, crate::local_destinations::REFUSAL).await;
   }
 
   // Record domain access in traffic tracker
@@ -2144,14 +1259,18 @@ async fn handle_connect_from_buffer(
   );
 
   // Connect to target (directly or via upstream proxy).
-  let target_stream = connect_to_target_via_upstream(
+  let dialed = connect_to_target_via_upstream(
     target_host,
     target_port,
     upstream_url.as_deref(),
     &bypass_matcher,
     resolver,
   )
-  .await?;
+  .await;
+  let reached = crate::local_destinations::unless_refused(dialed)?;
+  let Some(target_stream) = reached else {
+    return refuse_connect(client_stream, crate::local_destinations::REFUSAL).await;
+  };
 
   // Send 200 Connection Established response to client
   // CRITICAL: Must flush after writing to ensure response is sent before tunneling
@@ -2249,24 +1368,9 @@ const UPSTREAM_ATTEMPT_DELAY: std::time::Duration = std::time::Duration::from_se
 /// bounded dial fails fast and releases the slot.
 pub(crate) const UPSTREAM_DIAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Cap on bytes buffered while waiting for the end of the HTTP response
-/// headers on the manual plain-HTTP forwarding path.
+/// Cap on bytes buffered while waiting for the end of an upstream's CONNECT
+/// reply.
 const MAX_HTTP_HEADER_BUFFER: usize = 64 * 1024;
-
-/// Cap on the total buffered HTTP response on the manual plain-HTTP
-/// forwarding path.
-const MAX_HTTP_RESPONSE_BUFFER: usize = 10 * 1024 * 1024;
-
-/// Budget for a proxied plain-HTTP exchange on the manual (SOCKS4/Shadowsocks)
-/// forwarding paths, which buffer the whole response themselves.
-///
-/// On the reqwest paths this is applied as a *read* timeout, not a total one:
-/// it bounds the gap between successive reads, so a stalled upstream still
-/// fails fast and releases its connection-semaphore permit, while a legitimately
-/// slow transfer — a large download, an SSE stream, a long-poll — is not killed
-/// mid-flight. `ClientBuilder::timeout` would cap the whole exchange including
-/// the body and break all three.
-const PLAIN_HTTP_EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Host of a buffered `CONNECT host:port HTTP/1.1` request.
 fn connect_target_host(request: &[u8]) -> Option<String> {
@@ -2487,7 +1591,10 @@ pub(crate) async fn connect_to_target_via_upstream(
   let Some(resolver) = resolver.filter(|_| !should_bypass) else {
     return dial_route(target_host, target_port, upstream_url, should_bypass).await;
   };
-  let addresses = resolver.resolve(target_host).await?;
+  let mut addresses = resolver.resolve(target_host).await?;
+  if crate::local_destinations::has_upstream(upstream_url) {
+    addresses = crate::local_destinations::without_own_computer(addresses)?;
+  }
   let authority = connect_authority(target_host, target_port);
   if matches!(upstream_url, None | Some("DIRECT")) {
     let (stream, _) = crate::dialer::connect_addrs(
@@ -2511,6 +1618,7 @@ pub(crate) async fn connect_to_target_via_upstream(
     Err(failure) => failure,
   };
   let other = resolver.resolve_other_family(target_host, &addresses).await;
+  let other = crate::local_destinations::without_own_computer(other).unwrap_or_default();
   if other.is_empty() {
     return Err(failure.into_error(&what, 2 * UPSTREAM_DIAL_TIMEOUT).into());
   }
@@ -2810,36 +1918,19 @@ mod tests {
   }
 
   #[test]
-  fn the_domain_set_is_sorted_deduplicated_and_lowercase() {
-    let set = DomainSet::from_lines(
-      "b.example\n# comment\n  A.Example  \nb.example\n\n \n # kept as a name\nÉCOLE.fr\n",
-    )
-    .unwrap();
-    let names: Vec<&str> = (0..set.len())
-      .map(|i| std::str::from_utf8(set.name(i)).unwrap())
-      .collect();
-    assert_eq!(
-      names,
-      ["# kept as a name", "a.example", "b.example", "école.fr"]
-    );
-    assert!(set.contains("a.example"));
-    assert!(set.contains("école.fr"));
-    assert!(!set.contains("A.Example"), "lookups take lowercase names");
-    assert!(!set.contains("example"));
-    assert!(!set.contains(""));
-    assert!(!DomainSet::default().contains("a.example"));
-  }
+  fn an_allow_list_that_cannot_be_read_stops_the_worker() {
+    let missing = tempfile::tempdir().unwrap().path().join("custom.txt");
+    let config = |allowlist_mode: bool| {
+      ProxyConfig::new("w".to_string(), "DIRECT".to_string(), Some(1))
+        .with_blocklist_file(Some(missing.to_string_lossy().into_owned()))
+        .with_dns_allowlist_mode(allowlist_mode)
+    };
 
-  #[test]
-  fn the_domain_set_finds_every_name_and_nothing_between_them() {
-    let names: Vec<String> = (0..2000).map(|i| format!("host{i:05}.example")).collect();
-    let set = DomainSet::from_lines(&names.join("\n")).unwrap();
-    assert_eq!(set.len(), names.len());
-    for name in &names {
-      assert!(set.contains(name), "{name}");
-      assert!(!set.contains(&format!("{name}x")));
-      assert!(!set.contains(&name[1..]));
-    }
+    let error = load_domain_list(&config(true)).err().unwrap();
+    assert_eq!(worker_exit_code(&error), EXIT_ALLOWLIST_UNREADABLE);
+    let unfiltered = load_domain_list(&config(false)).unwrap();
+    assert!(!unfiltered.is_blocked("tracker.net"));
+    assert_eq!(worker_exit_code(&io::Error::other("port in use")), 1);
   }
 
   #[test]
@@ -3271,204 +2362,6 @@ mod tests {
     let _ = client.shutdown().await;
     let result = read_upstream_connect_response(&mut client).await;
     assert!(result.is_err(), "a CONNECT with no reply must not succeed");
-  }
-
-  #[tokio::test]
-  async fn read_http_response_buffer_caps_endless_header_stream() {
-    let (mut writer, mut reader) = tokio::io::duplex(16 * 1024);
-    let feeder = tokio::spawn(async move {
-      // Stream bytes that never contain CRLFCRLF.
-      let chunk = [b'a'; 4096];
-      loop {
-        if writer.write_all(&chunk).await.is_err() {
-          break;
-        }
-      }
-    });
-
-    let buf = read_http_response_buffer(&mut reader).await;
-    assert!(
-      buf.bytes.len() <= MAX_HTTP_HEADER_BUFFER + 4096,
-      "pre-header buffering must stop at the cap, got {} bytes",
-      buf.bytes.len()
-    );
-    assert!(
-      buf.truncated,
-      "a header stream that never terminates must be reported as truncated"
-    );
-    feeder.abort();
-  }
-
-  #[tokio::test]
-  async fn read_http_response_buffer_reads_content_length_body() {
-    let (mut writer, mut reader) = tokio::io::duplex(1024);
-    let resp: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
-    writer.write_all(resp).await.unwrap();
-    drop(writer);
-
-    let buf = read_http_response_buffer(&mut reader).await;
-    assert_eq!(buf.bytes, resp);
-    assert!(!buf.truncated);
-  }
-
-  /// Frame `pieces` as a chunked body, terminator included.
-  fn chunked_wire(pieces: &[&str]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for piece in pieces {
-      out.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
-      out.extend_from_slice(piece.as_bytes());
-      out.extend_from_slice(b"\r\n");
-    }
-    out.extend_from_slice(b"0\r\n\r\n");
-    out
-  }
-
-  #[tokio::test]
-  async fn read_http_response_buffer_dechunks_a_chunked_body() {
-    let (mut writer, mut reader) = tokio::io::duplex(1024);
-    let mut resp = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
-    resp.extend_from_slice(&chunked_wire(&["hello ", "world"]));
-    writer.write_all(&resp).await.unwrap();
-    drop(writer);
-
-    let buf = read_http_response_buffer(&mut reader).await;
-    assert!(!buf.truncated);
-    match buf.body {
-      BufferedBody::Dechunked(body) => assert_eq!(body, b"hello world".to_vec()),
-      _ => panic!("a chunked body must be de-framed before it reaches the browser"),
-    }
-  }
-
-  #[test]
-  fn chunked_body_decodes_to_the_payload_alone() {
-    let wire = chunked_wire(&["hello ", "world"]);
-    let mut cursor = 0;
-    let mut out = Vec::new();
-    assert!(matches!(
-      decode_chunked(&wire, &mut cursor, &mut out),
-      ChunkedState::Complete
-    ));
-    assert_eq!(out, b"hello world".to_vec());
-  }
-
-  #[test]
-  fn a_chunked_body_split_across_reads_is_walked_once() {
-    let wire = chunked_wire(&["one", "two"]);
-    let mut cursor = 0;
-    let mut out = Vec::new();
-    // Half the buffer holds the first chunk and part of the second header.
-    assert!(matches!(
-      decode_chunked(&wire[..wire.len() / 2], &mut cursor, &mut out),
-      ChunkedState::Incomplete
-    ));
-    assert!(matches!(
-      decode_chunked(&wire, &mut cursor, &mut out),
-      ChunkedState::Complete
-    ));
-    assert_eq!(out, b"onetwo".to_vec());
-  }
-
-  #[test]
-  fn chunk_extensions_are_ignored() {
-    let mut cursor = 0;
-    let mut out = Vec::new();
-    assert!(matches!(
-      decode_chunked(b"5;name=value\r\nhello\r\n0\r\n\r\n", &mut cursor, &mut out),
-      ChunkedState::Complete
-    ));
-    assert_eq!(out, b"hello".to_vec());
-  }
-
-  #[test]
-  fn a_malformed_chunk_stream_is_rejected_not_half_decoded() {
-    for wire in [
-      // A size that is not hexadecimal.
-      b"zz\r\nnope\r\n0\r\n\r\n".to_vec(),
-      // Chunk data not followed by its CRLF.
-      b"5\r\nhelloXX\r\n0\r\n\r\n".to_vec(),
-    ] {
-      let mut cursor = 0;
-      let mut out = Vec::new();
-      assert!(
-        matches!(
-          decode_chunked(&wire, &mut cursor, &mut out),
-          ChunkedState::Malformed
-        ),
-        "{}",
-        String::from_utf8_lossy(&wire)
-      );
-    }
-  }
-
-  #[test]
-  fn upstream_response_headers_reach_the_browser() {
-    let block = b"HTTP/1.1 302 Found\r\n\
-Location: https://example.com/next\r\n\
-Set-Cookie: a=1; Path=/\r\n\
-Set-Cookie: b=2; Path=/\r\n\
-Content-Type: text/html; charset=utf-8\r\n\
-Content-Length: 17\r\n\
-Transfer-Encoding: chunked\r\n\
-Connection: keep-alive\r\n\
-this line has no colon\r\n\
-\r\n";
-    let mut response = Response::new(Full::new(Bytes::new()));
-    forward_upstream_headers(&mut response, block);
-    let headers = response.headers();
-
-    assert_eq!(headers.get("location").unwrap(), "https://example.com/next");
-    assert_eq!(
-      headers.get("content-type").unwrap(),
-      "text/html; charset=utf-8"
-    );
-    // Every Set-Cookie survives, so a sign-in actually establishes a session.
-    let cookies: Vec<&str> = headers
-      .get_all("set-cookie")
-      .iter()
-      .map(|value| value.to_str().unwrap())
-      .collect();
-    assert_eq!(cookies, ["a=1; Path=/", "b=2; Path=/"]);
-    // hyper re-derives the framing for the body it is handed; the upstream's
-    // own framing headers would contradict it.
-    for framing in ["content-length", "transfer-encoding", "connection"] {
-      assert!(
-        headers.get(framing).is_none(),
-        "{framing} must not be forwarded"
-      );
-    }
-  }
-
-  #[tokio::test]
-  async fn read_http_response_buffer_caps_oversized_content_length_body() {
-    let (mut writer, mut reader) = tokio::io::duplex(64 * 1024);
-    let feeder = tokio::spawn(async move {
-      let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
-        MAX_HTTP_RESPONSE_BUFFER * 2
-      );
-      if writer.write_all(header.as_bytes()).await.is_err() {
-        return;
-      }
-      let chunk = [b'b'; 8192];
-      loop {
-        if writer.write_all(&chunk).await.is_err() {
-          break;
-        }
-      }
-    });
-
-    let buf = read_http_response_buffer(&mut reader).await;
-    assert!(
-      buf.bytes.len() <= MAX_HTTP_RESPONSE_BUFFER + 8192,
-      "body buffering must stop at the cap, got {} bytes",
-      buf.bytes.len()
-    );
-    assert!(
-      buf.truncated,
-      "a body cut short by the cap must be reported as truncated so the caller \
-       fails the request instead of forwarding a short response"
-    );
-    feeder.abort();
   }
 
   #[tokio::test]

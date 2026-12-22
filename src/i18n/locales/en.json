@@ -585,7 +585,6 @@
     "stopAll": {
       "none": "No profiles are running."
     },
-    "duplicated": "Copy created: {{name}}",
     "lockedToast": "\"{{name}}\" is locked"
   },
   "createProfile": {
@@ -1292,6 +1291,15 @@
       "title": "API of the Owl server “{{name}}”",
       "description": "Keys for scripts that read members, invites and shared profiles are on the Server tab.",
       "open": "Open"
+    },
+    "localApi": {
+      "label": "Local API for scripts (Octo Browser compatible)",
+      "description": "Scripts on this computer start and manage profiles at {{address}}.",
+      "stopped": "Scripts on this computer cannot start or manage profiles.",
+      "open": "Any program",
+      "token": "With a token",
+      "off": "Off",
+      "tokenHint": "Send it as \"Authorization: Bearer\" or \"X-Octo-Api-Token\". Choosing another option and coming back makes a new token."
     }
   },
   "import": {
@@ -1828,11 +1836,15 @@
       "description": "Enter a name for the cloned profile",
       "namePlaceholder": "Profile name",
       "button": "Clone",
-      "copiedNote": "Copied: settings and the whole browser folder, including cookies, saved logins and open tabs. New: the fingerprint's noise seeds. Not copied: sync and the password lock.",
       "madeMany": "{{count}} copies created",
       "buttonMany": "Clone {{count}}",
       "namesHint": "Copies are named {{first}}, {{second}}… (names already in use are skipped)",
-      "maxHint": "Up to {{max}} copies at once"
+      "maxHint": "Up to {{max}} copies at once",
+      "kindLabel": "What to make",
+      "newDevice": "New device",
+      "newDeviceHint": "The same settings, tags and extensions. Its own fingerprint, no cookies or logins, and no proxy yet: choose one before the first launch.",
+      "exactCopy": "Exact copy",
+      "exactCopyHint": "Everything, including cookies, logins, open tabs and the proxy. Sites can tell that both are the same person, so do not use them as two accounts."
     },
     "duplicate": "Duplicate",
     "openDialog": "Open settings",
@@ -1961,7 +1973,8 @@
     "archiveWithData": "Carries the browser data",
     "archiveConfigOnly": "Configuration only",
     "importButton": "Import",
-    "imported": "Imported as {{name}}"
+    "imported": "Imported as {{name}}",
+    "twinNotice": "The imported profile is the same device as the one in the archive. If the original is still in use somewhere, do not use both at the same time."
   },
   "extensions": {
     "title": "Extensions",
@@ -2788,6 +2801,7 @@
     "profileRunning": "Cannot perform this action while the profile is running",
     "profileEphemeral": "Ephemeral profiles cannot have a password. Their data is erased on quit.",
     "profileMissingSalt": "Profile is missing its encryption salt",
+    "profileNotSealed": "This profile's files are not encrypted. If its password was removed on another device, remove it here too.",
     "profileLocked": "Profile is locked. Enter the password first.",
     "invalidProfileId": "Invalid profile id",
     "passwordTooShort": "Password must be at least {{min}} characters",
@@ -2917,7 +2931,8 @@
       "obfs": "This Hysteria2 link uses an obfuscation Owl does not support. Owl supports Salamander only.",
       "scheme": "That is not a supported share link. It must start with vless://, vmess://, trojan://, hysteria2:// or hy2://.",
       "parameter": "The link contains an option Owl does not support.",
-      "malformed": "The share link is invalid."
+      "malformed": "The share link is invalid.",
+      "unencrypted": "This link carries your traffic unencrypted: VLESS and Trojan need TLS or REALITY to a server on the internet. Ask the provider for a link with TLS or REALITY."
     },
     "camoufoxRemoved": "Camoufox is no longer supported. Recreate this profile with Wayfern.",
     "noE2ePasswordSet": "No end-to-end encryption password is set. Set one before syncing encrypted data.",
@@ -2981,7 +2996,7 @@
     "extensionUrlInvalid": "That is not a Chrome Web Store or Firefox Add-ons link, an extension ID, or a direct .crx, .zip or .xpi link.",
     "extensionDownloadFailed": "The extension could not be downloaded. Check the link and your connection.",
     "extensionNotAnExtension": "That download is not a browser extension.",
-    "extensionTooLarge": "That extension is too large to import.",
+    "extensionTooLarge": "This extension unpacks to more than 512 MB or 20,000 files, so it was not added.",
     "dataRootSameAsCurrent": "That is already the data directory.",
     "dataRootDestinationInsideSource": "Choose a folder outside the current data directory.",
     "dataRootBrowserRunning": "Close every running browser before moving the data directory.",
@@ -3150,6 +3165,7 @@
     "syncCrossOsProfile": "A profile from another operating system syncs only its settings.",
     "syncEphemeralProfile": "An ephemeral profile cannot sync.",
     "syncTombstoneNotCleared": "Could not reach the sync server, so sync stays off for this profile.",
+    "syncOtherCopyNotKept": "This profile was changed on two devices and the other copy could not be saved, so nothing was replaced. Check the free disk space and sync again.",
     "syncNotEnabled": "Sync is off for this profile.",
     "proxyUpstreamUnreachable": "Could not connect to the proxy.",
     "proxyUpstreamTimeout": "The proxy does not answer.",
@@ -3306,7 +3322,31 @@
     "agentHookBusy": "Too many webhook calls wait for this routine.",
     "agentRoutineDisabled": "The routine is off.",
     "agentActionCap": "The daily action cap was reached.",
-    "localStorageOperationFailed": "Could not complete the operation · {{detail}}"
+    "localStorageOperationFailed": "Could not complete the operation · {{detail}}",
+    "profileSettingsNotWritten": "Owl could not write this profile's settings, so the browser was not started. Free some disk space and try again. ({{detail}})",
+    "exitLocationUnknown": "Owl could not find out where this profile's proxy or VPN comes out, so the browser was not started: sites would have seen the wrong timezone. Check the proxy or VPN and try again.",
+    "engineVersionInvalid": "The engine version stored in this profile is not a version, so the profile was not opened.",
+    "engineOlderThanProfile": "This profile was last used with {{engine}} {{used}}, and this Owl has {{offered}}. An older engine can damage a profile, so it was not opened. Update Owl and try again.",
+    "engineDownloading": "{{engine}} {{version}} has to be downloaded first. The download is running; start the profile again when it is done.",
+    "engineIncomplete": "{{engine}} {{version}} was downloaded, but a file Owl needs is missing from it, so it was not installed. Update Owl and try again.",
+    "updateSignatureInvalid": "The downloaded update is damaged or was not signed by the developer of Owl. It was not installed, and your current version stays.",
+    "appUpdateNotFound": "This update is no longer offered. Check for updates again.",
+    "localBackupNoSpace": "Not enough free disk space for a backup.",
+    "profileRepairFailed": "The profile was not repaired: {{detail}}",
+    "profileRepairNoCopy": "There is no backup with the settings of this profile.",
+    "profileSaveFailed": "The profile was not saved: {{detail}}",
+    "profileCreateFailed": "The profile was not created: {{detail}}",
+    "cloudflareStorageFailed": "The Cloudflare data could not be read or saved: {{detail}}",
+    "cloudflareAccountNotFound": "This Cloudflare account no longer exists.",
+    "cloudflareToolsMissing": "Node.js or the Cloudflare script was not found on this computer.",
+    "cloudflareKeyInvalid": "The mailhub key or secret is wrong.",
+    "cloudflareMailhubUnreachable": "Mailhub does not answer. Check the connection and try again.",
+    "cloudflareRunning": "An account is already being created. Wait until it is done.",
+    "cloudflareRunFailed": "The account was not created: {{detail}}",
+    "dnsAllowlistUnreadable": "The profile was not started: its list of allowed domains could not be read. Open the DNS settings and save the custom list again.",
+    "workspaceDeployHostKeyUnknown": "Owl does not know the server {{host}} yet. Check its key and confirm it: {{fingerprint}}",
+    "workspaceDeployHostKeyChanged": "The server {{host}} shows another key than before: {{fingerprint}}. Continue only if the VPS was reinstalled.",
+    "profileBulkLocked": "This profile is protected from bulk actions"
   },
   "rail": {
     "profiles": "Profiles",
@@ -5525,6 +5565,13 @@
         "server": "Server",
         "https": "HTTPS",
         "owner": "Owner"
+      },
+      "hostKey": {
+        "title": "Is this your server?",
+        "description": "Owl has not connected to {{host}} before. Compare this key with the one your VPS provider shows. Your password or SSH key is used only after you confirm.",
+        "changedTitle": "The server's key has changed",
+        "changedDescription": "{{host}} showed another key before. That is normal after the VPS was reinstalled. If it was not, someone may be standing between you and the server: do not continue.",
+        "confirm": "Yes, continue"
       }
     },
     "servers": {
@@ -5845,7 +5892,11 @@
     "errorWith": "Sync failed: {{error}}",
     "notifyTitle": "Sync failed",
     "conflictToast": "Your edit to {{name}} was replaced by a newer copy from another device",
-    "conflictToastUnnamed": "Your edit was replaced by a newer copy from another device"
+    "conflictToastUnnamed": "Your edit was replaced by a newer copy from another device",
+    "twoCopiesKeptLocal": "{{name}} was changed on two devices. This computer's copy stays in use.",
+    "twoCopiesKeptRemote": "{{name}} was changed on two devices. The server's copy is in use.",
+    "otherCopyComputer": "The other copy is saved in Settings, under {{place}}.",
+    "otherCopyServer": "The other copy is saved in this profile's details, under {{place}}."
   },
   "launchNotice": {
     "fingerprintEditsNotApplied": "{{name}} launches without its custom fingerprint changes",
@@ -6221,8 +6272,21 @@
     "blank": "Blank tab",
     "pages": "Specific pages",
     "replace": "Replace",
-    "bookmarkHint": "Changes apply to the Owl folder on next launch. Replaces the inherited list with a profile-specific list. Protected selections are skipped.",
+    "bookmarkHint": "Changes apply to the Owl folder on next launch. These bookmarks join the ones from the profile's group. Protected selections are skipped.",
     "applied": "Updated {{count}} of {{total}}",
-    "select": "Select profiles"
+    "select": "Select profiles",
+    "failed": "No backup was made of {{name}}",
+    "notProtected": "Not protected by the password: made before it was set",
+    "twin": "The original profile is still here. Both are the same device with the same logins, so do not use them at the same time.",
+    "unreadable": "This backup cannot be read. It only takes up space."
+  },
+  "startupNotice": {
+    "title": "Needs your attention",
+    "crashed": "Owl did not close normally last time. If it happens again, copy the logs and send them to the team.",
+    "damagedFile": "{{name}} was damaged and could not be read. The damaged file is kept as {{path}}.",
+    "damagedProfile": "The settings of profile {{name}} are damaged, so it is missing from the list. Its browser data is still on this computer.",
+    "showFolder": "Show folder",
+    "repair": "Restore settings from a backup",
+    "repaired": "Settings of {{name}} restored"
   }
 }

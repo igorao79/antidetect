@@ -20,13 +20,8 @@ impl TagManager {
   }
 
   fn load_tags_data(&self) -> Result<TagsData, Box<dyn std::error::Error>> {
-    let file_path = self.get_tags_file_path();
-    if !file_path.exists() {
-      return Ok(TagsData::default());
-    }
-    let content = fs::read_to_string(file_path)?;
-    let data: TagsData = serde_json::from_str(&content)?;
-    Ok(data)
+    let stored = crate::app_dirs::read_json(&self.get_tags_file_path())?;
+    Ok(stored.unwrap_or_default())
   }
 
   fn save_tags_data(&self, data: &TagsData) -> Result<(), Box<dyn std::error::Error>> {
@@ -35,7 +30,7 @@ impl TagManager {
       fs::create_dir_all(parent)?;
     }
     let json = serde_json::to_string_pretty(data)?;
-    fs::write(file_path, json)?;
+    crate::app_dirs::write_owner_only(&file_path, json.as_bytes())?;
     Ok(())
   }
 

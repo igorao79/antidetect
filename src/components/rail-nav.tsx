@@ -293,6 +293,8 @@ interface RailNavProps {
    * see from where you are standing may as well not be observable at all.
    */
   cookieBotRunning?: boolean;
+  /** The Cloudflare page needs a script most computers do not have. */
+  showCloudflare?: boolean;
   /** Open agent questions and help requests waiting for the person. */
   agentRequests?: number;
   /** Sits above More; see `RailUpdateButton` (fork). */
@@ -504,6 +506,7 @@ export function RailNav({
   onOpenTips,
   onOpenFeedback,
   cookieBotRunning = false,
+  showCloudflare = false,
   agentRequests = 0,
   updateButton,
 }: RailNavProps) {
@@ -622,6 +625,7 @@ export function RailNav({
 
       <div className="flex min-h-0 w-full scrollbar-none flex-col items-center gap-1 overflow-y-auto [-ms-overflow-style:none] lg:items-stretch lg:overflow-visible [&::-webkit-scrollbar]:hidden [@media(max-height:460px)]:gap-0.5">
         {TOP_ITEMS.map(({ page, labelKey, anchor }) => {
+          if (page === "cloudflare" && !showCloudflare) return null;
           const Icon = PAGE_ICONS[page];
           const active =
             railPageOf(currentPage) === page ||

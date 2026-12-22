@@ -98,20 +98,18 @@ pub fn apply_profile_language(fingerprint: &mut HashMap<String, Value>, language
   set("locale:script", script);
 }
 
-/// The startup preference that sets Camoufox's language, as the environment
-/// variable its build reads prefs from: the profile's own language unless the
-/// profile asks for another interface language.
-pub fn camoufox_env(
+/// The startup preference that sets Camoufox's language: the profile's own
+/// unless the profile asks for another interface language.
+pub fn camoufox_prefs(
   fingerprint: &HashMap<String, Value>,
   interface_language: Option<&str>,
-) -> Option<(String, String)> {
-  let language = interface_language
+) -> Vec<(&'static str, Value)> {
+  interface_language
     .and_then(clean_tag)
-    .or_else(|| camoufox_profile_locale(fingerprint))?;
-  Some((
-    "CAMOU_PREFS_1".to_string(),
-    serde_json::json!({ "intl.locale.requested": language }).to_string(),
-  ))
+    .or_else(|| camoufox_profile_locale(fingerprint))
+    .map(|language| ("intl.locale.requested", Value::String(language)))
+    .into_iter()
+    .collect()
 }
 
 #[cfg(test)]
@@ -188,20 +186,19 @@ mod tests {
   fn camoufox_speaks_the_profile_language_unless_another_is_asked_for() {
     let german = fingerprint(&[("locale:language", "de"), ("locale:region", "de")]);
     assert_eq!(camoufox_profile_locale(&german).as_deref(), Some("de-DE"));
-    let (name, value) = camoufox_env(&german, None).unwrap();
-    assert_eq!(name, "CAMOU_PREFS_1");
-    assert_eq!(value, r#"{"intl.locale.requested":"de-DE"}"#);
-
-    let (_, asked) = camoufox_env(&german, Some("ru")).unwrap();
-    assert_eq!(asked, r#"{"intl.locale.requested":"ru"}"#);
+    let requested = |language| camoufox_prefs(&german, language);
+    assert_eq!(requested(None), [("intl.locale.requested", json!("de-DE"))]);
+    assert_eq!(
+      requested(Some("ru")),
+      [("intl.locale.requested", json!("ru"))]
+    );
     // A value that is not a language tag is not passed on.
-    let (_, ignored) = camoufox_env(&german, Some("ru\"}")).unwrap();
-    assert_eq!(ignored, r#"{"intl.locale.requested":"de-DE"}"#);
+    assert_eq!(requested(Some("ru\"}")), requested(None));
   }
 
   #[test]
   fn a_fingerprint_without_a_language_sets_nothing() {
-    assert_eq!(camoufox_env(&HashMap::new(), None), None);
+    assert!(camoufox_prefs(&HashMap::new(), None).is_empty());
     let bare = fingerprint(&[("locale:language", "ja")]);
     assert_eq!(camoufox_profile_locale(&bare).as_deref(), Some("ja"));
   }

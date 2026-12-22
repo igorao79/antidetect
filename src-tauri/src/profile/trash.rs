@@ -44,16 +44,18 @@ const RESTORED_SUFFIX: &str = "(restored)";
 /// Where proxies, VPNs, groups, extensions and templates wait (`entity_trash`).
 pub const ENTITIES_DIR: &str = "entities";
 
-/// Chromium directories that only ever hold caches, relative to the profile
-/// data directory. Every one of them is recreated by the browser on demand.
+/// Directories of either engine that only ever hold caches, relative to the
+/// profile data directory. Every one of them is recreated by the browser on demand.
 /// Service worker scripts and Cache Storage are site data and stay.
-const CACHE_DIRS: [&str; 6] = [
+const CACHE_DIRS: [&str; 8] = [
   "Cache",
   "Code Cache",
   "GPUCache",
   "GrShaderCache",
   "ShaderCache",
   "DawnCache",
+  "cache2",
+  "startupCache",
 ];
 
 /// Serialises every trash mutation so a restore cannot interleave with a
@@ -131,9 +133,7 @@ fn erase_dir(dir: &Path) -> std::io::Result<()> {
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
   let json = serde_json::to_string_pretty(value).map_err(err_internal)?;
-  let tmp = path.with_extension("json.tmp");
-  fs::write(&tmp, json).map_err(err_internal)?;
-  fs::rename(&tmp, path).map_err(err_internal)
+  crate::app_dirs::write_owner_only(path, json.as_bytes()).map_err(err_internal)
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
@@ -251,24 +251,27 @@ pub fn trash_profile(
     }
   }
 
-  if source_dir.exists() {
-    move_dir(&source_dir, &target_dir).map_err(err_internal)?;
-  } else {
-    fs::create_dir_all(&target_dir).map_err(err_internal)?;
-  }
-  let _ = fs::remove_file(target_dir.join(METADATA_FILE));
-
   let mut stored = profile.clone();
   stored.process_id = None;
-  write_json(&target_dir.join(PROFILE_FILE), &stored)?;
-
   let manifest = TrashManifest {
     deleted_at: now,
     expires_at: expiry(now, retention_days),
-    size_bytes: dir_size(&target_dir.join(DATA_DIR)),
+    size_bytes: dir_size(&source_dir.join(DATA_DIR)),
     original_name: profile.name.clone(),
   };
-  write_json(&target_dir.join(MANIFEST_FILE), &manifest)?;
+
+  // The entry's files first and the profile's own last, so a run cut short
+  // leaves it in the list or in the trash, never in neither.
+  fs::create_dir_all(&source_dir).map_err(err_internal)?;
+  let moved = write_json(&source_dir.join(PROFILE_FILE), &stored)
+    .and_then(|()| write_json(&source_dir.join(MANIFEST_FILE), &manifest))
+    .and_then(|()| move_dir(&source_dir, &target_dir).map_err(err_internal));
+  if let Err(e) = moved {
+    let _ = fs::remove_file(source_dir.join(PROFILE_FILE));
+    let _ = fs::remove_file(source_dir.join(MANIFEST_FILE));
+    return Err(e);
+  }
+  let _ = fs::remove_file(target_dir.join(METADATA_FILE));
   Ok(manifest)
 }
 
@@ -401,14 +404,16 @@ pub fn restore_profile(
     }
   }
   profile.process_id = None;
-  profile.updated_at = Some(now);
+  profile.updated_at = Some(crate::proxy_manager::edit_stamp_at(now, profile.updated_at));
   let sync_mode = std::mem::replace(&mut profile.sync_mode, SyncMode::Disabled);
 
   let entry_dir = trash_root.join(profile_id);
+  // Its own file before the move and the entry's after it: a run cut short
+  // leaves the profile in the trash or in the list.
+  write_json(&entry_dir.join(METADATA_FILE), &profile)?;
   move_dir(&entry_dir, &target_dir).map_err(err_internal)?;
   let _ = fs::remove_file(target_dir.join(PROFILE_FILE));
   let _ = fs::remove_file(target_dir.join(MANIFEST_FILE));
-  write_json(&target_dir.join(METADATA_FILE), &profile)?;
   Ok((profile, sync_mode))
 }
 
@@ -621,6 +626,42 @@ mod tests {
 
   fn group_exists(_: &str) -> bool {
     true
+  }
+
+  #[test]
+  fn a_profile_the_trash_cannot_take_stays_in_the_list() {
+    let root = TempDir::new().unwrap();
+    let profile = sample_profile("Shop Account");
+    let profiles_dir = seed_profile(root.path(), &profile, false);
+    let trash_root = root.path().join("trash");
+    let live = profiles_dir.join(profile.id.to_string());
+    // The entry's own file cannot be written.
+    fs::create_dir_all(live.join(PROFILE_FILE).join("in the way")).unwrap();
+
+    trash_profile(&profiles_dir, &trash_root, &profile, NOW, DAYS).unwrap_err();
+
+    assert!(live.join(METADATA_FILE).is_file());
+    assert!(live.join("profile/Default/Cookies").is_file());
+    assert!(!trash_root.join(profile.id.to_string()).exists());
+  }
+
+  #[test]
+  fn an_entry_left_with_both_files_still_restores() {
+    let root = TempDir::new().unwrap();
+    let profile = sample_profile("Shop Account");
+    let profiles_dir = seed_profile(root.path(), &profile, false);
+    let trash_root = root.path().join("trash");
+    let id = profile.id.to_string();
+    trash_profile(&profiles_dir, &trash_root, &profile, NOW, DAYS).unwrap();
+    // A run cut short right after the move.
+    fs::write(trash_root.join(&id).join(METADATA_FILE), b"{}").unwrap();
+
+    assert_eq!(list_entries(&trash_root).len(), 1);
+    restore_profile(&profiles_dir, &trash_root, &id, &[], &group_exists, NOW).unwrap();
+
+    let metadata = fs::read(profiles_dir.join(&id).join(METADATA_FILE)).unwrap();
+    let restored: BrowserProfile = serde_json::from_slice(&metadata).unwrap();
+    assert_eq!(restored.id, profile.id);
   }
 
   #[test]

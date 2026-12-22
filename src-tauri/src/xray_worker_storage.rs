@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -100,52 +99,7 @@ fn atomic_write_owner_only(path: &Path, content: &[u8]) -> std::io::Result<()> {
     .parent()
     .ok_or_else(|| std::io::Error::other("worker path has no parent"))?;
   fs::create_dir_all(parent)?;
-  let mut temporary = tempfile::Builder::new()
-    .prefix(".xray-state-")
-    .tempfile_in(parent)?;
-  crate::app_dirs::restrict_to_owner(temporary.path());
-  temporary.write_all(content)?;
-  temporary.flush()?;
-  temporary.as_file().sync_all()?;
-
-  let mut attempt = 0;
-  loop {
-    match temporary.persist(path) {
-      Ok(_) => break,
-      Err(error)
-        if attempt < TRANSIENT_IO_RETRY_ATTEMPTS && io_error_is_transient(&error.error) =>
-      {
-        temporary = error.file;
-        attempt += 1;
-        std::thread::sleep(TRANSIENT_IO_RETRY_DELAY);
-      }
-      Err(error) => return Err(error.error),
-    }
-  }
-
-  crate::app_dirs::restrict_to_owner(path);
-  Ok(())
-}
-
-/// Windows refuses to replace or open a file another handle holds without
-/// `FILE_SHARE_DELETE`, and virus scanners open files exactly that way. The
-/// supervisor rewrites worker state while the GUI polls it, so both the rename
-/// and the read fail spuriously under that race. Those are worth retrying;
-/// every other error is real and must surface.
-#[cfg(windows)]
-fn io_error_is_transient(error: &std::io::Error) -> bool {
-  const ERROR_ACCESS_DENIED: i32 = 5;
-  const ERROR_SHARING_VIOLATION: i32 = 32;
-  const ERROR_LOCK_VIOLATION: i32 = 33;
-  matches!(
-    error.raw_os_error(),
-    Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
-  )
-}
-
-#[cfg(not(windows))]
-fn io_error_is_transient(_error: &std::io::Error) -> bool {
-  false
+  crate::app_dirs::write_owner_only(path, content)
 }
 
 fn read_worker_state(path: &Path) -> Option<Vec<u8>> {
@@ -153,7 +107,10 @@ fn read_worker_state(path: &Path) -> Option<Vec<u8>> {
   loop {
     match fs::read(path) {
       Ok(content) => return Some(content),
-      Err(error) if attempt < TRANSIENT_IO_RETRY_ATTEMPTS && io_error_is_transient(&error) => {
+      Err(error)
+        if attempt < TRANSIENT_IO_RETRY_ATTEMPTS
+          && crate::app_dirs::io_error_is_transient(&error) =>
+      {
         attempt += 1;
         std::thread::sleep(TRANSIENT_IO_RETRY_DELAY);
       }

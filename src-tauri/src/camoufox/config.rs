@@ -137,7 +137,7 @@ pub fn ensure_noise_seeds(config: &mut HashMap<String, serde_json::Value>, stabl
   }
 }
 
-fn replace_ff_version(s: &str, version: u32) -> String {
+pub(crate) fn replace_ff_version(s: &str, version: u32) -> String {
   // The fingerprint data names the Firefox version it was sampled from in two
   // places (`rv:133.0` and `Firefox/133.0`); both must name the engine that
   // actually runs, or feature detection gives the profile away. regex_lite has
@@ -199,12 +199,9 @@ pub struct CamoufoxConfigBuilder {
   fingerprint: Option<Fingerprint>,
   operating_system: Option<String>,
   screen_constraints: Option<ScreenConstraints>,
-  block_images: bool,
   block_webrtc: bool,
-  block_webgl: bool,
   custom_fonts: Option<Vec<String>>,
   custom_fonts_only: bool,
-  firefox_prefs: HashMap<String, serde_json::Value>,
   proxy: Option<ProxyConfig>,
   headless: bool,
   ff_version: Option<u32>,
@@ -268,12 +265,9 @@ impl CamoufoxConfigBuilder {
       fingerprint: None,
       operating_system: None,
       screen_constraints: None,
-      block_images: false,
       block_webrtc: false,
-      block_webgl: false,
       custom_fonts: None,
       custom_fonts_only: false,
-      firefox_prefs: HashMap::new(),
       proxy: None,
       headless: false,
       ff_version: None,
@@ -297,18 +291,8 @@ impl CamoufoxConfigBuilder {
     self
   }
 
-  pub fn block_images(mut self, block: bool) -> Self {
-    self.block_images = block;
-    self
-  }
-
   pub fn block_webrtc(mut self, block: bool) -> Self {
     self.block_webrtc = block;
-    self
-  }
-
-  pub fn block_webgl(mut self, block: bool) -> Self {
-    self.block_webgl = block;
     self
   }
 
@@ -319,11 +303,6 @@ impl CamoufoxConfigBuilder {
 
   pub fn custom_fonts_only(mut self, only: bool) -> Self {
     self.custom_fonts_only = only;
-    self
-  }
-
-  pub fn firefox_pref<V: Into<serde_json::Value>>(mut self, key: &str, value: V) -> Self {
-    self.firefox_prefs.insert(key.to_string(), value.into());
     self
   }
 
@@ -456,38 +435,12 @@ impl CamoufoxConfigBuilder {
       serde_json::json!(rng.random_range(0..1_073_741_824u32)),
     );
 
-    // Build Firefox preferences
-    let mut firefox_prefs = self.firefox_prefs;
-
-    if self.block_images {
-      firefox_prefs.insert(
-        "permissions.default.image".to_string(),
-        serde_json::json!(2),
-      );
-    }
-
-    if self.block_webrtc {
-      firefox_prefs.insert(
-        "media.peerconnection.enabled".to_string(),
-        serde_json::json!(false),
-      );
-    }
-
-    if self.block_webgl {
-      firefox_prefs.insert("webgl.disabled".to_string(), serde_json::json!(true));
-    } else {
-      // Sample and add WebGL configuration
-      match webgl::sample_webgl(target_os, None, None) {
-        Ok(webgl_data) => {
-          for (key, value) in webgl_data.config {
-            config.insert(key, value);
-          }
-          firefox_prefs.insert("webgl.force-enabled".to_string(), serde_json::json!(true));
-        }
-        Err(e) => {
-          log::warn!("Failed to sample WebGL config: {}", e);
-        }
-      }
+    // Part of the device even while the profile has WebGL switched off
+    // (`user_prefs::DeviceSwitches`): switched on again, a device without it
+    // would show this computer's graphics card.
+    match webgl::sample_webgl(target_os, None, None) {
+      Ok(webgl_data) => config.extend(webgl_data.config),
+      Err(e) => log::warn!("WebGL not drawn err=\"{e}\""),
     }
 
     // Canvas anti-fingerprinting
@@ -521,7 +474,6 @@ impl CamoufoxConfigBuilder {
 
     Ok(CamoufoxLaunchConfig {
       fingerprint_config: config,
-      firefox_prefs,
       proxy: self.proxy,
       headless: self.headless,
       target_os: target_os.to_string(),
@@ -591,7 +543,6 @@ impl CamoufoxConfigBuilder {
 #[derive(Debug, Clone)]
 pub struct CamoufoxLaunchConfig {
   pub fingerprint_config: HashMap<String, serde_json::Value>,
-  pub firefox_prefs: HashMap<String, serde_json::Value>,
   pub proxy: Option<ProxyConfig>,
   pub headless: bool,
   pub target_os: String,
@@ -743,17 +694,12 @@ mod tests {
   }
 
   #[test]
-  fn test_config_builder() {
+  fn a_device_always_has_a_graphics_card() {
     let config = CamoufoxConfigBuilder::new()
       .operating_system("windows")
-      .block_images(true)
-      .build();
-
-    assert!(config.is_ok());
-    let config = config.unwrap();
-    assert!(config
-      .firefox_prefs
-      .contains_key("permissions.default.image"));
+      .build()
+      .unwrap();
+    assert!(config.fingerprint_config.contains_key("webGl:renderer"));
   }
 
   #[test]

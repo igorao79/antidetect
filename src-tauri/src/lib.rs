@@ -71,10 +71,12 @@ fn with_stale_pid(
 
 /// Clear the PIDs of browsers that exited while the app was closed. A page
 /// that loaded the list first learns of each one through the usual events.
-fn clear_stale_browser_pids() {
+/// Returns their profiles, which are still owed what an exit does.
+fn clear_stale_browser_pids() -> Vec<String> {
   let profile_manager = profile::ProfileManager::instance();
+  let mut exited = Vec::new();
   let Ok(profiles) = profile_manager.list_profiles() else {
-    return;
+    return exited;
   };
   for stale in with_stale_pid(profiles, proxy_storage::is_process_running) {
     let mut profile = stale.clone();
@@ -99,7 +101,9 @@ fn clear_stale_browser_pids() {
       "profile-running-changed",
       serde_json::json!({ "id": profile.id.to_string(), "is_running": false }),
     );
+    exited.push(profile.id.to_string());
   }
+  exited
 }
 
 /// Erase the in-memory directory of each ephemeral profile whose browser is
@@ -168,6 +172,8 @@ fn e2e_automation_profile_dir() -> Option<std::path::PathBuf> {
 mod api_client;
 mod api_server;
 mod app_auto_updater;
+#[cfg(target_os = "macos")]
+mod app_bundle;
 pub mod app_dirs;
 mod auto_updater;
 mod automation_rate_limiter;
@@ -186,8 +192,10 @@ mod default_browser;
 mod diagnostics;
 mod dialer;
 pub mod dns_blocklist;
+mod domain_index;
 mod downloaded_browsers_registry;
 mod downloader;
+mod engine_version;
 mod entity_trash;
 mod ephemeral_dirs;
 mod extension_fetch;
@@ -210,11 +218,16 @@ mod ip_utils;
 mod launch_gate;
 mod launch_gate_prefs;
 mod legacy_autostart;
+mod local_api_access;
+mod local_api_guard;
 mod local_backups;
+mod local_destinations;
+mod local_ports;
 mod log_redaction;
 pub mod log_streak;
 mod log_viewer;
 mod octo_compat_api;
+mod plain_http;
 mod platform_browser;
 mod portable_update;
 mod process_report;
@@ -227,6 +240,7 @@ mod profile_statuses;
 mod profile_tasks;
 mod profile_templates;
 mod profile_totp;
+mod profile_window;
 mod profiles_export;
 mod proxy_distribution;
 mod proxy_expiry;
@@ -238,6 +252,7 @@ mod proxy_rotation;
 pub mod proxy_runner;
 pub mod proxy_server;
 pub mod proxy_storage;
+mod proxy_text;
 pub mod proxy_udp;
 pub mod ramfs;
 mod recipes;
@@ -249,6 +264,7 @@ mod settings_manager;
 mod site_storage;
 pub mod socks5_local;
 pub mod ssh_upstream;
+mod startup_report;
 pub mod sync;
 mod synchronizer;
 mod synchronizer_bidi;
@@ -264,6 +280,7 @@ mod window_decorations;
 mod workspace;
 mod workspace_api;
 mod workspace_deploy;
+mod workspace_host_keys;
 mod workspace_servers;
 // mod theme_detector; // removed: theme detection handled in webview via CSS prefers-color-scheme
 mod agent_console;
@@ -301,6 +318,8 @@ mod team_members;
 pub mod team_roles;
 mod totp;
 mod tray;
+mod unknown_fields;
+mod unpack_budget;
 mod vault;
 mod version_updater;
 pub mod vpn;
@@ -660,7 +679,7 @@ async fn replace_proxy_in_profiles(
   app_handle: tauri::AppHandle,
   from_proxy_id: String,
   to_proxy_id: String,
-) -> Result<usize, String> {
+) -> Result<crate::proxy_replace::ProxyReplaceResult, String> {
   crate::proxy_replace::replace_proxy_in_profiles(app_handle, from_proxy_id, to_proxy_id).await
 }
 
@@ -761,53 +780,7 @@ async fn copy_profile_cookies(
   app_handle: tauri::AppHandle,
   request: cookie_manager::CookieCopyRequest,
 ) -> Result<Vec<cookie_manager::CookieCopyResult>, String> {
-  let target_ids = request.target_profile_ids.clone();
-  let results = cookie_manager::CookieManager::copy_cookies(&app_handle, request).await?;
-
-  // Trigger sync for target profiles that have sync enabled
-  if let Some(scheduler) = crate::sync::get_global_scheduler() {
-    let profile_manager = profile::manager::ProfileManager::instance();
-    if let Ok(profiles) = profile_manager.list_profiles() {
-      let sync_ids: Vec<String> = target_ids
-        .iter()
-        .filter(|tid| {
-          profiles
-            .iter()
-            .any(|p| p.id.to_string() == **tid && p.is_sync_enabled())
-        })
-        .cloned()
-        .collect();
-      if !sync_ids.is_empty() {
-        tauri::async_runtime::spawn(async move {
-          for id in sync_ids {
-            scheduler.queue_profile_sync(id).await;
-          }
-        });
-      }
-    }
-  }
-
-  Ok(results)
-}
-
-/// Push a profile's freshly written cookies to the cloud, if it syncs at all.
-fn queue_profile_cookie_sync(profile_id: &str) {
-  let Some(scheduler) = crate::sync::get_global_scheduler() else {
-    return;
-  };
-  let Ok(profiles) = profile::manager::ProfileManager::instance().list_profiles() else {
-    return;
-  };
-  let syncs = profiles
-    .iter()
-    .any(|p| p.id.to_string() == profile_id && p.is_sync_enabled());
-  if !syncs {
-    return;
-  }
-  let pid = profile_id.to_string();
-  tauri::async_runtime::spawn(async move {
-    scheduler.queue_profile_sync(pid).await;
-  });
+  cookie_manager::CookieManager::copy_cookies(&app_handle, request).await
 }
 
 #[tauri::command]
@@ -830,7 +803,7 @@ async fn import_pasted_cookies(
   mode: cookie_manager::CookieWriteMode,
   include_expired: bool,
 ) -> Result<cookie_manager::CookiePasteImportResult, String> {
-  let result = cookie_manager::CookieManager::import_paste(
+  cookie_manager::CookieManager::import_paste(
     &app_handle,
     &profile_id,
     &content,
@@ -838,11 +811,7 @@ async fn import_pasted_cookies(
     mode,
     include_expired,
   )
-  .await?;
-
-  queue_profile_cookie_sync(&profile_id);
-
-  Ok(result)
+  .await
 }
 
 #[tauri::command]
@@ -1868,14 +1837,14 @@ async fn delete_vpn_config(app_handle: tauri::AppHandle, vpn_id: String) -> Resu
   let _ = vpn_worker_runner::stop_vpn_worker_by_vpn_id(&vpn_id).await;
 
   // Check if sync was enabled before deleting
-  let was_sync_enabled = {
+  let (was_sync_enabled, edited_at) = {
     let storage = vpn::VPN_STORAGE
       .lock()
       .map_err(|e| crate::coded_failure("VPN_LOAD_FAILED", e))?;
     storage
       .load_config(&vpn_id)
-      .map(|c| c.sync_enabled)
-      .unwrap_or(false)
+      .map(|c| (c.sync_enabled, c.updated_at))
+      .unwrap_or_default()
   };
 
   // Delete from storage
@@ -1892,22 +1861,7 @@ async fn delete_vpn_config(app_handle: tauri::AppHandle, vpn_id: String) -> Resu
   // If sync was enabled, also delete from remote
   if was_sync_enabled {
     crate::team_activity::record("vpn.delete", &vpn_id, None, None);
-    let vpn_id_clone = vpn_id.clone();
-    let app_handle_clone = app_handle.clone();
-    tauri::async_runtime::spawn(async move {
-      match sync::SyncEngine::create_from_settings(&app_handle_clone).await {
-        Ok(engine) => {
-          if let Err(e) = engine.delete_vpn(&vpn_id_clone).await {
-            log::warn!("VPN remote delete failed vpn={vpn_id_clone} err=\"{e}\"");
-          } else {
-            log::info!("VPN deleted from sync vpn={vpn_id_clone}");
-          }
-        }
-        Err(e) => {
-          log::debug!("Sync not configured, skipping remote VPN deletion: {}", e);
-        }
-      }
-    });
+    sync::owed_deletes::delete_remote(&app_handle, "vpns", &vpn_id, edited_at);
   }
 
   let _ = events::emit("vpn-configs-changed", ());
@@ -2255,6 +2209,7 @@ async fn generate_sample_fingerprint(
     bulk_locked: false,
     created_at: None,
     updated_at: None,
+    extra: Default::default(),
   };
 
   if browser == "camoufox" {
@@ -2807,6 +2762,7 @@ pub fn run_with_builder(
     );
 
   builder.setup(|app| {
+      startup_report::log_panics();
       // The home folder carries the OS user name, and this line is in every
       // log someone attaches to an issue.
       let data_dir = app_dirs::data_dir();
@@ -2824,6 +2780,21 @@ pub fn run_with_builder(
         app_dirs::is_portable(),
         data_dir
       );
+      // The E2E driver ends its sessions by killing the app.
+      if !e2e_automation_enabled() {
+        startup_report::begin_run(env!("BUILD_VERSION"));
+      }
+      app_dirs::remove_unfinished_writes();
+      // Listed before this run can fill one, removed off the startup path.
+      let unfinished = app_dirs::unfinished_folders();
+      tauri::async_runtime::spawn_blocking(move || {
+        for folder in unfinished {
+          match std::fs::remove_dir_all(&folder) {
+            Ok(()) => log::info!("Unfinished copy removed path={}", folder.display()),
+            Err(e) => log::warn!("Unfinished copy not removed err=\"{e}\""),
+          }
+        }
+      });
 
       // Before an update check can stage a new portable update there.
       #[cfg(target_os = "windows")]
@@ -3137,14 +3108,19 @@ pub fn run_with_builder(
       {
         let handle = app.handle().clone();
         tauri::async_runtime::spawn(async move {
-          if let Err(e) = tauri::async_runtime::spawn_blocking(|| {
-            clear_stale_browser_pids();
+          let exited = tauri::async_runtime::spawn_blocking(|| {
+            let exited = clear_stale_browser_pids();
+            profile::password::settle_interrupted();
+            sync::finish_interrupted_downloads();
             log::info!("Found from an earlier run {}", process_report::summary());
+            exited
           })
           .await
-          {
+          .unwrap_or_else(|e| {
             log::error!("Stale browser pid sweep failed err=\"{e}\"");
-          }
+            Vec::new()
+          });
+          profile::after_exit::settle_exited_while_closed(&handle, exited).await;
           let _ = STARTUP_SCAN_DONE.set(());
           discard_stale_ephemeral_dirs().await;
 
@@ -3196,7 +3172,9 @@ pub fn run_with_builder(
       // process — if the app crashed while a browser was running, its detached
       // browser keeps going and needs the proxy/VPN worker to stay alive.
       tauri::async_runtime::spawn(async move {
-        use crate::proxy_storage::{delete_proxy_config, is_process_running, list_proxy_configs};
+        use crate::proxy_storage::{
+          delete_proxy_config, is_process_running, is_proxy_worker, list_proxy_configs,
+        };
         use crate::vpn_worker_storage::{delete_vpn_worker_config, list_vpn_worker_configs};
 
         // After the startup report, which lists these workers.
@@ -3237,7 +3215,7 @@ pub fn run_with_builder(
           }
 
           if let Some(pid) = config.pid {
-            if is_process_running(pid) {
+            if is_proxy_worker(pid, &config.id) {
               let _ =
                 crate::proxy_runner::stop_proxy_process_because(&config.id, "orphan_at_startup")
                   .await;
@@ -3311,7 +3289,11 @@ pub fn run_with_builder(
       tauri::async_runtime::spawn(async move {
         STARTUP_SCAN_DONE.wait().await;
         if let Err(e) =
-          tauri::async_runtime::spawn_blocking(camoufox::profile_app::sweep_profile_apps).await
+          tauri::async_runtime::spawn_blocking(|| {
+            camoufox::profile_app::sweep_profile_apps();
+            fury::old_cache::sweep();
+          })
+          .await
         {
           log::warn!("Per-profile app sweep task failed err=\"{e}\"");
         }
@@ -3375,6 +3357,7 @@ pub fn run_with_builder(
         });
       }
 
+      local_api_guard::raise_open_file_limit();
       // Octo Browser compatible local automation API (127.0.0.1:58888).
       octo_compat_api::spawn(app.handle().clone());
 
@@ -3675,6 +3658,7 @@ pub fn run_with_builder(
       let app_handle_sync = app.handle().clone();
       tauri::async_runtime::spawn(async move {
         STARTUP_SCAN_DONE.wait().await;
+        workspace_servers::finish_interrupted_switch();
         sync::start_pipeline(app_handle_sync).await;
       });
 
@@ -4165,6 +4149,13 @@ pub fn run_with_builder(
       agent_console::set_agents_paused,
       agent_console::clear_agent_activity,
       agent_console::show_profile_window,
+      startup_report::get_startup_report,
+      local_api_access::get_local_api,
+      local_api_access::set_local_api_access,
+      cloudflare::cloudflare_available,
+      startup_report::dismiss_startup_report,
+      startup_report::show_damaged_profile_folder,
+      startup_report::repair_damaged_profile,
       // Profile password commands
       set_profile_password,
       change_profile_password,
@@ -4196,6 +4187,7 @@ pub fn run_with_builder(
         for window in _app_handle.webview_windows().into_values() {
           let _ = window.hide();
         }
+        tauri::async_runtime::block_on(sync::finish_uploads_before_quit());
         // Before the running profiles are remembered: it closes the hidden
         // browsers of routines.
         tauri::async_runtime::block_on(agent_tasks::shutdown());
@@ -4210,6 +4202,7 @@ pub fn run_with_builder(
         ephemeral_dirs::detach_unused_ram_disk();
         wayfern_manager::release_screen_helper_at_exit();
         log::info!("Donut exiting {}", process_report::summary());
+        startup_report::end_run();
         tauri::async_runtime::block_on(
           team_lock::PROFILE_LOCK.release_all_held_within(team_lock::SHUTDOWN_RELEASE_TIMEOUT),
         );
@@ -4434,6 +4427,9 @@ mod tests {
       "delete_extension_group",
       "delete_vpn_config",
       "delete_profile_template",
+      // Upstream's single copy. The clone dialog makes one copy or many
+      // through clone_profile_copies; the E2E suites still ask for this one.
+      "clone_profile",
     ];
 
     // Extract command names from the generate_handler! macro in this file

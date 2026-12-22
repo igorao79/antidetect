@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { translateBackendError } from "@/lib/backend-errors";
@@ -14,36 +15,51 @@ import { notifySystem } from "@/lib/system-notify";
 import { showErrorToast, showToast } from "@/lib/toast-utils";
 import type { BrowserProfile, TrafficSnapshot } from "@/types";
 
-export function useProfileMaintenance(
-  profiles: BrowserProfile[],
-  running: Set<string>,
-) {
+/** Which profiles are copied by themselves lived in this window's storage
+ *  before the backend took it over. */
+async function handOverAutomaticBackups() {
+  const keys = Object.keys(localStorage).filter((key) =>
+    key.startsWith(autoKey("")),
+  );
+  for (const key of keys) {
+    if (localStorage.getItem(key) === "1") {
+      await invoke("local_profile_storage", {
+        action: "automaticOn",
+        id: key.slice(autoKey("").length),
+      });
+    }
+    localStorage.removeItem(key);
+  }
+}
+
+export function useProfileMaintenance(profiles: BrowserProfile[]) {
   const { t } = useTranslation();
   const latest = useRef({ profiles, t });
   latest.current = { profiles, t };
-  const previous = useRef(new Set<string>());
   useEffect(() => {
-    const stopped = [...previous.current].filter(
-      (id) => !running.has(id) && localStorage.getItem(autoKey(id)) === "1",
-    );
-    previous.current = new Set(running);
-    for (const id of stopped) {
-      // Give exit processing time to seal a protected profile.
-      window.setTimeout(() => {
-        if (
-          !latest.current.profiles.some((p) => p.id === id) ||
-          previous.current.has(id) ||
-          localStorage.getItem(autoKey(id)) !== "1"
-        )
-          return;
-        void invoke("local_profile_storage", { action: "automatic", id })
-          .then(() => window.dispatchEvent(new Event("owl-backups-updated")))
-          .catch((e) =>
-            showErrorToast(translateBackendError(latest.current.t, e)),
-          );
-      }, 4000);
-    }
-  }, [running]);
+    handOverAutomaticBackups().catch((error) => {
+      // The marks stay, so the next start tries again.
+      console.error("Automatic backups not handed over:", error);
+    });
+    const pending = [
+      listen("local-backups-changed", () => {
+        window.dispatchEvent(new Event("owl-backups-updated"));
+      }),
+      listen<{ profile_id: string; error: string }>(
+        "local-backup-failed",
+        ({ payload }) => {
+          const { profiles, t } = latest.current;
+          const name = profiles.find((p) => p.id === payload.profile_id)?.name;
+          showErrorToast(t("localTools.failed", { name: name ?? "" }), {
+            description: translateBackendError(t, payload.error),
+          });
+        },
+      ),
+    ];
+    return () => {
+      for (const unlisten of pending) void unlisten.then((off) => off());
+    };
+  }, []);
   useEffect(() => {
     let alive = true;
     let busy = false;

@@ -121,7 +121,22 @@ clap = { version = "4", features = ["derive"] }
 async-socks5 = "0.6"
 # SSH proxies (ssh_upstream.rs). On `ring` for the reason shadowsocks is held
 # back above: no aws-lc build toolchain.
-russh = { version = "0.63", default-features = false, features = ["ring", "rsa"] }
+# The algorithms are named because russh leaves all but the newest ones out
+# without its defaults: rented servers can be old, and people log in with RSA,
+# ECDSA and passphrase-protected keys.
+russh = { version = "0.66.2", default-features = false, features = [
+  "ring",
+  "cipher-aes-cbc",
+  "cipher-aes-ctr",
+  "cipher-aes-gcm",
+  "kex-dh",
+  "kex-ecdh",
+  "kex-mlkem",
+  "key-ecdsa",
+  "key-rsa",
+  "key-encryption",
+  "hash-sha1",
+] }
 
 
 # Wayfern CDP integration
@@ -133,6 +148,7 @@ regex-lite = "0.1"
 tempfile = "3"
 dunce = "1"
 maxminddb = "0.33"
+memmap2 = "0.9"
 quick-xml = { version = "0.42", features = ["serialize"] }
 
 # VPN support
@@ -153,8 +169,8 @@ toml_edit = "0.25"
 rusty-leveldb = "4.0.2"
 # Fury (anti-detect Chromium, AGPL-3.0-or-later): its persona catalogue and
 # config builder, and the carrier that hands the config to the core on fd 3.
-fury-shared = { git = "https://github.com/furyteamtop/fury-antidetect-browser", tag = "v0.9.1" }
-fury-platform = { git = "https://github.com/furyteamtop/fury-antidetect-browser", tag = "v0.9.1" }
+fury-shared = { git = "https://github.com/furyteamtop/fury-antidetect-browser", tag = "v0.10.7" }
+fury-platform = { git = "https://github.com/furyteamtop/fury-antidetect-browser", tag = "v0.10.7" }
 iana-time-zone = "0.1"
 
 [target.'cfg(unix)'.dependencies]

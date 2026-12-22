@@ -3,11 +3,25 @@
 use crate::profile::{manager::run_blocking, types::SyncMode, BrowserProfile, ProfileManager};
 use serde::{Deserialize, Serialize};
 use std::{
+  collections::BTreeSet,
   fs,
   io::{self, Read},
   path::{Path, PathBuf},
+  time::Duration,
 };
 use uuid::Uuid;
+
+/// Kept free on the disk whatever a copy needs, so making one never fills it.
+const FREE_SPACE_RESERVE: u64 = 512 * 1024 * 1024;
+/// When to try the copy of a stopped profile. The first wait lets a protected
+/// profile be sealed; the later ones are for one that is still closing.
+const AUTOMATIC_TRIES: [Duration; 5] = [
+  Duration::from_secs(4),
+  Duration::from_secs(10),
+  Duration::from_secs(30),
+  Duration::from_secs(60),
+  Duration::from_secs(120),
+];
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Snapshot {
@@ -31,15 +45,75 @@ struct Usage {
   protected: bool,
 }
 
+/// A copy whose description cannot be read: it takes space and can only be
+/// deleted.
+#[derive(Serialize)]
+struct Unreadable {
+  id: Uuid,
+  bytes: u64,
+}
+
 #[derive(Default, Serialize)]
 pub struct Report {
   profiles: Vec<Usage>,
   backups: Vec<Snapshot>,
+  unreadable: Vec<Unreadable>,
+  /// Profiles copied by themselves after they stop.
+  automatic: BTreeSet<Uuid>,
   restored: Option<String>,
 }
 
 fn failure(err: impl std::fmt::Display) -> String {
   crate::coded_failure("LOCAL_STORAGE_OPERATION_FAILED", err)
+}
+
+/// `failure` for a copy or a restore, where a full disk has its own answer.
+fn copy_failure(err: io::Error) -> String {
+  if matches!(
+    err.kind(),
+    io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+  ) {
+    return crate::backend_error("LOCAL_BACKUP_NO_SPACE");
+  }
+  failure(err)
+}
+
+fn automatic_file() -> PathBuf {
+  crate::app_dirs::data_subdir().join("automatic_backups.json")
+}
+
+fn automatic_profiles() -> io::Result<BTreeSet<Uuid>> {
+  Ok(crate::app_dirs::read_json(&automatic_file())?.unwrap_or_default())
+}
+
+fn set_automatic(id: Uuid, on: bool) -> io::Result<()> {
+  let mut profiles = automatic_profiles()?;
+  let changed = if on {
+    profiles.insert(id)
+  } else {
+    profiles.remove(&id)
+  };
+  if !changed {
+    return Ok(());
+  }
+  fs::create_dir_all(crate::app_dirs::data_subdir())?;
+  crate::app_dirs::write_owner_only(&automatic_file(), &serde_json::to_vec(&profiles)?)
+}
+
+/// Whether the disk has room. Copying within one APFS disk shares the blocks
+/// and takes none; when it cannot (another disk), the copy itself runs into
+/// the end of the disk and is undone.
+fn has_room(free: Option<u64>, needed: u64, shares_blocks: bool) -> bool {
+  let needed = if shares_blocks { 0 } else { needed };
+  free.is_none_or(|free| free >= needed.saturating_add(FREE_SPACE_RESERVE))
+}
+
+fn check_room(folder: &Path, needed: u64) -> io::Result<()> {
+  let free = crate::app_dirs::free_disk_space(folder);
+  if has_room(free, needed, cfg!(target_os = "macos")) {
+    return Ok(());
+  }
+  Err(io::ErrorKind::StorageFull.into())
 }
 
 fn root() -> PathBuf {
@@ -150,9 +224,50 @@ fn snapshots(base: &Path) -> io::Result<Vec<Snapshot>> {
   Ok(rows)
 }
 
+fn unreadable(base: &Path, readable: &[Snapshot]) -> io::Result<Vec<Unreadable>> {
+  if !directory(base)? {
+    return Ok(vec![]);
+  }
+  Ok(
+    fs::read_dir(base)?
+      .flatten()
+      .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+      .filter_map(|entry| Uuid::parse_str(&entry.file_name().to_string_lossy()).ok())
+      .filter(|id| !readable.iter().any(|row| row.id == *id))
+      .map(|id| Unreadable {
+        id,
+        bytes: size(&base.join(id.to_string())).unwrap_or(0),
+      })
+      .collect(),
+  )
+}
+
+/// The settings the newest copy of a profile holds, for one whose own cannot
+/// be read any more (`startup_report`).
+pub fn newest_settings_of(id: Uuid) -> Option<BrowserProfile> {
+  let base = root();
+  snapshots(&base)
+    .ok()?
+    .iter()
+    .filter(|row| row.source == id)
+    .find_map(|row| {
+      let metadata = fs::read(base.join(row.id.to_string()).join("profile.json")).ok()?;
+      serde_json::from_slice::<BrowserProfile>(&metadata).ok()
+    })
+    .filter(|profile| profile.id == id)
+}
+
 // Deterministic traversal and length-prefixed paths let the restore check
 // detect removed, renamed and truncated files as well as changed contents.
-fn transfer(from: &Path, to: &Path, prefix: &Path, hash: &mut blake3::Hasher) -> io::Result<u64> {
+// `skip` names folders left out of a new copy; a restore takes everything the
+// copy holds, or the digest of an older one would not match.
+fn transfer(
+  from: &Path,
+  to: &Path,
+  prefix: &Path,
+  skip: &[PathBuf],
+  hash: &mut blake3::Hasher,
+) -> io::Result<u64> {
   fs::create_dir(to)?;
   if !directory(from)? {
     return Err(io::ErrorKind::NotFound.into());
@@ -183,7 +298,10 @@ fn transfer(from: &Path, to: &Path, prefix: &Path, hash: &mut blake3::Hasher) ->
     let dst = to.join(&name);
     let rel = prefix.join(&name);
     if kind.is_dir() {
-      bytes += transfer(&e.path(), &dst, &rel, hash)?;
+      if skip.contains(&e.path()) {
+        continue;
+      }
+      bytes += transfer(&e.path(), &dst, &rel, skip, hash)?;
     } else if kind.is_file() {
       let len = fs::copy(e.path(), &dst)?;
       bytes += len;
@@ -199,9 +317,23 @@ fn transfer(from: &Path, to: &Path, prefix: &Path, hash: &mut blake3::Hasher) ->
         }
         hash.update(&buf[..n]);
       }
+      hand_to_disk(&file);
     }
   }
   Ok(bytes)
+}
+
+/// Hand a copied file to the disk before the description that vouches for it
+/// is written; that write flushes the disk's own cache for all of them.
+fn hand_to_disk(file: &fs::File) {
+  #[cfg(unix)]
+  {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the descriptor is open for the whole call.
+    unsafe { libc::fsync(file.as_raw_fd()) };
+  }
+  #[cfg(not(unix))]
+  let _ = file;
 }
 
 fn snapshot(
@@ -220,13 +352,21 @@ fn snapshot(
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(base, fs::Permissions::from_mode(0o700))?;
   }
-  let stage = tempfile::tempdir_in(base)?;
+  // A sealed profile hides what its folders are; everything is copied.
+  let skip = if p.password_protected {
+    vec![]
+  } else {
+    caches(&src, &p.browser)?
+  };
+  let cached: u64 = skip.iter().filter_map(|dir| size(dir).ok()).sum();
+  check_room(base, size(&src)?.saturating_sub(cached))?;
+  let stage = crate::app_dirs::staging_folder(base)?;
   let metadata = serde_json::to_vec(p)?;
   let mut hash = blake3::Hasher::new();
   hash.update(&metadata);
   let target = stage.path().join("profile");
   let bytes = if directory(&src)? {
-    transfer(&src, &target, Path::new(""), &mut hash)?
+    transfer(&src, &target, Path::new(""), &skip, &mut hash)?
   } else if p.last_launch.is_none() && !p.password_protected {
     fs::create_dir(target)?;
     0
@@ -243,13 +383,37 @@ fn snapshot(
     digest: hash.finalize().to_hex().to_string(),
     automatic,
   };
-  fs::write(stage.path().join("profile.json"), metadata)?;
-  fs::write(
-    stage.path().join("snapshot.json"),
-    serde_json::to_vec(&row)?,
+  crate::app_dirs::write_owner_only(&stage.path().join("profile.json"), &metadata)?;
+  crate::app_dirs::write_owner_only(
+    &stage.path().join("snapshot.json"),
+    &serde_json::to_vec(&row)?,
   )?;
   fs::rename(stage.path(), base.join(row.id.to_string()))?;
   Ok(row)
+}
+
+/// The folder of the local copies, made when it is not there yet.
+pub(crate) fn ready_root() -> io::Result<PathBuf> {
+  let base = root();
+  fs::create_dir_all(&base)?;
+  Ok(base)
+}
+
+/// Adds the copy of `profile` found under `profiles` to the local copies, for a
+/// sync about to replace it. It stays until the person removes it.
+pub(crate) async fn keep_copy(profiles: PathBuf, profile: BrowserProfile) -> Result<(), String> {
+  let _serial = LOCK.lock().await;
+  tokio::task::spawn_blocking(move || snapshot(&root(), &profiles, &profile, false))
+    .await
+    .map_err(|e| e.to_string())?
+    .map(|row| {
+      log::info!(
+        "Local copy kept before a sync profile={} copy={}",
+        row.source,
+        row.id
+      )
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn restore(base: &Path, profiles: &Path, row: &Snapshot) -> io::Result<BrowserProfile> {
@@ -257,13 +421,16 @@ fn restore(base: &Path, profiles: &Path, row: &Snapshot) -> io::Result<BrowserPr
   let metadata = fs::read(src.join("profile.json"))?;
   let mut p: BrowserProfile = serde_json::from_slice(&metadata)?;
   fs::create_dir_all(profiles)?;
-  let stage = tempfile::tempdir_in(profiles.parent().unwrap_or(profiles))?;
+  let parent = profiles.parent().unwrap_or(profiles);
+  check_room(parent, row.bytes)?;
+  let stage = crate::app_dirs::staging_folder(parent)?;
   let mut hash = blake3::Hasher::new();
   hash.update(&metadata);
   let bytes = transfer(
     &src.join("profile"),
     &stage.path().join("profile"),
     Path::new(""),
+    &[],
     &mut hash,
   )?;
   if bytes != row.bytes
@@ -285,9 +452,9 @@ fn restore(base: &Path, profiles: &Path, row: &Snapshot) -> io::Result<BrowserPr
   p.created_at = Some(crate::proxy_manager::now_secs());
   p.updated_at = p.created_at;
   // Stage outside the profile list until the final rename.
-  fs::write(
-    stage.path().join("metadata.json"),
-    serde_json::to_vec_pretty(&p)?,
+  crate::app_dirs::write_owner_only(
+    &stage.path().join("metadata.json"),
+    &serde_json::to_vec_pretty(&p)?,
   )?;
   fs::rename(stage.path(), profiles.join(p.id.to_string()))?;
   Ok(p)
@@ -303,28 +470,74 @@ pub enum Action {
   Restore,
   Delete,
   ClearCache,
+  AutomaticOn,
+  AutomaticOff,
 }
 
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// A profile has stopped: copy it when it is due and the person asked for
+/// that. Runs in the backend, so it does not depend on what the window shows.
+pub fn after_stop(profile_id: &str) {
+  let Ok(id) = Uuid::parse_str(profile_id) else {
+    return;
+  };
+  match automatic_profiles() {
+    Ok(profiles) if profiles.contains(&id) => {}
+    Ok(_) => return,
+    Err(e) => return log::warn!("Automatic backup list unreadable err=\"{e}\""),
+  }
+  tauri::async_runtime::spawn(async move {
+    for wait in AUTOMATIC_TRIES {
+      tokio::time::sleep(wait).await;
+      match local_profile_storage(Action::Automatic, Some(id)).await {
+        Ok(_) => {
+          let _ = crate::events::emit("local-backups-changed", id);
+          return;
+        }
+        // Still closing, or opened again: the next stop asks again.
+        Err(e) if e.contains("\"PROFILE_RUNNING\"") => {}
+        Err(e) => {
+          log::error!("Automatic backup failed profile={id} err={e:?}");
+          let _ = crate::events::emit(
+            "local-backup-failed",
+            serde_json::json!({ "profile_id": id, "error": e }),
+          );
+          return;
+        }
+      }
+    }
+    log::info!("Automatic backup put off, the profile is running profile={id}");
+  });
+}
+
 #[tauri::command]
 pub async fn local_profile_storage(action: Action, id: Option<Uuid>) -> Result<Report, String> {
-  let _serial = LOCK.lock().await;
-  let guard = if matches!(
+  // Reading the list waits for nobody: a copy being made is not in it yet.
+  let _serial = match action {
+    Action::List => None,
+    _ => Some(LOCK.lock().await),
+  };
+  let guards = if matches!(
     action,
     Action::Create | Action::Automatic | Action::ClearCache
   ) {
-    let id = id.ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?;
-    Some(
-      crate::browser_runner::try_lock_profile_launch(&id.to_string())
-        .await
-        .ok_or_else(|| crate::backend_error("PROFILE_RUNNING"))?,
-    )
+    let id = id
+      .ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?
+      .to_string();
+    // A sync replaces the profile's files one by one; a copy taken meanwhile
+    // would hold files of two versions. Its lock comes first: a launch pressed
+    // during that wait must not find the profile taken by a copy.
+    let syncing = crate::sync::profile_sync_lock(&id).lock_owned().await;
+    let launch = crate::browser_runner::try_lock_profile_launch(&id)
+      .await
+      .ok_or_else(|| crate::backend_error("PROFILE_RUNNING"))?;
+    Some((syncing, launch))
   } else {
     None
   };
   run_blocking(move || {
-    let _guard = guard;
+    let _guards = guards;
     let manager = ProfileManager::instance();
     let profiles = manager.get_profiles_dir();
     let base = root();
@@ -333,18 +546,26 @@ pub async fn local_profile_storage(action: Action, id: Option<Uuid>) -> Result<R
     match action {
       Action::List => {}
       Action::Scan => report.profiles = scan(manager)?,
-      Action::Restore | Action::Delete => {
+      Action::AutomaticOn | Action::AutomaticOff => {
+        let id = id.ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?;
+        set_automatic(id, action == Action::AutomaticOn).map_err(failure)?;
+      }
+      Action::Delete => {
+        // An unreadable copy can be deleted too; its name is all it needs.
+        let copy = id
+          .map(|id| base.join(id.to_string()))
+          .filter(|path| path.is_dir())
+          .ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?;
+        fs::remove_dir_all(copy).map_err(failure)?;
+      }
+      Action::Restore => {
         let row = rows
           .iter()
           .find(|row| Some(row.id) == id)
           .ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?;
-        if action == Action::Delete {
-          fs::remove_dir_all(base.join(row.id.to_string())).map_err(failure)?;
-        } else {
-          let p = restore(&base, &profiles, row).map_err(failure)?;
-          report.restored = Some(p.name);
-          let _ = crate::events::emit_empty("profiles-changed");
-        }
+        let p = restore(&base, &profiles, row).map_err(copy_failure)?;
+        report.restored = Some(p.name);
+        let _ = crate::events::emit_empty("profiles-changed");
       }
       Action::Create | Action::Automatic | Action::ClearCache => {
         let id = id.ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?;
@@ -375,7 +596,7 @@ pub async fn local_profile_storage(action: Action, id: Option<Uuid>) -> Result<R
               .first()
               .is_none_or(|r| crate::proxy_manager::now_secs().saturating_sub(r.created) >= 86400)
           {
-            snapshot(&base, &profiles, &p, automatic).map_err(failure)?;
+            snapshot(&base, &profiles, &p, automatic).map_err(copy_failure)?;
             if automatic {
               for old in previous.iter().skip(2) {
                 fs::remove_dir_all(base.join(old.id.to_string())).map_err(failure)?;
@@ -386,15 +607,147 @@ pub async fn local_profile_storage(action: Action, id: Option<Uuid>) -> Result<R
       }
     }
     report.backups = snapshots(&base).map_err(failure)?;
+    report.unreadable = unreadable(&base, &report.backups).map_err(failure)?;
+    report.automatic = automatic_profiles().map_err(failure)?;
     Ok(report)
   })
   .await
   .map_err(failure)?
 }
 
+/// A copy of a stored profile in the test's own data folder.
+#[cfg(test)]
+pub fn snapshot_for_test(profile: &BrowserProfile) {
+  let profiles = ProfileManager::instance().get_profiles_dir();
+  snapshot(&root(), &profiles, profile, false).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_copy_leaves_the_browser_caches_out_and_still_restores() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("snapshots");
+    let profiles = dir.path().join("profiles");
+    let p = BrowserProfile {
+      id: Uuid::new_v4(),
+      browser: "camoufox".into(),
+      ..Default::default()
+    };
+    let path = p.get_profile_data_path(&profiles);
+    fs::create_dir_all(path.join("cache2/entries")).unwrap();
+    fs::create_dir_all(path.join("storage/default/cache2")).unwrap();
+    fs::write(path.join("cache2/entries/1"), vec![0u8; 5000]).unwrap();
+    fs::write(path.join("storage/default/cache2/site"), "kept").unwrap();
+    fs::write(path.join("cookies.sqlite"), "logins").unwrap();
+
+    let row = snapshot(&base, &profiles, &p, false).unwrap();
+    assert_eq!(row.bytes, 10);
+    let copy = restore(&base, &profiles, &row).unwrap();
+    let restored = copy.get_profile_data_path(&profiles);
+    assert!(!restored.join("cache2").exists());
+    assert!(restored.join("storage/default/cache2/site").exists());
+    assert!(restored.join("cookies.sqlite").exists());
+  }
+
+  #[test]
+  fn a_copy_made_with_its_caches_before_still_restores() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("snapshots");
+    let profiles = dir.path().join("profiles");
+    // What an earlier version wrote: the folder names of a browser it did not
+    // know the caches of are copied whole, and so were everyone's.
+    let mut p = BrowserProfile {
+      id: Uuid::new_v4(),
+      browser: "unknown".into(),
+      ..Default::default()
+    };
+    let path = p.get_profile_data_path(&profiles);
+    fs::create_dir_all(path.join("cache2")).unwrap();
+    fs::write(path.join("cache2/1"), "cached").unwrap();
+    let row = snapshot(&base, &profiles, &p, false).unwrap();
+    p = restore(&base, &profiles, &row).unwrap();
+    assert!(p.get_profile_data_path(&profiles).join("cache2/1").exists());
+  }
+
+  #[test]
+  fn a_copy_needs_room_on_the_disk() {
+    let mb = 1024 * 1024;
+    assert!(has_room(Some(2000 * mb), 1000 * mb, false));
+    assert!(!has_room(Some(1200 * mb), 1000 * mb, false));
+    // Shared blocks take no space, but the reserve stays.
+    assert!(has_room(Some(1200 * mb), 9000 * mb, true));
+    assert!(!has_room(Some(100 * mb), 9000 * mb, true));
+    assert!(has_room(None, u64::MAX, false));
+    assert!(copy_failure(io::ErrorKind::StorageFull.into()).contains("LOCAL_BACKUP_NO_SPACE"));
+  }
+
+  #[test]
+  fn a_copy_that_cannot_be_read_is_still_listed_to_be_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken = Uuid::new_v4();
+    let folder = dir.path().join(broken.to_string());
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("snapshot.json"), "{").unwrap();
+    fs::create_dir_all(dir.path().join(".owl-stage-1")).unwrap();
+    let rows = snapshots(dir.path()).unwrap();
+    assert!(rows.is_empty());
+    let listed = unreadable(dir.path(), &rows).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].id, listed[0].bytes), (broken, 1));
+  }
+
+  #[tokio::test]
+  async fn the_automatic_choice_is_kept_on_disk_and_copies_once_a_day() {
+    let temp = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(temp.path().to_path_buf());
+    let manager = ProfileManager::instance();
+    let p = BrowserProfile {
+      id: Uuid::new_v4(),
+      name: "Daily".into(),
+      ..Default::default()
+    };
+    manager.save_profile(&p).unwrap();
+
+    let report = local_profile_storage(Action::AutomaticOn, Some(p.id))
+      .await
+      .unwrap();
+    assert_eq!(report.automatic.iter().collect::<Vec<_>>(), [&p.id]);
+    for _ in 0..2 {
+      let report = local_profile_storage(Action::Automatic, Some(p.id))
+        .await
+        .unwrap();
+      assert_eq!(report.backups.len(), 1);
+    }
+    let report = local_profile_storage(Action::AutomaticOff, Some(p.id))
+      .await
+      .unwrap();
+    assert!(report.automatic.is_empty());
+  }
+
+  #[tokio::test]
+  async fn a_copy_waits_for_the_sync_of_its_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(temp.path().to_path_buf());
+    let p = BrowserProfile {
+      id: Uuid::new_v4(),
+      ..Default::default()
+    };
+    ProfileManager::instance().save_profile(&p).unwrap();
+    let syncing = crate::sync::profile_sync_lock(&p.id.to_string())
+      .lock_owned()
+      .await;
+    let copy = local_profile_storage(Action::Create, Some(p.id));
+    tokio::pin!(copy);
+    assert!(tokio::time::timeout(Duration::from_millis(200), &mut copy)
+      .await
+      .is_err());
+    drop(syncing);
+    assert_eq!(copy.await.unwrap().backups.len(), 1);
+  }
+
   #[test]
   fn independent_restore_and_corruption_check() {
     let dir = tempfile::tempdir().unwrap();

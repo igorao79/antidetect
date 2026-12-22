@@ -43,49 +43,146 @@ pub(super) async fn require_location_database(
     return Ok(());
   }
   log::info!("Waiting for the location database before launching");
-  let arrived = tokio::time::timeout(LOCATION_DATABASE_WAIT, async {
-    while !GeoIPDownloader::is_geoip_database_available() {
-      // Returns at once when another caller is already downloading.
-      if let Err(e) = GeoIPDownloader::instance()
-        .download_geoip_database(app_handle)
-        .await
-      {
-        log::warn!("Location database download failed: {e}");
-      }
-      tokio::time::sleep(Duration::from_secs(2)).await;
-    }
-  })
-  .await;
+  let arrived = tokio::time::timeout(LOCATION_DATABASE_WAIT, database_arrives(app_handle)).await;
   match arrived {
-    Ok(()) => Ok(()),
-    Err(_) => Err(crate::backend_error("LOCATION_DATABASE_UNAVAILABLE").into()),
+    Ok(true) => Ok(()),
+    _ => Err(crate::backend_error("LOCATION_DATABASE_UNAVAILABLE").into()),
   }
 }
 
-/// How long a launch waits to learn its own exit address before going ahead
-/// with what the profile already says about its location.
-const EXIT_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-
-/// The address sites will see this launch come from, measured through its
-/// local proxy unless a launch gate has measured it already.
-pub(super) async fn exit_ip(profile: &BrowserProfile, local_proxy_url: &str) -> Option<String> {
-  if let Some(ip) = crate::fingerprint_consistency::cached_exit_ip(profile) {
-    return Some(ip);
+/// Whether the database came. `false` as soon as waiting longer cannot help.
+async fn database_arrives(app_handle: &tauri::AppHandle) -> bool {
+  use crate::geoip_downloader::GeoIPDownloader;
+  loop {
+    // On its own task, so a launch that stops waiting leaves the download to
+    // finish for the next one.
+    let handle = app_handle.clone();
+    let attempt = tauri::async_runtime::spawn(async move {
+      GeoIPDownloader::instance()
+        .download_geoip_database(&handle)
+        .await
+        .map_err(|e| e.to_string())
+    })
+    .await;
+    if GeoIPDownloader::is_geoip_database_available() {
+      return true;
+    }
+    let pause = match attempt {
+      // Another caller is downloading it.
+      Ok(Ok(())) => Duration::from_secs(2),
+      Ok(Err(e)) => {
+        log::warn!(
+          "Location database download failed err=\"{}\"",
+          crate::log_redaction::text(&e)
+        );
+        GeoIPDownloader::instance().retry_after()
+      }
+      Err(e) => {
+        log::error!("Location database download task failed err=\"{e}\"");
+        return false;
+      }
+    };
+    if pause >= LOCATION_DATABASE_WAIT {
+      return false;
+    }
+    tokio::time::sleep(pause.max(Duration::from_secs(2))).await;
   }
-  tokio::time::timeout(
-    EXIT_PROBE_TIMEOUT,
-    crate::ip_utils::fetch_public_ip(Some(local_proxy_url)),
-  )
-  .await
-  .ok()
-  .and_then(Result::ok)
+}
+
+/// How long each try to learn a launch's own exit address may take. The second
+/// one is for a proxy that only sets its exit up on the first connection.
+const EXIT_PROBE_TIMEOUTS: [Duration; 2] = [Duration::from_secs(8), Duration::from_secs(12)];
+
+/// Where sites will see a launch come from.
+#[derive(Debug, Clone)]
+pub(super) struct Exit {
+  pub ip: String,
+  pub place: crate::geolocation::Geolocation,
+}
+
+/// The exit of this launch and where it is, measured through its local proxy
+/// unless a launch gate has measured it already.
+///
+/// An exit that cannot be measured is taken from the last check of the same
+/// proxy, and one that is still unknown fails the launch: the browser would
+/// show this computer's time zone, or the place of an earlier exit, beside the
+/// proxy's address. Only a direct connection may come back unlocated.
+pub(super) async fn located_exit(
+  profile: &BrowserProfile,
+  local_proxy_url: &str,
+) -> Result<Option<Exit>, BoxError> {
+  let measured = match crate::fingerprint_consistency::cached_exit_ip(profile) {
+    Some(ip) => Some(ip),
+    None => measured_exit(local_proxy_url).await,
+  };
+  let last_check = || {
+    let id = profile.proxy_id.as_deref()?;
+    crate::proxy_manager::PROXY_MANAGER
+      .get_cached_proxy_check(id)
+      .filter(|check| check.is_valid)
+      .map(|check| check.ip)
+  };
+  let routed = profile.proxy_id.is_some() || profile.vpn_id.is_some();
+  let was_measured = measured.is_some();
+  match choose_exit(measured, last_check, crate::geolocation::get_geolocation) {
+    Some((exit, Source::Measured)) => Ok(Some(exit)),
+    Some((exit, Source::LastCheck)) => {
+      log::warn!(
+        "Exit taken from the proxy's last check profile={} measured={was_measured}",
+        profile.id
+      );
+      Ok(Some(exit))
+    }
+    None if routed => {
+      log::warn!(
+        "Launch refused, exit has no known place profile={} measured={was_measured}",
+        profile.id
+      );
+      Err(crate::backend_error("EXIT_LOCATION_UNKNOWN").into())
+    }
+    None => {
+      log::warn!("Direct connection not located profile={}", profile.id);
+      Ok(None)
+    }
+  }
+}
+
+async fn measured_exit(local_proxy_url: &str) -> Option<String> {
+  for timeout in EXIT_PROBE_TIMEOUTS {
+    let probe = crate::ip_utils::fetch_public_ip(Some(local_proxy_url));
+    if let Ok(Ok(ip)) = tokio::time::timeout(timeout, probe).await {
+      return Some(ip);
+    }
+  }
+  None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+  Measured,
+  LastCheck,
+}
+
+/// The first of the measured address and the last check's that has a place.
+fn choose_exit<E>(
+  measured: Option<String>,
+  last_check: impl FnOnce() -> Option<String>,
+  place_of: impl Fn(&str) -> Result<crate::geolocation::Geolocation, E>,
+) -> Option<(Exit, Source)> {
+  let located = |ip: String| {
+    let place = place_of(&ip).ok()?;
+    Some(Exit { ip, place })
+  };
+  if let Some(exit) = measured.and_then(located) {
+    return Some((exit, Source::Measured));
+  }
+  last_check()
+    .and_then(located)
+    .map(|exit| (exit, Source::LastCheck))
 }
 
 pub(super) fn process_is_gone(pid: u32) -> bool {
-  let system = crate::proxy_storage::process_table(
-    sysinfo::RefreshKind::nothing().with_processes(sysinfo::ProcessRefreshKind::nothing()),
-  );
-  system.process(sysinfo::Pid::from(pid as usize)).is_none()
+  !crate::proxy_storage::is_process_running(pid)
 }
 
 /// Kill `pid` with the platform helper and report whether it is gone.
@@ -106,20 +203,45 @@ pub(super) async fn force_kill(pid: u32, profile_path: &str) -> bool {
     log::error!("Failed to force kill browser process {pid}: {e}");
     return false;
   }
-  tokio::time::sleep(Duration::from_millis(500)).await;
-  process_is_gone(pid)
+  crate::proxy_storage::wait_for_exit(pid, Duration::from_millis(500)).await
+}
+
+/// Write what a launch found out onto the stored profile, and nothing else: a
+/// launch takes up to minutes, and what the person or a sync changed meanwhile
+/// stays. `before` is the profile the launch started from.
+fn apply_launch(stored: &mut BrowserProfile, before: &BrowserProfile, launched: &BrowserProfile) {
+  fn fingerprint(profile: &BrowserProfile) -> Option<&String> {
+    profile.camoufox_config.as_ref()?.fingerprint.as_ref()
+  }
+  stored.process_id = launched.process_id;
+  stored.last_launch = launched.last_launch;
+  if fingerprint(launched) != fingerprint(before) && fingerprint(stored) == fingerprint(before) {
+    stored.camoufox_config = launched.camoufox_config.clone();
+  }
+  if launched.fury_config != before.fury_config && stored.fury_config == before.fury_config {
+    stored.fury_config = launched.fury_config.clone();
+  }
 }
 
 impl BrowserRunner {
   /// Persist a successful launch and tell the UI the profile is running.
+  /// `before` is the profile as the launch read it.
   pub(super) fn record_launch(
     &self,
+    before: &BrowserProfile,
     profile: &mut BrowserProfile,
     process_id: u32,
   ) -> Result<(), BoxError> {
     profile.process_id = Some(process_id);
     profile.last_launch = Some(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
-    self.save_process_info(profile)?;
+    let launched = profile.clone();
+    *profile = self
+      .profile_manager
+      .update_stored(&profile.id, |stored| {
+        apply_launch(stored, before, &launched);
+        true
+      })
+      .map_err(|e| -> BoxError { e.to_string().into() })?;
     crate::profile::activity::launched(&profile.id.to_string());
     let _ = crate::tag_manager::TAG_MANAGER.lock().map(|tm| {
       let _ = tm.rebuild_from_profiles(&self.profile_manager.list_profiles().unwrap_or_default());
@@ -144,12 +266,23 @@ impl BrowserRunner {
     profile: &BrowserProfile,
   ) -> Result<(), BoxError> {
     // Saved immediately so a following version update (which re-reads the
-    // profile from disk) sees the cleared PID.
-    let mut updated_profile = profile.clone();
-    updated_profile.process_id = None;
-    self
-      .save_process_info(&updated_profile)
-      .map_err(|e| format!("Failed to update profile: {e}"))?;
+    // profile from disk) sees the cleared PID. Only the PID changes: the
+    // caller's copy is as old as the click on Stop, or as the launch.
+    let mut updated_profile = self
+      .profile_manager
+      .update_stored(&profile.id, |stored| stored.process_id.take().is_some())
+      .unwrap_or_else(|e| {
+        // The browser is gone all the same, and its data still has to be
+        // sealed or dropped below.
+        log::error!(
+          "Profile pid clear failed profile={} err=\"{e}\"",
+          profile.id
+        );
+        BrowserProfile {
+          process_id: None,
+          ..profile.clone()
+        }
+      });
 
     if let Some(pending_update) = self
       .auto_updater
@@ -172,8 +305,8 @@ impl BrowserRunner {
           }
         }
         Err(e) => log::error!(
-          "Failed to apply pending update for profile {}: {e}",
-          profile.name
+          "Pending update not applied profile={} err=\"{e}\"",
+          profile.id
         ),
       }
     }
@@ -190,12 +323,11 @@ impl BrowserRunner {
       log::warn!("Warning: Failed to emit profile update event: {e}");
     }
     emit_running_changed(&updated_profile, false);
-    crate::profile::activity::stopped(&updated_profile.id.to_string());
 
-    if profile.password_protected {
-      crate::profile::password::complete_after_quit_and_wait(profile).await;
+    if updated_profile.password_protected {
+      crate::profile::password::complete_after_quit_and_wait(&updated_profile).await;
     }
-    crate::profile::after_exit::settle(app_handle, profile).await;
+    crate::profile::after_exit::settle(app_handle, &updated_profile).await;
     // The sync queued at launch runs once the profile is marked stopped. Every
     // stop of this engine passes here (the local APIs and Cookie Robot too),
     // not only the interface's Stop, so a shared profile's browsing reaches
@@ -215,5 +347,105 @@ impl BrowserRunner {
       }
     }
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::geolocation::{Geolocation, Locale};
+
+  fn place(ip: &str) -> Result<Geolocation, ()> {
+    let (region, timezone) = match ip {
+      "203.0.113.7" => ("DE", "Europe/Berlin"),
+      "198.51.100.4" => ("US", "America/New_York"),
+      _ => return Err(()),
+    };
+    Ok(Geolocation {
+      locale: Locale {
+        language: "en".to_string(),
+        region: Some(region.to_string()),
+      },
+      longitude: 0.0,
+      latitude: 0.0,
+      timezone: timezone.to_string(),
+    })
+  }
+
+  fn choose(measured: Option<&str>, last_check: Option<&str>) -> Option<(String, Source)> {
+    choose_exit(
+      measured.map(str::to_string),
+      || last_check.map(str::to_string),
+      place,
+    )
+    .map(|(exit, source)| (exit.place.timezone, source))
+  }
+
+  #[test]
+  fn a_launch_is_placed_where_its_exit_was_measured() {
+    assert_eq!(
+      choose(Some("203.0.113.7"), Some("198.51.100.4")),
+      Some(("Europe/Berlin".to_string(), Source::Measured))
+    );
+  }
+
+  #[test]
+  fn an_exit_that_was_not_measured_or_has_no_place_falls_back_to_the_last_check() {
+    let last = Some(("America/New_York".to_string(), Source::LastCheck));
+    assert_eq!(choose(None, Some("198.51.100.4")), last);
+    assert_eq!(choose(Some("192.0.2.1"), Some("198.51.100.4")), last);
+  }
+
+  #[test]
+  fn an_exit_nobody_can_place_is_reported_not_guessed() {
+    assert_eq!(choose(None, None), None);
+    assert_eq!(choose(Some("192.0.2.1"), Some("192.0.2.2")), None);
+  }
+}
+
+#[cfg(test)]
+mod launch_record_tests {
+  use super::*;
+  use crate::camoufox_manager::CamoufoxConfig;
+
+  fn camoufox(fingerprint: Option<&str>) -> BrowserProfile {
+    BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: "Before".to_string(),
+      browser: "camoufox".to_string(),
+      camoufox_config: Some(CamoufoxConfig {
+        fingerprint: fingerprint.map(str::to_string),
+        ..Default::default()
+      }),
+      ..Default::default()
+    }
+  }
+
+  #[test]
+  fn what_changed_while_the_browser_started_stays() {
+    let before = camoufox(None);
+    let mut launched = camoufox(Some("drawn"));
+    launched.process_id = Some(7);
+    launched.last_launch = Some(70);
+    let mut stored = before.clone();
+    stored.name = "Renamed".to_string();
+    stored.proxy_id = Some("other-proxy".to_string());
+
+    apply_launch(&mut stored, &before, &launched);
+    assert_eq!((stored.process_id, stored.last_launch), (Some(7), Some(70)));
+    assert_eq!(stored.name, "Renamed");
+    assert_eq!(stored.proxy_id.as_deref(), Some("other-proxy"));
+    let fingerprint = stored.camoufox_config.unwrap().fingerprint;
+    assert_eq!(fingerprint.as_deref(), Some("drawn"));
+  }
+
+  #[test]
+  fn a_fingerprint_set_while_the_browser_started_is_not_replaced() {
+    let before = camoufox(Some("old"));
+    let launched = camoufox(Some("drawn"));
+    let mut stored = camoufox(Some("set by the person"));
+    apply_launch(&mut stored, &before, &launched);
+    let fingerprint = stored.camoufox_config.unwrap().fingerprint;
+    assert_eq!(fingerprint.as_deref(), Some("set by the person"));
   }
 }

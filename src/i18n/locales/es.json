@@ -586,7 +586,6 @@
     "stopAll": {
       "none": "No hay perfiles en ejecución."
     },
-    "duplicated": "Copia creada: {{name}}",
     "lockedToast": "«{{name}}» está bloqueado"
   },
   "createProfile": {
@@ -1303,6 +1302,15 @@
       "title": "API del servidor Owl «{{name}}»",
       "description": "Las claves para scripts que leen miembros, invitaciones y perfiles compartidos están en la pestaña «Servidor».",
       "open": "Abrir"
+    },
+    "localApi": {
+      "label": "API local para scripts (compatible con Octo Browser)",
+      "description": "Los scripts de este equipo inician y gestionan perfiles en {{address}}.",
+      "stopped": "Los scripts de este equipo no pueden iniciar ni gestionar perfiles.",
+      "open": "Cualquier programa",
+      "token": "Con token",
+      "off": "Desactivada",
+      "tokenHint": "Envíalo como \"Authorization: Bearer\" o \"X-Octo-Api-Token\". Si eliges otra opción y vuelves, se crea un token nuevo."
     }
   },
   "import": {
@@ -1841,11 +1849,15 @@
       "description": "Ingrese un nombre para el perfil clonado",
       "namePlaceholder": "Nombre del perfil",
       "button": "Clonar",
-      "copiedNote": "Se copian: los ajustes y toda la carpeta del navegador, con cookies, inicios de sesión guardados y pestañas abiertas. Nuevas: las semillas de ruido de la huella. No se copian: la sincronización ni el bloqueo con contraseña.",
       "madeMany": "{{count}} copias creadas",
       "buttonMany": "Clonar {{count}}",
       "namesHint": "Las copias se llamarán {{first}}, {{second}}… (se omiten los nombres en uso)",
-      "maxHint": "Hasta {{max}} copias a la vez"
+      "maxHint": "Hasta {{max}} copias a la vez",
+      "kindLabel": "Qué crear",
+      "newDevice": "Dispositivo nuevo",
+      "newDeviceHint": "Los mismos ajustes, etiquetas y extensiones. Huella propia, sin cookies ni sesiones y todavía sin proxy: elige uno antes del primer inicio.",
+      "exactCopy": "Copia exacta",
+      "exactCopyHint": "Todo, incluidas las cookies, las sesiones, las pestañas abiertas y el proxy. Los sitios pueden saber que es la misma persona, así que no las uses como dos cuentas."
     },
     "duplicate": "Duplicar",
     "openDialog": "Abrir ajustes",
@@ -1974,7 +1986,8 @@
     "archiveWithData": "Incluye los datos del navegador",
     "archiveConfigOnly": "Solo configuración",
     "importButton": "Importar",
-    "imported": "Importado como {{name}}"
+    "imported": "Importado como {{name}}",
+    "twinNotice": "El perfil importado es el mismo dispositivo que el del archivo. Si el original aún se usa en otro sitio, no uses los dos a la vez."
   },
   "extensions": {
     "title": "Extensiones",
@@ -2809,6 +2822,7 @@
     "profileRunning": "No se puede realizar esta acción mientras el perfil está en ejecución",
     "profileEphemeral": "Los perfiles efímeros no pueden tener contraseña. Sus datos se borran al salir.",
     "profileMissingSalt": "Al perfil le falta su sal de cifrado",
+    "profileNotSealed": "Los archivos de este perfil no están cifrados. Si la contraseña se quitó en otro dispositivo, quítala también aquí.",
     "profileLocked": "El perfil está bloqueado. Introduce la contraseña primero.",
     "invalidProfileId": "ID de perfil no válido",
     "passwordTooShort": "La contraseña debe tener al menos {{min}} caracteres",
@@ -2938,7 +2952,8 @@
       "obfs": "Este enlace de Hysteria2 usa una ofuscación que Owl no admite. Owl solo admite Salamander.",
       "scheme": "Eso no es un enlace para compartir admitido. Debe empezar por vless://, vmess://, trojan://, hysteria2:// o hy2://.",
       "parameter": "El enlace contiene una opción que Owl no admite.",
-      "malformed": "El enlace para compartir no es válido."
+      "malformed": "El enlace para compartir no es válido.",
+      "unencrypted": "Este enlace lleva tu tráfico sin cifrar: VLESS y Trojan necesitan TLS o REALITY para un servidor en internet. Pide al proveedor un enlace con TLS o REALITY."
     },
     "camoufoxRemoved": "Camoufox ya no es compatible. Vuelve a crear este perfil con Wayfern.",
     "noE2ePasswordSet": "No hay contraseña de cifrado de extremo a extremo. Establece una antes de sincronizar datos cifrados.",
@@ -3002,7 +3017,7 @@
     "extensionUrlInvalid": "No es un enlace de Chrome Web Store o Firefox Add-ons, un ID de extensión ni un enlace directo .crx, .zip o .xpi.",
     "extensionDownloadFailed": "No se pudo descargar la extensión. Comprueba el enlace y tu conexión.",
     "extensionNotAnExtension": "Esa descarga no es una extensión de navegador.",
-    "extensionTooLarge": "Esa extensión es demasiado grande para importarla.",
+    "extensionTooLarge": "Esta extensión ocupa más de 512 MB o tiene más de 20 000 archivos al descomprimirse, así que no se añadió.",
     "dataRootSameAsCurrent": "Ese ya es el directorio de datos.",
     "dataRootDestinationInsideSource": "Elige una carpeta fuera del directorio de datos actual.",
     "dataRootBrowserRunning": "Cierra todos los navegadores en ejecución antes de mover el directorio de datos.",
@@ -3172,6 +3187,7 @@
     "syncCrossOsProfile": "Un perfil de otro sistema operativo solo sincroniza su configuración.",
     "syncEphemeralProfile": "Un perfil efímero no se puede sincronizar.",
     "syncTombstoneNotCleared": "No se pudo contactar con el servidor de sincronización, así que la sincronización sigue desactivada para este perfil.",
+    "syncOtherCopyNotKept": "Este perfil se modificó en dos dispositivos y no se pudo guardar la otra copia, así que no se ha reemplazado nada. Comprueba el espacio libre en disco y vuelve a sincronizar.",
     "syncNotEnabled": "La sincronización está desactivada para este perfil.",
     "proxyUpstreamUnreachable": "No se pudo conectar con el proxy.",
     "proxyUpstreamTimeout": "El proxy no responde.",
@@ -3328,7 +3344,31 @@
     "agentHookBusy": "Demasiadas llamadas de webhook esperan a esta rutina.",
     "agentRoutineDisabled": "La rutina está desactivada.",
     "agentActionCap": "Se alcanzó el límite diario de acciones.",
-    "localStorageOperationFailed": "No se pudo completar la operación · {{detail}}"
+    "localStorageOperationFailed": "No se pudo completar la operación · {{detail}}",
+    "profileSettingsNotWritten": "Owl no pudo guardar los ajustes de este perfil, así que el navegador no se ha iniciado. Libera espacio en disco e inténtalo de nuevo. ({{detail}})",
+    "exitLocationUnknown": "Owl no pudo averiguar por dónde sale el proxy o la VPN de este perfil, así que el navegador no se ha iniciado: los sitios habrían visto una zona horaria incorrecta. Comprueba el proxy o la VPN e inténtalo de nuevo.",
+    "engineVersionInvalid": "La versión del motor guardada en este perfil no es una versión, así que el perfil no se abrió.",
+    "engineOlderThanProfile": "Este perfil se usó por última vez con {{engine}} {{used}} y este Owl tiene {{offered}}. Un motor más antiguo puede dañar un perfil, así que no se abrió. Actualiza Owl e inténtalo de nuevo.",
+    "engineDownloading": "Primero hay que descargar {{engine}} {{version}}. La descarga está en curso; vuelve a iniciar el perfil cuando termine.",
+    "engineIncomplete": "{{engine}} {{version}} se descargó, pero le falta un archivo que Owl necesita, así que no se instaló. Actualiza Owl e inténtalo de nuevo.",
+    "updateSignatureInvalid": "La actualización descargada está dañada o no está firmada por el desarrollador de Owl. No se instaló y conservas tu versión actual.",
+    "appUpdateNotFound": "Esta actualización ya no está disponible. Vuelve a buscar actualizaciones.",
+    "localBackupNoSpace": "No hay espacio libre suficiente en el disco para una copia.",
+    "profileRepairFailed": "El perfil no se reparó: {{detail}}",
+    "profileRepairNoCopy": "No hay ninguna copia con los ajustes de este perfil.",
+    "profileSaveFailed": "El perfil no se guardó: {{detail}}",
+    "profileCreateFailed": "El perfil no se creó: {{detail}}",
+    "cloudflareStorageFailed": "No se pudieron leer o guardar los datos de Cloudflare: {{detail}}",
+    "cloudflareAccountNotFound": "Esta cuenta de Cloudflare ya no existe.",
+    "cloudflareToolsMissing": "No se encontró Node.js o el script de Cloudflare en este equipo.",
+    "cloudflareKeyInvalid": "La clave o el secreto de mailhub no es correcto.",
+    "cloudflareMailhubUnreachable": "Mailhub no responde. Comprueba la conexión e inténtalo de nuevo.",
+    "cloudflareRunning": "Ya se está creando una cuenta. Espera a que termine.",
+    "cloudflareRunFailed": "La cuenta no se creó: {{detail}}",
+    "dnsAllowlistUnreadable": "El perfil no se inició: no se pudo leer su lista de dominios permitidos. Abre los ajustes de DNS y guarda de nuevo la lista personalizada.",
+    "workspaceDeployHostKeyUnknown": "Owl aún no conoce el servidor {{host}}. Comprueba su clave y confírmala: {{fingerprint}}",
+    "workspaceDeployHostKeyChanged": "El servidor {{host}} muestra una clave distinta de la anterior: {{fingerprint}}. Continúa solo si se reinstaló el VPS.",
+    "profileBulkLocked": "Este perfil está protegido de las acciones masivas"
   },
   "rail": {
     "profiles": "Perfiles",
@@ -5581,6 +5621,13 @@
         "server": "Servidor",
         "https": "HTTPS",
         "owner": "Propietario"
+      },
+      "hostKey": {
+        "title": "¿Es este tu servidor?",
+        "description": "Owl no se ha conectado antes a {{host}}. Compara esta clave con la que muestra tu proveedor de VPS. Tu contraseña o clave SSH solo se usa después de que confirmes.",
+        "changedTitle": "La clave del servidor ha cambiado",
+        "changedDescription": "{{host}} mostraba antes otra clave. Es normal tras reinstalar el VPS. Si no lo has reinstalado, alguien podría estar entre tú y el servidor: no continúes.",
+        "confirm": "Sí, continuar"
       }
     },
     "servers": {
@@ -5903,7 +5950,11 @@
     "errorWith": "La sincronización falló: {{error}}",
     "notifyTitle": "La sincronización falló",
     "conflictToast": "Tu cambio en {{name}} se reemplazó por una copia más reciente de otro dispositivo",
-    "conflictToastUnnamed": "Tu cambio se reemplazó por una copia más reciente de otro dispositivo"
+    "conflictToastUnnamed": "Tu cambio se reemplazó por una copia más reciente de otro dispositivo",
+    "twoCopiesKeptLocal": "{{name}} se modificó en dos dispositivos. Se mantiene la copia de este ordenador.",
+    "twoCopiesKeptRemote": "{{name}} se modificó en dos dispositivos. Se usa la copia del servidor.",
+    "otherCopyComputer": "La otra copia está guardada en Ajustes, en «{{place}}».",
+    "otherCopyServer": "La otra copia está guardada en los detalles de este perfil, en «{{place}}»."
   },
   "launchNotice": {
     "fingerprintEditsNotApplied": "{{name}} se inicia sin sus cambios personalizados de huella digital",
@@ -6281,8 +6332,21 @@
     "blank": "Pestaña vacía",
     "pages": "Sitios específicos",
     "replace": "Reemplazar",
-    "bookmarkHint": "Al iniciar, la carpeta Owl recibirá una lista propia en lugar de la heredada. Se omiten perfiles protegidos.",
+    "bookmarkHint": "Los cambios se aplican a la carpeta Owl en el próximo inicio. Estos marcadores se suman a los del grupo del perfil. Se omiten los perfiles protegidos.",
     "applied": "{{count}} de {{total}} actualizados",
-    "select": "Selecciona perfiles"
+    "select": "Selecciona perfiles",
+    "failed": "No se hizo la copia de {{name}}",
+    "notProtected": "Sin protección por contraseña: se hizo antes de ponerla",
+    "twin": "El perfil original sigue aquí. Ambos son el mismo dispositivo con las mismas sesiones, así que no los uses a la vez.",
+    "unreadable": "Esta copia no se puede leer. Solo ocupa espacio."
+  },
+  "startupNotice": {
+    "title": "Requiere tu atención",
+    "crashed": "Owl no se cerró bien la última vez. Si vuelve a pasar, copia los registros y envíalos al equipo.",
+    "damagedFile": "{{name}} estaba dañado y no se pudo leer. El archivo dañado se guardó como {{path}}.",
+    "damagedProfile": "Los ajustes del perfil {{name}} están dañados, por eso no aparece en la lista. Sus datos del navegador siguen en este equipo.",
+    "showFolder": "Mostrar carpeta",
+    "repair": "Restaurar ajustes desde una copia",
+    "repaired": "Ajustes de {{name}} restaurados"
   }
 }

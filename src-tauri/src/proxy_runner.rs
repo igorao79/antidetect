@@ -1,6 +1,6 @@
 use crate::proxy_storage::{
-  delete_proxy_config, generate_proxy_id, get_proxy_config, is_process_running, list_proxy_configs,
-  save_proxy_config, ProxyConfig,
+  delete_proxy_config, generate_proxy_id, get_proxy_config, is_process_running, is_proxy_worker,
+  list_proxy_configs, save_proxy_config, wait_for_exit, ProxyConfig,
 };
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -11,6 +11,12 @@ static PROXY_PROCESSES: std::sync::LazyLock<
 
 static SIDECAR_VERSION_VERIFIED: AtomicBool = AtomicBool::new(false);
 const RETAINED_PROXY_LOGS: usize = 20;
+/// How long a spawned worker may take to listen on its port.
+const WORKER_START_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The exit code of a child process, once it has ended. `None` inside when a
+/// signal ended it.
+type WorkerExit = std::sync::Arc<std::sync::OnceLock<Option<i32>>>;
 
 fn prune_stale_proxy_logs(temp_dir: &Path, retain: usize) {
   let active_ids = PROXY_PROCESSES
@@ -325,12 +331,10 @@ pub async fn start_proxy_process_with_profile(
   let id = generate_proxy_id();
   let upstream = upstream_url.unwrap_or_else(|| "DIRECT".to_string());
 
-  // Get available port if not specified
-  let local_port = port.unwrap_or_else(|| {
-    // Find an available port
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-  });
+  let local_port = match port {
+    Some(port) => port,
+    None => crate::local_ports::pick_free_port()?,
+  };
 
   let config = ProxyConfig::new(id.clone(), upstream, Some(local_port))
     .with_profile_id(profile_id.clone())
@@ -363,7 +367,9 @@ pub async fn recover_proxy_process(
 pub(crate) fn proxy_needs_recovery(config: &ProxyConfig) -> bool {
   config.profile_id.is_some()
     && config.local_port.is_some_and(|port| port != 0)
-    && config.pid.is_some_and(|pid| !is_process_running(pid))
+    && config
+      .pid
+      .is_some_and(|pid| !is_proxy_worker(pid, &config.id))
     && crate::proxy_storage::browser_owner_is_alive(config)
 }
 
@@ -389,6 +395,7 @@ async fn spawn_proxy_worker(
   };
   prune_stale_proxy_logs(&temp_dir, RETAINED_PROXY_LOGS);
   let spawned_pid: u32;
+  let worker_exit: WorkerExit;
 
   #[cfg(unix)]
   {
@@ -441,7 +448,7 @@ async fn spawn_proxy_worker(
       processes.insert(id.clone(), pid);
     }
 
-    watch_proxy_exit(child, id.clone());
+    worker_exit = watch_proxy_exit(child, id.clone());
   }
 
   #[cfg(windows)]
@@ -509,21 +516,19 @@ async fn spawn_proxy_worker(
       processes.insert(id.clone(), pid);
     }
 
-    watch_proxy_exit(child, id.clone());
+    worker_exit = watch_proxy_exit(child, id.clone());
   }
 
-  // Give the process a moment to start up before checking
-  tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-
   // Wait for the worker to bind to the port and update config
-  // Since we pre-allocated the port, the worker should bind immediately
-  // We check quickly with short intervals to make startup fast
-  let mut attempts = 0;
-  let max_attempts = 40; // 4 seconds max (40 * 100ms) - give it more time to start
-
+  let spawned_at = std::time::Instant::now();
   loop {
-    // Use shorter sleep for faster startup
-    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+    tokio::time::sleep(crate::local_ports::READY_POLL_INTERVAL).await;
+
+    // A worker that has ended will not come up: no reason to wait for it.
+    if let Some(code) = worker_exit.get() {
+      let _ = stop_proxy_process_inner(&id, "start_failed", !recovering).await;
+      return Err(worker_ended_error(&id, *code).into());
+    }
 
     if let Some(updated_config) = get_proxy_config(&id).filter(|c| c.pid == Some(spawned_pid)) {
       // Check if local_url is set (worker has bound and updated config)
@@ -554,8 +559,7 @@ async fn spawn_proxy_worker(
       }
     }
 
-    attempts += 1;
-    if attempts >= max_attempts {
+    if spawned_at.elapsed() >= WORKER_START_LIMIT {
       // Try to get the config one more time for better error message
       let detail = if let Some(config) = get_proxy_config(&id) {
         // Check if process is still running
@@ -576,14 +580,29 @@ async fn spawn_proxy_worker(
   }
 }
 
-fn watch_proxy_exit(mut child: std::process::Child, id: String) {
+/// Why a worker that ended before it was ready did so, from its exit code.
+fn worker_ended_error(id: &str, code: Option<i32>) -> String {
+  if code == Some(crate::proxy_server::EXIT_ALLOWLIST_UNREADABLE) {
+    return crate::backend_error("DNS_ALLOWLIST_UNREADABLE");
+  }
+  let code = code.map_or_else(|| "none".to_string(), |code| code.to_string());
+  format!("Proxy worker ended before it was ready. id={id} exit_code={code}")
+}
+
+fn watch_proxy_exit(mut child: std::process::Child, id: String) -> WorkerExit {
   let pid = child.id();
+  let exit = WorkerExit::default();
+  let watched = exit.clone();
   // A recovered worker is a child of the long-lived GUI. Reap it off the
   // runtime so repeated failures do not leave zombies until the GUI exits.
   std::thread::spawn(move || match child.wait() {
-    Ok(status) => log::info!("Proxy worker exited id={id} pid={pid} status=\"{status}\""),
+    Ok(status) => {
+      let _ = watched.set(status.code());
+      log::info!("Proxy worker exited id={id} pid={pid} status=\"{status}\"");
+    }
     Err(error) => log::warn!("Proxy worker wait failed id={id} pid={pid} err=\"{error}\""),
   });
+  exit
 }
 
 pub async fn stop_proxy_process(id: &str) -> Result<bool, Box<dyn std::error::Error>> {
@@ -598,12 +617,21 @@ pub(crate) async fn stop_proxy_process_because(
   stop_proxy_process_inner(id, reason, true).await
 }
 
+/// How long a stop waits for its worker, which first writes the last minute of
+/// traffic.
+const WORKER_EXIT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 async fn stop_proxy_process_inner(
   id: &str,
   reason: &str,
   remove_config: bool,
 ) -> Result<bool, Box<dyn std::error::Error>> {
   let config = get_proxy_config(id);
+  // The browser may outlive its worker by seconds, or by hours when the kill
+  // switch cut it: nobody else gets the port it still points at.
+  if let Some(config) = &config {
+    crate::local_ports::claim_for_running_browser(config);
+  }
   let pid = PROXY_PROCESSES
     .lock()
     .unwrap()
@@ -612,10 +640,11 @@ async fn stop_proxy_process_inner(
     .or_else(|| config.as_ref().and_then(|config| config.pid));
 
   if let Some(pid) = pid {
-    let was_running = is_process_running(pid);
-    // Kill the process
+    // Only our own worker is ours to end: the PID of a record from before a
+    // restart of the computer can belong to anything.
+    let was_running = is_proxy_worker(pid, id);
     #[cfg(unix)]
-    {
+    if was_running {
       use std::process::Command;
       let _ = Command::new("kill")
         .arg("-TERM")
@@ -623,7 +652,7 @@ async fn stop_proxy_process_inner(
         .output();
     }
     #[cfg(windows)]
-    {
+    if was_running {
       use std::os::windows::process::CommandExt;
       use std::process::Command;
       const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -633,8 +662,9 @@ async fn stop_proxy_process_inner(
         .output();
     }
 
-    // Wait a bit for the process to exit
-    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+    // The callers hold the lock every launch and stop goes through, so this
+    // waits no longer than the worker needs.
+    let exited = !was_running || wait_for_exit(pid, WORKER_EXIT_WAIT).await;
 
     // Remove from tracking
     {
@@ -647,12 +677,10 @@ async fn stop_proxy_process_inner(
       delete_proxy_config(id);
     }
 
-    let how = if !was_running {
-      "already_gone"
-    } else if is_process_running(pid) {
-      "still_running"
-    } else {
-      "terminated"
+    let how = match (was_running, exited) {
+      (false, _) => "already_gone",
+      (true, true) => "terminated",
+      (true, false) => "still_running",
     };
     if how != "still_running" {
       let key = config
@@ -698,11 +726,95 @@ pub async fn stop_all_proxy_processes() -> Result<(), Box<dyn std::error::Error>
 
 #[cfg(test)]
 mod tests {
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn a_worker_record_from_before_a_restart_never_ends_another_program() {
+    use crate::proxy_storage::{
+      get_proxy_config, is_process_running, save_proxy_config, ProxyConfig,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let _cache = crate::app_dirs::set_test_cache_dir(temp.path().to_path_buf());
+    let mut stranger = std::process::Command::new("/bin/sleep")
+      .arg("30")
+      .spawn()
+      .unwrap();
+    let id = crate::proxy_storage::generate_proxy_id();
+    let mut record = ProxyConfig::new(id.clone(), "DIRECT".to_string(), Some(1));
+    record.pid = Some(stranger.id());
+    save_proxy_config(&record).unwrap();
+
+    assert!(super::stop_proxy_process(&id).await.unwrap());
+    let survived = is_process_running(stranger.id());
+    let _ = stranger.kill();
+    let _ = stranger.wait();
+    assert!(survived, "the stop ended a program that is not a worker");
+    assert!(get_proxy_config(&id).is_none());
+  }
+
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn a_stop_waits_no_longer_than_its_worker_needs() {
+    use crate::proxy_storage::{save_proxy_config, ProxyConfig};
+    use std::os::unix::process::CommandExt;
+    let temp = tempfile::tempdir().unwrap();
+    let _cache = crate::app_dirs::set_test_cache_dir(temp.path().to_path_buf());
+    let id = crate::proxy_storage::generate_proxy_id();
+    // A stand-in with the command line of a worker, waiting on its input. Not a
+    // shell: macOS's `sh` starts itself again, and has no command line then.
+    let mut worker = std::process::Command::new("/bin/cat")
+      .arg0("donut-proxy")
+      .args(["-", "proxy-worker", &id])
+      .stdin(std::process::Stdio::piped())
+      .spawn()
+      .unwrap();
+    let mut record = ProxyConfig::new(id.clone(), "DIRECT".to_string(), Some(1));
+    record.pid = Some(worker.id());
+    save_proxy_config(&record).unwrap();
+
+    let started = std::time::Instant::now();
+    super::stop_proxy_process(&id).await.unwrap();
+    let took = started.elapsed();
+    // An ending process leaves the process table a moment before it can be reaped.
+    let exited = (0..200).any(|_| {
+      std::thread::sleep(Duration::from_millis(5));
+      worker.try_wait().unwrap().is_some()
+    });
+    let _ = worker.kill();
+    let _ = worker.wait();
+    assert!(exited, "the worker was not stopped");
+    assert!(took < Duration::from_millis(400), "the stop took {took:?}");
+  }
+
   use super::{
     is_executable_file, parse_sidecar_version, prune_stale_proxy_logs, target_binary_name,
   };
   use std::fs;
   use std::time::Duration;
+
+  #[test]
+  fn a_worker_without_its_allow_list_names_the_reason() {
+    let error =
+      super::worker_ended_error("w", Some(crate::proxy_server::EXIT_ALLOWLIST_UNREADABLE));
+    let error: serde_json::Value = serde_json::from_str(&error).unwrap();
+    assert_eq!(error["code"], "DNS_ALLOWLIST_UNREADABLE");
+    assert!(super::worker_ended_error("w", Some(1)).contains("exit_code=1"));
+    assert!(super::worker_ended_error("w", None).contains("exit_code=none"));
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn a_worker_that_ends_at_once_is_noticed() {
+    let child = std::process::Command::new("/bin/sh")
+      .args(["-c", "exit 4"])
+      .spawn()
+      .unwrap();
+    let exit = super::watch_proxy_exit(child, "w".to_string());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while exit.get().is_none() && std::time::Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(exit.get(), Some(&Some(4)));
+  }
 
   #[test]
   fn parses_exact_sidecar_version_output() {

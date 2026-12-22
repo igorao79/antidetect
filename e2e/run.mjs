@@ -62,7 +62,7 @@ const suiteFiles = {
   entities: ["entities.test.mjs", "proxy-generator.test.mjs"],
   network: ["network.test.mjs"],
   integrations: ["integrations.test.mjs"],
-  sync: ["sync.test.mjs"],
+  sync: ["sync.test.mjs", "sync-safety.test.mjs"],
   browser: ["browser.test.mjs"],
   full: [
     "diagnostics.test.mjs",
@@ -75,6 +75,7 @@ const suiteFiles = {
     "network.test.mjs",
     "integrations.test.mjs",
     "sync.test.mjs",
+    "sync-safety.test.mjs",
     "browser.test.mjs",
   ],
 };

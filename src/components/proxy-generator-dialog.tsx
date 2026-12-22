@@ -27,6 +27,7 @@ import {
   formProblem,
   type GeneratorFormState,
   type ProxyGeneratorOptions,
+  protocolFor,
   toRequest,
 } from "@/lib/proxy-generator-form";
 import { formatProxyUri } from "@/lib/proxy-uri";
@@ -45,6 +46,8 @@ interface Props {
   onClose: () => void;
   /** One proxy for a picker: no count, closes as soon as it is made. */
   single?: boolean;
+  /** Engines of the profiles the proxy is for, when they are known. */
+  browsers?: readonly string[];
   onGenerated?: (proxies: StoredProxy[]) => void;
 }
 
@@ -75,6 +78,7 @@ export function ProxyGeneratorDialog({
   isOpen,
   onClose,
   single = false,
+  browsers = [],
   onGenerated,
 }: Props) {
   const { t } = useTranslation();
@@ -85,6 +89,7 @@ export function ProxyGeneratorDialog({
   const [form, setForm] = useState<GeneratorFormState>(DEFAULT_FORM);
   const [generated, setGenerated] = useState<StoredProxy[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const protocol = protocolFor(browsers);
 
   const loadOptions = useCallback(async () => {
     setLoadError(null);
@@ -109,7 +114,7 @@ export function ProxyGeneratorDialog({
     if (!isOpen) return;
     let cancelled = false;
     setPhase("loading");
-    setForm(DEFAULT_FORM);
+    setForm({ ...DEFAULT_FORM, protocol });
     setGenerated([]);
     getProxyGeneratorStatus()
       .then((current) => {
@@ -128,7 +133,7 @@ export function ProxyGeneratorDialog({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, showForm, t]);
+  }, [isOpen, protocol, showForm, t]);
 
   const problem = options ? formProblem(form, options) : null;
   // A lifetime not typed yet keeps Generate off without a warning.

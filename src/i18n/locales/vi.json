@@ -585,7 +585,6 @@
     "stopAll": {
       "none": "Không có profile nào đang chạy."
     },
-    "duplicated": "Đã tạo bản sao: {{name}}",
     "lockedToast": "\"{{name}}\" đã khóa"
   },
   "createProfile": {
@@ -1292,6 +1291,15 @@
       "title": "API của máy chủ Owl “{{name}}”",
       "description": "Khóa cho các script đọc thành viên, lời mời và hồ sơ được chia sẻ nằm ở thẻ “Máy chủ”.",
       "open": "Mở"
+    },
+    "localApi": {
+      "label": "API cục bộ cho tập lệnh (tương thích Octo Browser)",
+      "description": "Tập lệnh trên máy này mở và quản lý profile tại {{address}}.",
+      "stopped": "Tập lệnh trên máy này không thể mở hay quản lý profile.",
+      "open": "Mọi chương trình",
+      "token": "Cần token",
+      "off": "Tắt",
+      "tokenHint": "Gửi token trong \"Authorization: Bearer\" hoặc \"X-Octo-Api-Token\". Chọn mục khác rồi quay lại sẽ tạo token mới."
     }
   },
   "import": {
@@ -1828,11 +1836,15 @@
       "description": "Nhập tên cho profile nhân bản",
       "namePlaceholder": "Tên profile",
       "button": "Nhân bản",
-      "copiedNote": "Được sao chép: cài đặt và toàn bộ thư mục trình duyệt, gồm cookie, đăng nhập đã lưu và các tab đang mở. Mới: các seed nhiễu của vân tay. Không sao chép: đồng bộ và khóa mật khẩu.",
       "madeMany": "Đã tạo {{count}} bản sao",
       "buttonMany": "Nhân bản {{count}}",
       "namesHint": "Các bản sao sẽ có tên {{first}}, {{second}}… (bỏ qua tên đã dùng)",
-      "maxHint": "Tối đa {{max}} bản sao mỗi lần"
+      "maxHint": "Tối đa {{max}} bản sao mỗi lần",
+      "kindLabel": "Tạo gì",
+      "newDevice": "Thiết bị mới",
+      "newDeviceHint": "Cùng cài đặt, thẻ và tiện ích. Có dấu vân tay riêng, không có cookie hay đăng nhập và chưa có proxy: hãy chọn proxy trước lần mở đầu tiên.",
+      "exactCopy": "Bản sao y hệt",
+      "exactCopyHint": "Mọi thứ, gồm cookie, đăng nhập, tab đang mở và proxy. Trang web có thể nhận ra đó là cùng một người, vì vậy đừng dùng như hai tài khoản."
     },
     "duplicate": "Nhân bản",
     "openDialog": "Mở cài đặt",
@@ -1961,7 +1973,8 @@
     "archiveWithData": "Có kèm dữ liệu trình duyệt",
     "archiveConfigOnly": "Chỉ cấu hình",
     "importButton": "Nhập",
-    "imported": "Đã nhập với tên {{name}}"
+    "imported": "Đã nhập với tên {{name}}",
+    "twinNotice": "Profile được nhập là cùng một thiết bị với profile trong tệp lưu trữ. Nếu bản gốc vẫn đang được dùng ở nơi khác, đừng dùng cả hai cùng lúc."
   },
   "extensions": {
     "title": "Tiện ích",
@@ -2788,6 +2801,7 @@
     "profileRunning": "Không thể thực hiện hành động này khi profile đang chạy",
     "profileEphemeral": "Profile tạm thời không thể đặt mật khẩu. Dữ liệu sẽ bị xóa khi thoát.",
     "profileMissingSalt": "Profile thiếu salt mã hóa",
+    "profileNotSealed": "Các tệp của profile này không được mã hóa. Nếu mật khẩu đã được gỡ trên thiết bị khác, hãy gỡ cả ở đây.",
     "profileLocked": "Profile đã bị khóa. Hãy nhập mật khẩu trước.",
     "invalidProfileId": "ID profile không hợp lệ",
     "passwordTooShort": "Mật khẩu phải có ít nhất {{min}} ký tự",
@@ -2917,7 +2931,8 @@
       "obfs": "Liên kết Hysteria2 này dùng một kiểu làm rối mà Owl không hỗ trợ. Owl chỉ hỗ trợ Salamander.",
       "scheme": "Đây không phải liên kết chia sẻ được hỗ trợ. Nó phải bắt đầu bằng vless://, vmess://, trojan://, hysteria2:// hoặc hy2://.",
       "parameter": "Liên kết chứa một tùy chọn mà Owl không hỗ trợ.",
-      "malformed": "Liên kết chia sẻ không hợp lệ."
+      "malformed": "Liên kết chia sẻ không hợp lệ.",
+      "unencrypted": "Liên kết này truyền lưu lượng của bạn mà không mã hóa: VLESS và Trojan cần TLS hoặc REALITY khi máy chủ nằm trên internet. Hãy hỏi nhà cung cấp liên kết có TLS hoặc REALITY."
     },
     "camoufoxRemoved": "Camoufox không còn được hỗ trợ. Hãy tạo lại hồ sơ này bằng Wayfern.",
     "noE2ePasswordSet": "Chưa đặt mật khẩu mã hóa đầu cuối. Hãy đặt trước khi đồng bộ dữ liệu đã mã hóa.",
@@ -2981,7 +2996,7 @@
     "extensionUrlInvalid": "Đây không phải liên kết Chrome Web Store hoặc Firefox Add-ons, ID tiện ích hay liên kết trực tiếp .crx, .zip hoặc .xpi.",
     "extensionDownloadFailed": "Không tải được tiện ích. Hãy kiểm tra liên kết và kết nối của bạn.",
     "extensionNotAnExtension": "Tệp tải về không phải là tiện ích trình duyệt.",
-    "extensionTooLarge": "Tiện ích này quá lớn để nhập.",
+    "extensionTooLarge": "Tiện ích này khi giải nén vượt quá 512 MB hoặc 20.000 tệp, nên không được thêm.",
     "dataRootSameAsCurrent": "Đó đã là thư mục dữ liệu rồi.",
     "dataRootDestinationInsideSource": "Hãy chọn một thư mục nằm ngoài thư mục dữ liệu hiện tại.",
     "dataRootBrowserRunning": "Hãy đóng mọi trình duyệt đang chạy trước khi chuyển thư mục dữ liệu.",
@@ -3150,6 +3165,7 @@
     "syncCrossOsProfile": "Hồ sơ từ hệ điều hành khác chỉ đồng bộ phần cài đặt.",
     "syncEphemeralProfile": "Hồ sơ tạm thời không thể đồng bộ.",
     "syncTombstoneNotCleared": "Không thể kết nối máy chủ đồng bộ nên đồng bộ vẫn tắt cho hồ sơ này.",
+    "syncOtherCopyNotKept": "Hồ sơ này đã được thay đổi trên hai thiết bị nhưng không lưu được bản sao còn lại, nên không có gì bị thay thế. Hãy kiểm tra dung lượng đĩa trống rồi đồng bộ lại.",
     "syncNotEnabled": "Đồng bộ đang tắt cho hồ sơ này.",
     "proxyUpstreamUnreachable": "Không thể kết nối tới proxy.",
     "proxyUpstreamTimeout": "Proxy không phản hồi.",
@@ -3306,7 +3322,31 @@
     "agentHookBusy": "Có quá nhiều lệnh gọi webhook đang chờ quy trình này.",
     "agentRoutineDisabled": "Quy trình đang tắt.",
     "agentActionCap": "Đã đạt giới hạn thao tác hằng ngày.",
-    "localStorageOperationFailed": "Thao tác thất bại · {{detail}}"
+    "localStorageOperationFailed": "Thao tác thất bại · {{detail}}",
+    "profileSettingsNotWritten": "Owl không ghi được cài đặt của hồ sơ này nên trình duyệt chưa được mở. Hãy giải phóng dung lượng đĩa rồi thử lại. ({{detail}})",
+    "exitLocationUnknown": "Owl không xác định được proxy hoặc VPN của hồ sơ này đi ra từ đâu nên trình duyệt chưa được mở: các trang web sẽ thấy sai múi giờ. Hãy kiểm tra proxy hoặc VPN rồi thử lại.",
+    "engineVersionInvalid": "Phiên bản engine lưu trong hồ sơ này không phải là một phiên bản hợp lệ, nên hồ sơ không được mở.",
+    "engineOlderThanProfile": "Hồ sơ này được dùng lần cuối với {{engine}} {{used}}, còn Owl này có {{offered}}. Engine cũ hơn có thể làm hỏng hồ sơ nên hồ sơ không được mở. Hãy cập nhật Owl rồi thử lại.",
+    "engineDownloading": "Cần tải {{engine}} {{version}} trước. Quá trình tải đang chạy; hãy khởi động lại hồ sơ khi tải xong.",
+    "engineIncomplete": "{{engine}} {{version}} đã được tải về nhưng thiếu một tệp mà Owl cần, nên không được cài đặt. Hãy cập nhật Owl rồi thử lại.",
+    "updateSignatureInvalid": "Bản cập nhật đã tải bị hỏng hoặc không do nhà phát triển Owl ký. Bản này không được cài đặt và phiên bản hiện tại của bạn vẫn giữ nguyên.",
+    "appUpdateNotFound": "Bản cập nhật này không còn được cung cấp. Hãy kiểm tra cập nhật lại.",
+    "localBackupNoSpace": "Ổ đĩa không đủ chỗ trống để sao lưu.",
+    "profileRepairFailed": "Chưa sửa được profile: {{detail}}",
+    "profileRepairNoCopy": "Không có bản sao lưu nào chứa cài đặt của profile này.",
+    "profileSaveFailed": "Chưa lưu được profile: {{detail}}",
+    "profileCreateFailed": "Chưa tạo được profile: {{detail}}",
+    "cloudflareStorageFailed": "Không đọc hoặc lưu được dữ liệu Cloudflare: {{detail}}",
+    "cloudflareAccountNotFound": "Tài khoản Cloudflare này không còn nữa.",
+    "cloudflareToolsMissing": "Không tìm thấy Node.js hoặc tập lệnh Cloudflare trên máy này.",
+    "cloudflareKeyInvalid": "Khóa hoặc mã bí mật của mailhub không đúng.",
+    "cloudflareMailhubUnreachable": "Mailhub không trả lời. Hãy kiểm tra kết nối rồi thử lại.",
+    "cloudflareRunning": "Đang tạo một tài khoản. Hãy đợi đến khi xong.",
+    "cloudflareRunFailed": "Chưa tạo được tài khoản: {{detail}}",
+    "dnsAllowlistUnreadable": "Hồ sơ chưa được khởi chạy: không đọc được danh sách tên miền được phép. Hãy mở cài đặt DNS và lưu lại danh sách tùy chỉnh.",
+    "workspaceDeployHostKeyUnknown": "Owl chưa biết máy chủ {{host}}. Hãy kiểm tra và xác nhận khóa của nó: {{fingerprint}}",
+    "workspaceDeployHostKeyChanged": "Máy chủ {{host}} hiển thị khóa khác với trước đây: {{fingerprint}}. Chỉ tiếp tục nếu VPS đã được cài lại.",
+    "profileBulkLocked": "Hồ sơ này được bảo vệ khỏi các thao tác hàng loạt"
   },
   "rail": {
     "profiles": "Profile",
@@ -5525,6 +5565,13 @@
         "server": "Máy chủ",
         "https": "HTTPS",
         "owner": "Chủ sở hữu"
+      },
+      "hostKey": {
+        "title": "Đây có phải máy chủ của bạn không?",
+        "description": "Owl chưa từng kết nối tới {{host}}. Hãy so sánh khóa này với khóa mà nhà cung cấp VPS của bạn hiển thị. Mật khẩu hoặc khóa SSH chỉ được dùng sau khi bạn xác nhận.",
+        "changedTitle": "Khóa của máy chủ đã thay đổi",
+        "changedDescription": "Trước đây {{host}} hiển thị một khóa khác. Điều này là bình thường sau khi cài lại VPS. Nếu không phải vậy, có thể có người đang chen giữa bạn và máy chủ: đừng tiếp tục.",
+        "confirm": "Đúng, tiếp tục"
       }
     },
     "servers": {
@@ -5845,7 +5892,11 @@
     "errorWith": "Đồng bộ thất bại: {{error}}",
     "notifyTitle": "Đồng bộ thất bại",
     "conflictToast": "Chỉnh sửa của bạn cho {{name}} đã bị thay bằng bản mới hơn từ thiết bị khác",
-    "conflictToastUnnamed": "Chỉnh sửa của bạn đã bị thay bằng bản mới hơn từ thiết bị khác"
+    "conflictToastUnnamed": "Chỉnh sửa của bạn đã bị thay bằng bản mới hơn từ thiết bị khác",
+    "twoCopiesKeptLocal": "{{name}} đã được thay đổi trên hai thiết bị. Bản sao trên máy tính này vẫn được dùng.",
+    "twoCopiesKeptRemote": "{{name}} đã được thay đổi trên hai thiết bị. Bản sao trên máy chủ đang được dùng.",
+    "otherCopyComputer": "Bản sao còn lại được lưu trong Cài đặt, mục “{{place}}”.",
+    "otherCopyServer": "Bản sao còn lại được lưu trong chi tiết của hồ sơ này, mục “{{place}}”."
   },
   "launchNotice": {
     "fingerprintEditsNotApplied": "{{name}} khởi chạy mà không có các thay đổi vân tay tùy chỉnh",
@@ -6221,8 +6272,21 @@
     "blank": "Thẻ trống",
     "pages": "Trang chỉ định",
     "replace": "Thay thế",
-    "bookmarkHint": "Lần mở tới, thư mục Owl dùng danh sách riêng thay cho danh sách kế thừa. Bỏ qua hồ sơ được bảo vệ.",
+    "bookmarkHint": "Thay đổi được áp dụng cho thư mục Owl ở lần mở tới. Các dấu trang này được thêm vào dấu trang của nhóm hồ sơ. Bỏ qua hồ sơ được bảo vệ.",
     "applied": "Đã cập nhật {{count}} / {{total}}",
-    "select": "Chọn hồ sơ"
+    "select": "Chọn hồ sơ",
+    "failed": "Chưa sao lưu được {{name}}",
+    "notProtected": "Không được mật khẩu bảo vệ: tạo trước khi đặt mật khẩu",
+    "twin": "Profile gốc vẫn còn ở đây. Cả hai là cùng một thiết bị với cùng đăng nhập, vì vậy đừng dùng cùng lúc.",
+    "unreadable": "Không đọc được bản sao lưu này. Nó chỉ chiếm chỗ."
+  },
+  "startupNotice": {
+    "title": "Cần bạn chú ý",
+    "crashed": "Lần trước Owl không đóng bình thường. Nếu lại xảy ra, hãy sao chép nhật ký và gửi cho nhóm.",
+    "damagedFile": "{{name}} bị hỏng và không đọc được. Tệp hỏng được giữ lại tại {{path}}.",
+    "damagedProfile": "Cài đặt của profile {{name}} bị hỏng nên profile không có trong danh sách. Dữ liệu trình duyệt vẫn còn trên máy này.",
+    "showFolder": "Hiện thư mục",
+    "repair": "Khôi phục cài đặt từ bản sao lưu",
+    "repaired": "Đã khôi phục cài đặt của {{name}}"
   }
 }

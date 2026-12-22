@@ -39,6 +39,25 @@ static UUID_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid UUID regex")
 });
 
+/// Endings of the files a log names that no domain ends in.
+const FILE_ENDINGS: [&str; 21] = [
+  "bin", "cfg", "conf", "crx", "dat", "db", "dll", "dmg", "dylib", "exe", "ini", "ips", "js",
+  "json", "key", "lock", "log", "mjs", "plist", "sqlite", "txt",
+];
+/// Endings that are domains too: a file only where a folder is named before it.
+const FILE_ENDINGS_IN_PATHS: [&str; 5] = ["app", "rs", "sh", "xpi", "zip"];
+
+/// Which file is broken is what a report is read for, and `cookies.sqlite`
+/// looks like a domain.
+fn is_file_name(before: &str, name: &str) -> bool {
+  let Some((_, ending)) = name.rsplit_once('.') else {
+    return false;
+  };
+  let ending = ending.to_ascii_lowercase();
+  FILE_ENDINGS.contains(&ending.as_str())
+    || (before.ends_with(['/', '\\']) && FILE_ENDINGS_IN_PATHS.contains(&ending.as_str()))
+}
+
 /// A caller-supplied string as it may appear in a log line: control
 /// characters, a newline above all, are shown escaped, so no request can
 /// forge a second log entry or hide the end of the real one.
@@ -93,7 +112,14 @@ pub fn text(value: &str) -> String {
   let redacted = UNIX_HOME_RE.replace_all(&redacted, "/<redacted-home>");
   let redacted = WINDOWS_HOME_RE.replace_all(&redacted, "<redacted-home>");
   let redacted = IPV4_RE.replace_all(&redacted, "<redacted-ip>");
-  let redacted = DOMAIN_RE.replace_all(&redacted, "<redacted-domain>");
+  let redacted = DOMAIN_RE.replace_all(&redacted, |found: &regex_lite::Captures<'_>| {
+    let name = found.get(0).expect("the whole match");
+    if is_file_name(&redacted[..name.start()], name.as_str()) {
+      name.as_str().to_string()
+    } else {
+      "<redacted-domain>".to_string()
+    }
+  });
   UUID_RE
     .replace_all(&redacted, "<redacted-identifier>")
     .into_owned()
@@ -117,6 +143,17 @@ mod tests {
     assert_eq!(ShortId("abcdef").to_string(), "abcdef");
     assert_eq!(ShortId("0123456789abcdef").to_string(), "01234567\u{2026}");
     assert_eq!(ShortId("ab\ncd").to_string(), "ab\\ncd");
+  }
+
+  #[test]
+  fn file_names_stay_and_domains_go() {
+    let line = "err at src/lib.rs:12 user.js cookies.sqlite recovery.jsonlz4 vault.key \
+                blic.rs web.app mail.example.com files/get.zip get.zip";
+    assert_eq!(
+      text(line),
+      "err at src/lib.rs:12 user.js cookies.sqlite recovery.jsonlz4 vault.key \
+       <redacted-domain> <redacted-domain> <redacted-domain> files/get.zip <redacted-domain>"
+    );
   }
 
   #[test]

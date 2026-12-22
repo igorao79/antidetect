@@ -1056,7 +1056,7 @@ test("a found update waits while automatic updates are off; on, it downloads by 
         { description: "the update downloads without a question" },
       );
       const [download] = await calls("download_and_prepare_app_update");
-      assert.equal(download.payload.updateInfo.new_version, "v99.0.1");
+      assert.equal(download.payload.version, "v99.0.1");
 
       await app.invoke("plugin:event|emit", {
         event: "app-update-ready",

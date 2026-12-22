@@ -24,6 +24,11 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { translateBackendError } from "@/lib/backend-errors";
+import {
+  type EngineField,
+  engineFields,
+  webrtcModes,
+} from "@/lib/bulk-edit-fields";
 import { DNS_BLOCKLIST_LEVELS } from "@/lib/dns-blocklist-levels";
 import { linesFromText } from "@/lib/lines";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
@@ -40,12 +45,8 @@ type Field =
   | "bypassRules"
   | "startPages"
   | "clearOnClose"
-  | "webrtc"
-  | "blockImages"
-  | "blockWebgl"
-  | "randomize"
   | "restoreSession"
-  | "newDevice";
+  | EngineField;
 
 const NONE = "__none__";
 
@@ -112,11 +113,14 @@ export function BulkEditDialog({
   isOpen,
   onClose,
   profileIds,
+  browsers,
   statuses,
 }: {
   isOpen: boolean;
   onClose: () => void;
   profileIds: string[];
+  /** The engines of those profiles. */
+  browsers: string[];
   statuses: ProfileStatus[];
 }) {
   const { t } = useTranslation();
@@ -166,6 +170,7 @@ export function BulkEditDialog({
     });
   };
   const has = (field: Field) => enabled.has(field);
+  const offered = engineFields(browsers);
 
   const buildPatch = () => {
     const patch: Record<string, unknown> = {};
@@ -354,49 +359,57 @@ export function BulkEditDialog({
           >
             <OnOff value={clearOnClose} onChange={setClearOnClose} />
           </Row>
-          <Row
-            field="webrtc"
-            label={t("fingerprint.webrtcModeLabel")}
-            enabled={has("webrtc")}
-            onToggle={toggle}
-          >
-            <Select value={webrtc} onValueChange={setWebrtc}>
-              <SelectTrigger variant="soft" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(["auto", "tcp_only", "block"] as const).map((mode) => (
-                  <SelectItem key={mode} value={mode}>
-                    {t(`fingerprint.webrtcMode.${mode}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
-          <Row
-            field="blockImages"
-            label={t("fingerprint.blockImages")}
-            enabled={has("blockImages")}
-            onToggle={toggle}
-          >
-            <OnOff value={blockImages} onChange={setBlockImages} />
-          </Row>
-          <Row
-            field="blockWebgl"
-            label={t("fingerprint.blockWebGL")}
-            enabled={has("blockWebgl")}
-            onToggle={toggle}
-          >
-            <OnOff value={blockWebgl} onChange={setBlockWebgl} />
-          </Row>
-          <Row
-            field="randomize"
-            label={t("fingerprint.generateRandomOnLaunch")}
-            enabled={has("randomize")}
-            onToggle={toggle}
-          >
-            <OnOff value={randomize} onChange={setRandomize} />
-          </Row>
+          {offered.has("webrtc") && (
+            <Row
+              field="webrtc"
+              label={t("fingerprint.webrtcModeLabel")}
+              enabled={has("webrtc")}
+              onToggle={toggle}
+            >
+              <Select value={webrtc} onValueChange={setWebrtc}>
+                <SelectTrigger variant="soft" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {webrtcModes(browsers).map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {t(`fingerprint.webrtcMode.${mode}`)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Row>
+          )}
+          {offered.has("blockImages") && (
+            <Row
+              field="blockImages"
+              label={t("fingerprint.blockImages")}
+              enabled={has("blockImages")}
+              onToggle={toggle}
+            >
+              <OnOff value={blockImages} onChange={setBlockImages} />
+            </Row>
+          )}
+          {offered.has("blockWebgl") && (
+            <Row
+              field="blockWebgl"
+              label={t("fingerprint.blockWebGL")}
+              enabled={has("blockWebgl")}
+              onToggle={toggle}
+            >
+              <OnOff value={blockWebgl} onChange={setBlockWebgl} />
+            </Row>
+          )}
+          {offered.has("randomize") && (
+            <Row
+              field="randomize"
+              label={t("fingerprint.generateRandomOnLaunch")}
+              enabled={has("randomize")}
+              onToggle={toggle}
+            >
+              <OnOff value={randomize} onChange={setRandomize} />
+            </Row>
+          )}
           <Row
             field="restoreSession"
             label={t("fingerprint.restoreSession")}
@@ -405,16 +418,18 @@ export function BulkEditDialog({
           >
             <OnOff value={restoreSession} onChange={setRestoreSession} />
           </Row>
-          <Row
-            field="newDevice"
-            label={t("bulkEdit.newDevice")}
-            enabled={has("newDevice")}
-            onToggle={toggle}
-          >
-            <p className="text-xs text-muted-foreground">
-              {t("bulkEdit.newDeviceDescription")}
-            </p>
-          </Row>
+          {offered.has("newDevice") && (
+            <Row
+              field="newDevice"
+              label={t("bulkEdit.newDevice")}
+              enabled={has("newDevice")}
+              onToggle={toggle}
+            >
+              <p className="text-xs text-muted-foreground">
+                {t("bulkEdit.newDeviceDescription")}
+              </p>
+            </Row>
+          )}
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={isSaving}>

@@ -23,7 +23,8 @@ pub fn apply_exit_ip(
   let geo = match get_geolocation(ip) {
     Ok(geo) => geo,
     Err(e) => {
-      log::warn!("Failed to get geolocation for IP {ip}: {e}");
+      let reason = e.to_string().replace(ip, "<exit>");
+      log::warn!("Exit address has no place err=\"{reason}\"");
       return None;
     }
   };
@@ -38,9 +39,9 @@ pub fn apply_exit_ip(
     }
   }
   log::info!(
-    "Applied geolocation from IP {ip}: {} ({})",
-    geo.locale.as_string(),
-    geo.timezone
+    "Fingerprint located at the exit timezone={} locale={}",
+    geo.timezone,
+    geo.locale.as_string()
   );
   Some(geo)
 }

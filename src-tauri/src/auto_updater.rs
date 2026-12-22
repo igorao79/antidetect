@@ -774,6 +774,7 @@ mod tests {
       bulk_locked: false,
       created_at: None,
       updated_at: None,
+      extra: Default::default(),
     }
   }
 

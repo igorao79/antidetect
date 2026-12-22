@@ -27,7 +27,9 @@ const HMAC_FILENAME_LEN: usize = 32;
 
 /// Marker file written into encrypted profile dirs so launch code can verify
 /// the password before attempting to decrypt actual user data files.
-const VERIFY_FILE_NAME: &str = ".donut-pw-verify";
+pub const VERIFY_FILE_NAME: &str = ".donut-pw-verify";
+/// The new password's marker while a change of passwords is under way.
+const NEXT_VERIFY_FILE_NAME: &str = ".donut-pw-verify-next";
 const VERIFY_FILE_PATH: &str = "__donut_pw_verify__";
 
 /// Extension of a file `atomic_write` has not renamed into place yet. One left
@@ -163,6 +165,53 @@ pub fn has_changes(
   Ok(false)
 }
 
+/// What a profile's folder holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Contents {
+  Nothing,
+  /// A browser's files, readable by anyone.
+  Plain,
+  Sealed,
+}
+
+/// Whether a password's marker is in the folder.
+pub fn is_marked(dir: &Path) -> bool {
+  dir.join(VERIFY_FILE_NAME).exists() || dir.join(NEXT_VERIFY_FILE_NAME).exists()
+}
+
+/// Sealed files that lost their marker still count as sealed: nothing may take
+/// them for a browser's own. Hidden files belong to neither.
+pub fn contents(dir: &Path) -> Contents {
+  if is_marked(dir) {
+    return Contents::Sealed;
+  }
+  let mut found = Contents::Nothing;
+  for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    // Only a file: Chromium has folders with names of the same length.
+    if is_sealed_name(&name) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+      return Contents::Sealed;
+    }
+    if !name.starts_with('.') {
+      found = Contents::Plain;
+    }
+  }
+  found
+}
+
+/// A name `hmac_filename` makes.
+fn is_sealed_name(name: &str) -> bool {
+  name.len() == HMAC_FILENAME_LEN
+    && name
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_verifier(name: &str) -> bool {
+  name == VERIFY_FILE_NAME || name == NEXT_VERIFY_FILE_NAME
+}
+
 fn is_tmp_name(name: &str) -> bool {
   Path::new(name)
     .extension()
@@ -184,6 +233,13 @@ pub enum PasswordError {
   WrongPassword,
   #[error("invalid file format")]
   InvalidFormat,
+  /// The folder holds files, and none is sealed: the password was removed on
+  /// another device.
+  #[error("the files are not sealed")]
+  NotSealed,
+  /// The profile's files have not reached this device yet.
+  #[error("the profile has no files")]
+  NoFiles,
 }
 
 pub type PasswordResult<T> = Result<T, PasswordError>;
@@ -289,22 +345,34 @@ pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
   std::fs::rename(&tmp, path)
 }
 
-fn write_verifier(key: &[u8; 32], encrypted_dir: &Path) -> PasswordResult<()> {
+fn write_verifier(key: &[u8; 32], encrypted_dir: &Path, name: &str) -> PasswordResult<()> {
   let encrypted = encrypt_profile_file(key, VERIFY_FILE_PATH, b"donut-verify")?;
-  let path = encrypted_dir.join(VERIFY_FILE_NAME);
-  atomic_write(&path, &encrypted)?;
+  atomic_write(&encrypted_dir.join(name), &encrypted)?;
   Ok(())
 }
 
 /// Verify a derived key against an encrypted profile dir. Returns Ok(()) on
 /// success, `Err(WrongPassword)` if the password is wrong, or another error
-/// for I/O / format problems.
+/// for I/O / format problems. A change of passwords the app did not live to
+/// finish left a second marker, which the new password opens.
 pub fn verify_key_against_dir(key: &[u8; 32], encrypted_dir: &Path) -> PasswordResult<()> {
-  let path = encrypted_dir.join(VERIFY_FILE_NAME);
+  match contents(encrypted_dir) {
+    Contents::Sealed => {}
+    Contents::Plain => return Err(PasswordError::NotSealed),
+    Contents::Nothing => return Err(PasswordError::NoFiles),
+  }
+  let next = encrypted_dir.join(NEXT_VERIFY_FILE_NAME);
+  match verify_key_against(key, &encrypted_dir.join(VERIFY_FILE_NAME)) {
+    Err(_) if next.exists() => verify_key_against(key, &next),
+    verdict => verdict,
+  }
+}
+
+fn verify_key_against(key: &[u8; 32], path: &Path) -> PasswordResult<()> {
   if !path.exists() {
     return Err(PasswordError::InvalidFormat);
   }
-  let bytes = std::fs::read(&path)?;
+  let bytes = std::fs::read(path)?;
   let (relpath, content) = decrypt_profile_file(key, &bytes)?;
   if relpath != VERIFY_FILE_PATH || content != b"donut-verify" {
     return Err(PasswordError::InvalidFormat);
@@ -338,7 +406,7 @@ pub fn encrypt_profile_dir(
     atomic_write(&on_disk, &encrypted)?;
   }
 
-  write_verifier(key, encrypted_dir)?;
+  write_verifier(key, encrypted_dir, VERIFY_FILE_NAME)?;
   Ok(())
 }
 
@@ -369,7 +437,7 @@ pub fn decrypt_profile_dir(
       Some(n) => n,
       None => continue,
     };
-    if name == VERIFY_FILE_NAME || is_tmp_name(name) {
+    if is_verifier(name) || is_tmp_name(name) {
       continue;
     }
     let bytes = std::fs::read(&path)?;
@@ -377,6 +445,13 @@ pub fn decrypt_profile_dir(
       decrypted.unreadable += 1;
       continue;
     };
+    // The path is inside the sealed file, which may have come from the sync
+    // server: whoever knows the password could name a file anywhere.
+    if !crate::app_dirs::is_inside_path(&relpath) {
+      log::warn!("Sealed file names a path outside the profile, skipped");
+      decrypted.unreadable += 1;
+      continue;
+    }
     let dest = plaintext_dir.join(&relpath);
     if let Some(parent) = dest.parent() {
       std::fs::create_dir_all(parent)?;
@@ -395,7 +470,9 @@ pub fn decrypt_profile_dir(
 /// change. Returns the number of files re-encrypted and the new baseline.
 ///
 /// A file whose stamp matches `baseline` is already sealed and is left alone.
-/// A sealed file whose plaintext is gone is deleted.
+/// A sealed file whose plaintext is gone is deleted, so a key that does not
+/// open the folder, changed on another device since, is refused: it would
+/// delete every file.
 pub fn reencrypt_changed_files(
   key: &[u8; 32],
   plaintext_dir: &Path,
@@ -403,6 +480,11 @@ pub fn reencrypt_changed_files(
   exclude_patterns: &[&str],
   baseline: &Baseline,
 ) -> PasswordResult<(usize, Baseline)> {
+  match verify_key_against_dir(key, encrypted_dir) {
+    // A folder without files or a marker is written anew.
+    Ok(()) | Err(PasswordError::NoFiles | PasswordError::InvalidFormat) => {}
+    Err(e) => return Err(e),
+  }
   std::fs::create_dir_all(encrypted_dir)?;
   let excludes = build_excludes(exclude_patterns);
 
@@ -459,7 +541,7 @@ pub fn reencrypt_changed_files(
       Some(n) => n.to_string(),
       None => continue,
     };
-    if name == VERIFY_FILE_NAME {
+    if is_verifier(&name) {
       continue;
     }
     if !valid_names.contains(&name) {
@@ -467,7 +549,7 @@ pub fn reencrypt_changed_files(
     }
   }
 
-  write_verifier(key, encrypted_dir)?;
+  write_verifier(key, encrypted_dir, VERIFY_FILE_NAME)?;
   Ok((rewrote, sealed))
 }
 
@@ -497,56 +579,106 @@ pub fn restore_key_material(
   Ok(restored)
 }
 
-/// Re-encrypt every file under `encrypted_dir` from `old_key` to `new_key` in
-/// place. Used when changing a profile password without launching it.
-/// Returns how many damaged files were dropped: they open with neither key.
+/// A profile sealed under two keys at once, as `rekey_profile_dir` leaves it.
+/// It opens with the old key until the new one is on record, and with the new
+/// one from then on, wherever the app stops in between.
+#[must_use]
+pub struct Rekeyed {
+  /// Files that open with neither key.
+  pub damaged: usize,
+  written: Vec<PathBuf>,
+  replaced: Vec<PathBuf>,
+}
+
+impl Rekeyed {
+  /// Drops what the old key sealed. Only for once the new key's salt is saved.
+  pub fn finish(self, encrypted_dir: &Path) -> std::io::Result<()> {
+    std::fs::rename(
+      encrypted_dir.join(NEXT_VERIFY_FILE_NAME),
+      encrypted_dir.join(VERIFY_FILE_NAME),
+    )?;
+    remove_files(&self.replaced);
+    Ok(())
+  }
+
+  /// Drops what the new key sealed.
+  pub fn undo(self) {
+    remove_files(&self.written);
+  }
+}
+
+/// A file that stays opens with no key in use and is passed over.
+fn remove_files(paths: &[PathBuf]) {
+  for path in paths {
+    let _ = std::fs::remove_file(path);
+  }
+}
+
+/// Gives a key only the next marker knows, after a change that stopped before
+/// `finish`, the marker of its own: another change writes a new next one.
+fn settle_verifier(key: &[u8; 32], encrypted_dir: &Path) -> PasswordResult<()> {
+  let current = encrypted_dir.join(VERIFY_FILE_NAME);
+  if verify_key_against(key, &current).is_err() {
+    std::fs::rename(encrypted_dir.join(NEXT_VERIFY_FILE_NAME), current)?;
+  }
+  Ok(())
+}
+
+/// Seal every file under `encrypted_dir` with `new_key` beside its copy under
+/// `old_key`. Used when changing a profile password without launching it.
 pub fn rekey_profile_dir(
   old_key: &[u8; 32],
   new_key: &[u8; 32],
   encrypted_dir: &Path,
-) -> PasswordResult<usize> {
+) -> PasswordResult<Rekeyed> {
   verify_key_against_dir(old_key, encrypted_dir)?;
-  let entries: Vec<_> = std::fs::read_dir(encrypted_dir)?
-    .filter_map(|r| r.ok())
-    .collect();
-
-  let mut decrypted: Vec<(String, Vec<u8>)> = Vec::new();
-  let mut unreadable = 0usize;
-  for entry in &entries {
-    let path = entry.path();
-    if !path.is_file() {
-      continue;
+  settle_verifier(old_key, encrypted_dir)?;
+  let mut rekeyed = Rekeyed {
+    damaged: 0,
+    written: Vec::new(),
+    replaced: Vec::new(),
+  };
+  match seal_beside(old_key, new_key, encrypted_dir, &mut rekeyed) {
+    Ok(()) => Ok(rekeyed),
+    Err(e) => {
+      rekeyed.undo();
+      Err(e)
     }
-    let name = match path.file_name().and_then(|n| n.to_str()) {
-      Some(n) => n,
-      None => continue,
+  }
+}
+
+fn seal_beside(
+  old_key: &[u8; 32],
+  new_key: &[u8; 32],
+  encrypted_dir: &Path,
+  rekeyed: &mut Rekeyed,
+) -> PasswordResult<()> {
+  let files: Vec<PathBuf> = std::fs::read_dir(encrypted_dir)?
+    .map(|entry| entry.map(|e| e.path()))
+    .collect::<Result<_, _>>()?;
+  for path in files.into_iter().filter(|path| path.is_file()) {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+      continue;
     };
-    if name == VERIFY_FILE_NAME || is_tmp_name(name) {
+    if is_verifier(name) {
       continue;
     }
-    let bytes = std::fs::read(&path)?;
-    match decrypt_profile_file(old_key, &bytes) {
-      Ok(file) => decrypted.push(file),
-      Err(_) => unreadable += 1,
+    if !is_tmp_name(name) {
+      match decrypt_profile_file(old_key, &std::fs::read(&path)?) {
+        Ok((relpath, content)) => {
+          let sealed = encrypted_dir.join(hmac_filename(new_key, &relpath));
+          rekeyed.written.push(sealed.clone());
+          atomic_write(&sealed, &encrypt_profile_file(new_key, &relpath, &content)?)?;
+        }
+        Err(_) => rekeyed.damaged += 1,
+      }
     }
+    rekeyed.replaced.push(path);
   }
-
-  // Every readable file is in memory; safe to rewrite the directory.
-  for entry in entries {
-    let path = entry.path();
-    if path.is_file() {
-      let _ = std::fs::remove_file(&path);
-    }
-  }
-
-  for (relpath, content) in decrypted {
-    let encrypted = encrypt_profile_file(new_key, &relpath, &content)?;
-    let on_disk = encrypted_dir.join(hmac_filename(new_key, &relpath));
-    atomic_write(&on_disk, &encrypted)?;
-  }
-
-  write_verifier(new_key, encrypted_dir)?;
-  Ok(unreadable)
+  rekeyed
+    .written
+    .push(encrypted_dir.join(NEXT_VERIFY_FILE_NAME));
+  write_verifier(new_key, encrypted_dir, NEXT_VERIFY_FILE_NAME)
 }
 
 // ---------- key cache ----------

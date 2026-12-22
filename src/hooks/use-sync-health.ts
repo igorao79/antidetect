@@ -23,7 +23,28 @@ export interface SyncConflict {
   id: string;
   name?: string | null;
   kept: "remote" | "local";
+  /** Where the copy that is not in use was put aside, for a profile. */
+  otherCopy?: "server" | "computer" | null;
   at: number;
+}
+
+/** What the toast about a conflict says. */
+export function conflictMessage(
+  t: Parameters<typeof translateBackendError>[0],
+  { name, kept, otherCopy }: SyncConflict,
+): { title: string; description?: string } {
+  if (!name) return { title: t("syncHealth.conflictToastUnnamed") };
+  if (!otherCopy) return { title: t("syncHealth.conflictToast", { name }) };
+  return {
+    title:
+      kept === "local"
+        ? t("syncHealth.twoCopiesKeptLocal", { name })
+        : t("syncHealth.twoCopiesKeptRemote", { name }),
+    description:
+      otherCopy === "computer"
+        ? t("syncHealth.otherCopyComputer", { place: t("localTools.title") })
+        : t("syncHealth.otherCopyServer", { place: t("restorePoints.title") }),
+  };
 }
 
 /** The translated reason of a failed or offline state. */
@@ -78,14 +99,11 @@ export function useSyncHealth(): SyncHealth | null {
 
     const unlistenConflict = listen<SyncConflict>("sync-conflict", (event) => {
       if (disposed) return;
-      const { entity, id, name } = event.payload;
-      const translate = tRef.current;
+      const { entity, id } = event.payload;
       showToast({
         type: "info",
         id: `sync-conflict-${entity}-${id}`,
-        title: name
-          ? translate("syncHealth.conflictToast", { name })
-          : translate("syncHealth.conflictToastUnnamed"),
+        ...conflictMessage(tRef.current, event.payload),
       });
     });
 

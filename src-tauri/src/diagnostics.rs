@@ -126,6 +126,10 @@ fn build(
     }
   };
   let mut out = format!("===== facts =====\n{facts}");
+  let crash = crash_report().map(|report| prepare(&report));
+  if let Some(crash) = crash.filter(|crash| crash.len() < max_bytes / WORKER_LOG_SHARE) {
+    out.push_str(&crash);
+  }
   let worker_budget = max_bytes.saturating_sub(out.len()) / WORKER_LOG_SHARE;
   let workers = crate::settings_manager::recent_log_files(
     &std::env::temp_dir(),
@@ -178,9 +182,64 @@ pub(crate) fn is_app_log(name: &str) -> bool {
   name.ends_with(".log") || name.ends_with(".txt")
 }
 
-/// `donut-proxy-<id>.log`, one per worker (proxy, VPN and Xray routes alike).
+/// `donut-proxy-<id>.log`, one per worker (proxy, VPN and Xray routes alike),
+/// and what a browser printed: `<engine>-stderr-<profile id>.log`.
 fn is_worker_log(name: &str) -> bool {
-  name.starts_with("donut-proxy-") && name.ends_with(".log")
+  name.ends_with(".log")
+    && ["donut-proxy-", "camoufox-stderr-", "fury-stderr-"]
+      .iter()
+      .any(|kind| name.starts_with(kind))
+}
+
+/// Where a browser prints: a file per profile. The one of the run before is
+/// kept beside it (`.prev.log`), since a crash is looked into after the
+/// profile was opened again.
+pub(crate) fn browser_stderr_files(engine: &str, profile_id: &str) -> [std::path::PathBuf; 2] {
+  let folder = std::env::temp_dir();
+  ["log", "prev.log"].map(|end| folder.join(format!("{engine}-stderr-{profile_id}.{end}")))
+}
+
+/// Captures what a browser prints. Certificate and proxy failures land there,
+/// which the person otherwise sees only as "Secure Connection Failed".
+pub(crate) fn browser_stderr(engine: &str, profile_id: &str) -> std::process::Stdio {
+  let [path, previous] = browser_stderr_files(engine, profile_id);
+  let _ = std::fs::rename(&path, previous);
+  match std::fs::File::create(&path) {
+    Ok(file) => file.into(),
+    Err(e) => {
+      log::warn!("Browser stderr not kept profile={profile_id} err=\"{e}\"");
+      std::process::Stdio::null()
+    }
+  }
+}
+
+/// The start of macOS's own report of the app's last crash: what stopped it
+/// and the thread it was in. A browser's reports carry the profile's name and
+/// are left out.
+#[cfg(target_os = "macos")]
+fn crash_report() -> Option<String> {
+  const SHOWN_BYTES: usize = 24 * 1024;
+  let folder = dirs::home_dir()?.join("Library/Logs/DiagnosticReports");
+  let newest = std::fs::read_dir(folder)
+    .ok()?
+    .flatten()
+    .filter(|entry| {
+      let name = entry.file_name();
+      let name = name.to_string_lossy();
+      name.starts_with("donut") && name.ends_with(".ips")
+    })
+    .max_by_key(|entry| entry.metadata().and_then(|meta| meta.modified()).ok())?;
+  let raw = std::fs::read(newest.path()).ok()?;
+  let start = String::from_utf8_lossy(&raw[..raw.len().min(SHOWN_BYTES)]).into_owned();
+  Some(format!(
+    "===== {} =====\n{start}\n",
+    newest.file_name().to_string_lossy()
+  ))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn crash_report() -> Option<String> {
+  None
 }
 
 fn facts(
@@ -307,6 +366,22 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_relaunch_keeps_what_the_last_browser_printed() {
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = std::env::temp_dir().join(format!("camoufox-stderr-{id}.log"));
+    let previous = path.with_extension("prev.log");
+    drop(browser_stderr("camoufox", &id));
+    std::fs::write(&path, "Crash Annotation").unwrap();
+    drop(browser_stderr("camoufox", &id));
+    let kept = std::fs::read_to_string(&previous);
+    let current = std::fs::read_to_string(&path);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&previous);
+    assert_eq!(kept.unwrap(), "Crash Annotation");
+    assert_eq!(current.unwrap(), "");
+  }
+
+  #[test]
   fn an_id_gets_the_same_alias_everywhere_and_unknown_ids_stay_for_redaction() {
     let mut aliases = Aliases::default();
     aliases.add_all(
@@ -383,6 +458,7 @@ mod tests {
   #[test]
   fn only_donut_proxy_worker_logs_are_worker_logs() {
     assert!(is_worker_log("donut-proxy-0a1b.log"));
+    assert!(is_worker_log("camoufox-stderr-0a1b.prev.log"));
     assert!(!is_worker_log("donut-proxy-0a1b.txt"));
     assert!(!is_worker_log("other.log"));
     assert!(is_app_log("DonutBrowser.log"));

@@ -585,7 +585,6 @@
     "stopAll": {
       "none": "実行中のプロファイルはありません。"
     },
-    "duplicated": "コピーを作成しました: {{name}}",
     "lockedToast": "「{{name}}」をロックしました"
   },
   "createProfile": {
@@ -1292,6 +1291,15 @@
       "title": "Owl サーバー「{{name}}」の API",
       "description": "メンバー、招待、共有プロファイルを読み取るスクリプト用のキーは「サーバー」タブにあります。",
       "open": "開く"
+    },
+    "localApi": {
+      "label": "スクリプト用ローカル API（Octo Browser 互換）",
+      "description": "このコンピューターのスクリプトは {{address}} でプロファイルを起動、管理します。",
+      "stopped": "このコンピューターのスクリプトはプロファイルを起動、管理できません。",
+      "open": "すべてのプログラム",
+      "token": "トークン必須",
+      "off": "オフ",
+      "tokenHint": "「Authorization: Bearer」または「X-Octo-Api-Token」で送信してください。別の項目を選んで戻すと、新しいトークンになります。"
     }
   },
   "import": {
@@ -1828,11 +1836,15 @@
       "description": "複製されたプロフィールの名前を入力してください",
       "namePlaceholder": "プロフィール名",
       "button": "複製",
-      "copiedNote": "コピーされるもの: 設定とブラウザフォルダ全体(Cookie、保存済みログイン、開いているタブを含む)。新規になるもの: フィンガープリントのノイズシード。コピーされないもの: 同期とパスワードロック。",
       "madeMany": "{{count}} 個のコピーを作成しました",
       "buttonMany": "{{count}} 個クローン",
       "namesHint": "コピーは {{first}}、{{second}}… と名付けられます(使用済みの名前は飛ばされます)",
-      "maxHint": "一度に最大 {{max}} 個まで"
+      "maxHint": "一度に最大 {{max}} 個まで",
+      "kindLabel": "作成する内容",
+      "newDevice": "新しいデバイス",
+      "newDeviceHint": "設定、タグ、拡張機能は同じです。フィンガープリントは独自のものになり、Cookie、ログイン、プロキシはありません。最初の起動前にプロキシを選んでください。",
+      "exactCopy": "完全なコピー",
+      "exactCopyHint": "Cookie、ログイン、開いているタブ、プロキシも含めてすべてコピーします。サイトは同じ人だと判断できるため、2 つのアカウントとして使わないでください。"
     },
     "duplicate": "複製",
     "openDialog": "設定を開く",
@@ -1961,7 +1973,8 @@
     "archiveWithData": "ブラウザーのデータを含む",
     "archiveConfigOnly": "設定のみ",
     "importButton": "読み込む",
-    "imported": "{{name}} として読み込みました"
+    "imported": "{{name}} として読み込みました",
+    "twinNotice": "インポートしたプロファイルは、アーカイブのものと同じデバイスです。元のプロファイルをどこかで使っている場合は、同時に使わないでください。"
   },
   "extensions": {
     "title": "拡張機能",
@@ -2788,6 +2801,7 @@
     "profileRunning": "プロファイルの実行中はこの操作を実行できません",
     "profileEphemeral": "エフェメラル プロファイルにはパスワードを設定できません。終了時にデータが消去されます。",
     "profileMissingSalt": "プロファイルに暗号化ソルトがありません",
+    "profileNotSealed": "このプロファイルのファイルは暗号化されていません。別のデバイスでパスワードを削除した場合は、ここでも削除してください。",
     "profileLocked": "プロファイルはロックされています。先にパスワードを入力してください。",
     "invalidProfileId": "無効なプロファイルIDです",
     "passwordTooShort": "パスワードは {{min}} 文字以上必要です",
@@ -2917,7 +2931,8 @@
       "obfs": "このHysteria2リンクはOwlが対応していない難読化を使用しています。OwlはSalamanderのみに対応しています。",
       "scheme": "対応している共有リンクではありません。vless://、vmess://、trojan://、hysteria2:// または hy2:// で始まる必要があります。",
       "parameter": "リンクにOwlが対応していないオプションが含まれています。",
-      "malformed": "共有リンクが無効です。"
+      "malformed": "共有リンクが無効です。",
+      "unencrypted": "このリンクでは通信が暗号化されません。インターネット上のサーバーに接続する VLESS と Trojan には TLS または REALITY が必要です。TLS または REALITY を使うリンクをプロバイダーに依頼してください。"
     },
     "camoufoxRemoved": "Camoufoxはサポートされなくなりました。Wayfernでこのプロファイルを作り直してください。",
     "noE2ePasswordSet": "エンドツーエンド暗号化のパスワードが設定されていません。暗号化データを同期する前に設定してください。",
@@ -2981,7 +2996,7 @@
     "extensionUrlInvalid": "Chrome ウェブストアまたは Firefox Add-ons のリンク、拡張機能 ID、.crx、.zip、.xpi の直接リンクではありません。",
     "extensionDownloadFailed": "拡張機能をダウンロードできませんでした。リンクと接続を確認してください。",
     "extensionNotAnExtension": "ダウンロードしたものはブラウザー拡張機能ではありません。",
-    "extensionTooLarge": "この拡張機能は大きすぎてインポートできません。",
+    "extensionTooLarge": "この拡張機能は展開すると 512 MB または 20,000 ファイルを超えるため、追加しませんでした。",
     "dataRootSameAsCurrent": "そこはすでにデータディレクトリです。",
     "dataRootDestinationInsideSource": "現在のデータディレクトリの外にあるフォルダーを選んでください。",
     "dataRootBrowserRunning": "データディレクトリを移す前に、動いているブラウザーをすべて閉じてください。",
@@ -3150,6 +3165,7 @@
     "syncCrossOsProfile": "別の OS のプロファイルは設定だけを同期します。",
     "syncEphemeralProfile": "一時プロファイルは同期できません。",
     "syncTombstoneNotCleared": "同期サーバーに接続できなかったため、このプロファイルの同期はオフのままです。",
+    "syncOtherCopyNotKept": "このプロファイルは2台のデバイスで変更されましたが、もう一方のコピーを保存できなかったため、何も置き換えていません。ディスクの空き容量を確認して、もう一度同期してください。",
     "syncNotEnabled": "このプロファイルの同期はオフです。",
     "proxyUpstreamUnreachable": "プロキシに接続できませんでした。",
     "proxyUpstreamTimeout": "プロキシが応答しません。",
@@ -3306,7 +3322,31 @@
     "agentHookBusy": "このルーティンを待つ Webhook 呼び出しが多すぎます。",
     "agentRoutineDisabled": "ルーティンはオフです。",
     "agentActionCap": "1日のアクション上限に達しました。",
-    "localStorageOperationFailed": "操作に失敗しました · {{detail}}"
+    "localStorageOperationFailed": "操作に失敗しました · {{detail}}",
+    "profileSettingsNotWritten": "このプロファイルの設定を書き込めなかったため、ブラウザーを起動しませんでした。ディスクの空き容量を増やしてから、もう一度お試しください。({{detail}})",
+    "exitLocationUnknown": "このプロファイルのプロキシまたは VPN の出口の場所を確認できなかったため、ブラウザーを起動しませんでした。そのまま起動すると、サイトに誤ったタイムゾーンが伝わります。プロキシまたは VPN を確認して、もう一度お試しください。",
+    "engineVersionInvalid": "このプロファイルに保存されているエンジンのバージョンが正しくないため、プロファイルを開きませんでした。",
+    "engineOlderThanProfile": "このプロファイルは前回 {{engine}} {{used}} で使用されましたが、この Owl にあるのは {{offered}} です。古いエンジンはプロファイルを壊すおそれがあるため、開きませんでした。Owl を更新してからもう一度お試しください。",
+    "engineDownloading": "先に {{engine}} {{version}} をダウンロードする必要があります。ダウンロード中です。完了したらプロファイルをもう一度起動してください。",
+    "engineIncomplete": "{{engine}} {{version}} をダウンロードしましたが、Owl に必要なファイルが含まれていないため、インストールしませんでした。Owl を更新してからもう一度お試しください。",
+    "updateSignatureInvalid": "ダウンロードした更新は破損しているか、Owl の開発者の署名がありません。インストールせず、現在のバージョンをそのまま残しました。",
+    "appUpdateNotFound": "この更新は提供されなくなりました。もう一度更新を確認してください。",
+    "localBackupNoSpace": "バックアップに必要な空き容量がディスクにありません。",
+    "profileRepairFailed": "プロファイルを修復できませんでした: {{detail}}",
+    "profileRepairNoCopy": "このプロファイルの設定を含むバックアップはありません。",
+    "profileSaveFailed": "プロファイルを保存できませんでした: {{detail}}",
+    "profileCreateFailed": "プロファイルを作成できませんでした: {{detail}}",
+    "cloudflareStorageFailed": "Cloudflare のデータを読み込みまたは保存できませんでした: {{detail}}",
+    "cloudflareAccountNotFound": "この Cloudflare アカウントはもうありません。",
+    "cloudflareToolsMissing": "このコンピューターに Node.js または Cloudflare スクリプトが見つかりません。",
+    "cloudflareKeyInvalid": "mailhub のキーまたはシークレットが正しくありません。",
+    "cloudflareMailhubUnreachable": "mailhub が応答しません。接続を確認して、もう一度お試しください。",
+    "cloudflareRunning": "アカウントを作成中です。完了するまでお待ちください。",
+    "cloudflareRunFailed": "アカウントを作成できませんでした: {{detail}}",
+    "dnsAllowlistUnreadable": "プロファイルは起動されませんでした。許可されたドメインのリストを読み取れません。DNS 設定を開き、カスタムリストをもう一度保存してください。",
+    "workspaceDeployHostKeyUnknown": "Owl はサーバー {{host}} をまだ知りません。鍵を確認して承認してください: {{fingerprint}}",
+    "workspaceDeployHostKeyChanged": "サーバー {{host}} が以前と違う鍵を示しています: {{fingerprint}}。VPS を再インストールした場合にのみ続行してください。",
+    "profileBulkLocked": "このプロファイルは一括操作から保護されています"
   },
   "rail": {
     "profiles": "プロファイル",
@@ -5525,6 +5565,13 @@
         "server": "サーバー",
         "https": "HTTPS",
         "owner": "所有者"
+      },
+      "hostKey": {
+        "title": "これはあなたのサーバーですか？",
+        "description": "Owl が {{host}} に接続するのは初めてです。この鍵を VPS 事業者が表示する鍵と比べてください。パスワードや SSH 鍵は、確認した後にだけ使われます。",
+        "changedTitle": "サーバーの鍵が変わりました",
+        "changedDescription": "{{host}} は以前、別の鍵を示していました。VPS を再インストールした後なら正常です。そうでない場合は、第三者が通信に割り込んでいる可能性があります。続行しないでください。",
+        "confirm": "はい、続行します"
       }
     },
     "servers": {
@@ -5845,7 +5892,11 @@
     "errorWith": "同期に失敗しました：{{error}}",
     "notifyTitle": "同期に失敗しました",
     "conflictToast": "{{name}} への変更は、別のデバイスの新しいコピーに置き換えられました",
-    "conflictToastUnnamed": "変更は、別のデバイスの新しいコピーに置き換えられました"
+    "conflictToastUnnamed": "変更は、別のデバイスの新しいコピーに置き換えられました",
+    "twoCopiesKeptLocal": "{{name}} は2台のデバイスで変更されました。このコンピューターのコピーを使い続けます。",
+    "twoCopiesKeptRemote": "{{name}} は2台のデバイスで変更されました。サーバーのコピーを使用します。",
+    "otherCopyComputer": "もう一方のコピーは、設定の「{{place}}」に保存されています。",
+    "otherCopyServer": "もう一方のコピーは、このプロファイルの詳細の「{{place}}」に保存されています。"
   },
   "launchNotice": {
     "fingerprintEditsNotApplied": "{{name}} はカスタムのフィンガープリント変更なしで起動します",
@@ -6221,8 +6272,21 @@
     "blank": "空白のタブ",
     "pages": "指定サイト",
     "replace": "置換",
-    "bookmarkHint": "次回の起動時に Owl フォルダーの継承リストが個別リストに変わります。保護されたプロファイルは除外されます。",
+    "bookmarkHint": "変更は次回の起動時に Owl フォルダーに反映されます。これらのブックマークは、プロファイルのグループのブックマークに追加されます。保護されたプロファイルは除外されます。",
     "applied": "{{total}} 件中 {{count}} 件更新",
-    "select": "プロファイルを選択"
+    "select": "プロファイルを選択",
+    "failed": "{{name}} のバックアップを作成できませんでした",
+    "notProtected": "パスワードで保護されていません（設定前に作成）",
+    "twin": "元のプロファイルがまだあります。どちらも同じログインを持つ同じデバイスなので、同時に使わないでください。",
+    "unreadable": "このバックアップは読み込めません。容量を使っているだけです。"
+  },
+  "startupNotice": {
+    "title": "確認が必要です",
+    "crashed": "前回 Owl は正常に終了しませんでした。また起きた場合は、ログをコピーしてチームに送ってください。",
+    "damagedFile": "{{name}} が破損していて読み込めませんでした。破損したファイルは {{path}} に残してあります。",
+    "damagedProfile": "プロファイル {{name}} の設定が破損しているため、一覧に表示されません。ブラウザのデータはこのコンピューターに残っています。",
+    "showFolder": "フォルダーを表示",
+    "repair": "バックアップから設定を復元",
+    "repaired": "{{name}} の設定を復元しました"
   }
 }

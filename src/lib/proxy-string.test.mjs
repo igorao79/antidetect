@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CREDENTIALS_BEFORE_AT_FORMAT,
   CREDENTIALS_FIRST_FORMAT,
+  HOST_BEFORE_AT_FORMAT,
   HOST_FIRST_FORMAT,
   isFirstHopEncrypted,
   isShareLinkEncrypted,
@@ -415,4 +417,37 @@ test("the first-hop answer never disagrees with the canonical type", () => {
   assert.equal(answers.get("http"), false);
   assert.equal(answers.get("https"), false);
   assert.equal(answers.get("__proto__"), false);
+});
+
+test("a line with an @ is read in the format the user picks", () => {
+  const line = "1.2.3.4:8080@user:1234";
+  const hostFirst = resolveAmbiguousProxyLine(line, HOST_BEFORE_AT_FORMAT);
+  assert.deepEqual(
+    [hostFirst.host, hostFirst.port, hostFirst.username, hostFirst.password],
+    ["1.2.3.4", 8080, "user", "1234"],
+  );
+  const loginFirst = resolveAmbiguousProxyLine(
+    line,
+    CREDENTIALS_BEFORE_AT_FORMAT,
+  );
+  assert.deepEqual(
+    [
+      loginFirst.host,
+      loginFirst.port,
+      loginFirst.username,
+      loginFirst.password,
+    ],
+    ["user", 1234, "1.2.3.4", "8080"],
+  );
+});
+
+test("a pasted line takes the format the parser lists first", () => {
+  const picked = pickParsedProxy([
+    {
+      status: "ambiguous",
+      line: "1.2.3.4:8080@user:1234",
+      possible_formats: [HOST_BEFORE_AT_FORMAT, CREDENTIALS_BEFORE_AT_FORMAT],
+    },
+  ]);
+  assert.equal(picked.host, "1.2.3.4");
 });

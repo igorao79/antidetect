@@ -351,7 +351,7 @@ mod tests {
 
   #[test]
   fn plain_vless_without_security_sends_no_tls_settings() {
-    let outbound = outbound_for(&format!("vless://{ID}@a.example.com:8080?type=tcp"));
+    let outbound = outbound_for(&format!("vless://{ID}@a.lan:8080?type=tcp"));
     assert_eq!(outbound["streamSettings"]["security"], "none");
     assert!(outbound["streamSettings"].get("tlsSettings").is_none());
     assert!(outbound["streamSettings"].get("realitySettings").is_none());
@@ -413,7 +413,7 @@ mod tests {
     );
     assert_eq!(xhttp["streamSettings"]["xhttpSettings"]["path"], "/x");
     let upgrade = outbound_for(&format!(
-      "vless://{ID}@a.example.com:80?type=httpupgrade&path=%2Fu&host=h.example.com"
+      "vless://{ID}@a.lan:80?type=httpupgrade&path=%2Fu&host=h.example.com"
     ));
     assert_eq!(
       upgrade["streamSettings"]["httpupgradeSettings"],

@@ -48,6 +48,10 @@ pub struct ProxyConfig {
   /// existed record, as they always did.
   #[serde(default = "default_record_domains")]
   pub record_domains: bool,
+  /// Where the browser was told it is, so a session can still be brought back
+  /// after a restart of the app (see `proxy_reconnect`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub launch_exit: Option<crate::proxy_reconnect::LaunchExit>,
 }
 
 fn default_record_domains() -> bool {
@@ -72,6 +76,7 @@ impl ProxyConfig {
       browser_pid: None,
       browser_pid_start_time: None,
       record_domains: true,
+      launch_exit: None,
     }
   }
 
@@ -168,12 +173,31 @@ pub fn url_host(host: &str) -> std::borrow::Cow<'_, str> {
 /// every probe through such a proxy would die as "Invalid proxy". reqwest's
 /// `https://` proxy scheme means exactly what `httpstls` means here (TLS to the
 /// proxy, then CONNECT), so the two agree on the wire; only the spelling
-/// differs. Every other scheme is passed through untouched.
+/// differs.
+///
+/// A proxy saved as `https` is one its provider calls so: the browser's
+/// connections reach it in plaintext, so it becomes `http` here, or a check
+/// would speak TLS to a proxy that a launch does not. Every other scheme is
+/// passed through untouched.
+///
+/// Takes a stored address only: given its own answer for `httpstls`, it would
+/// take the TLS away.
 pub fn reqwest_upstream_url(url: &str) -> String {
-  match url.strip_prefix("httpstls://") {
-    Some(rest) => format!("https://{rest}"),
-    None => url.to_string(),
+  if let Some(rest) = url.strip_prefix("httpstls://") {
+    return format!("https://{rest}");
   }
+  plaintext_https(url).unwrap_or_else(|| url.to_string())
+}
+
+/// An `https://` address as `http://` with the port it stands for.
+fn plaintext_https(url: &str) -> Option<String> {
+  let mut address = url::Url::parse(url)
+    .ok()
+    .filter(|address| address.scheme() == "https")?;
+  let port = address.port_or_known_default();
+  address.set_scheme("http").ok()?;
+  address.set_port(port).ok()?;
+  Some(address.as_str().trim_end_matches('/').to_string())
 }
 
 /// Whether `reqwest` can actually route a request through this upstream URL.
@@ -207,7 +231,7 @@ pub fn save_proxy_config(config: &ProxyConfig) -> Result<(), Box<dyn std::error:
 
   let file_path = storage_dir.join(format!("{}.json", config.id));
   let content = serde_json::to_string_pretty(config)?;
-  crate::app_dirs::write_owner_only(&file_path, content.as_bytes())?;
+  crate::app_dirs::write_owner_only_cache(&file_path, content.as_bytes())?;
 
   Ok(())
 }
@@ -272,7 +296,7 @@ pub fn update_proxy_config(config: &ProxyConfig) -> bool {
   let Ok(content) = serde_json::to_string_pretty(config) else {
     return false;
   };
-  crate::app_dirs::write_owner_only(&file_path, content.as_bytes()).is_ok()
+  crate::app_dirs::write_owner_only_cache(&file_path, content.as_bytes()).is_ok()
 }
 
 pub fn generate_proxy_id() -> String {
@@ -353,6 +377,54 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
     .process(pid)
     .filter(|process| !process_has_exited(process))
     .map(sysinfo::Process::start_time)
+}
+
+/// The command line of a live process, read for that PID alone. `None` once it
+/// has exited, or when it may not be read.
+pub fn process_command_line(pid: u32) -> Option<Vec<String>> {
+  use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, UpdateKind};
+  let pid = sysinfo::Pid::from_u32(pid);
+  let mut system = process_table(RefreshKind::nothing());
+  system.refresh_processes_specifics(
+    ProcessesToUpdate::Some(&[pid]),
+    true,
+    ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+  );
+  system
+    .process(pid)
+    .filter(|process| !process_has_exited(process))
+    .map(|process| {
+      process
+        .cmd()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+    })
+}
+
+/// Whether `pid` is the proxy worker that serves the record `id`. A record
+/// outlives a restart of the computer, and its PID may belong to any other
+/// program by then; the worker names its record on its command line, so
+/// records written by earlier versions can be told apart too.
+pub fn is_proxy_worker(pid: u32, id: &str) -> bool {
+  process_command_line(pid).is_some_and(|args| {
+    args.iter().any(|arg| arg == "proxy-worker") && args.iter().any(|a| a == id)
+  })
+}
+
+/// Wait until `pid` has exited, for at most `limit`. Returns whether it has.
+pub async fn wait_for_exit(pid: u32, limit: std::time::Duration) -> bool {
+  const STEP: std::time::Duration = std::time::Duration::from_millis(20);
+  let deadline = tokio::time::Instant::now() + limit;
+  loop {
+    if !is_process_running(pid) {
+      return true;
+    }
+    if tokio::time::Instant::now() >= deadline {
+      return false;
+    }
+    tokio::time::sleep(STEP).await;
+  }
 }
 
 /// Whether a process from an existing `System` snapshot is genuinely alive.
@@ -706,17 +778,29 @@ mod tests {
     );
 
     // Everything else is reqwest-native and must pass through byte-for-byte.
-    // `https` in particular: rewriting it would be a no-op today but pinning it
-    // here says the plaintext type is deliberately left alone.
     for untouched in [
       "http://proxy.example:8080",
-      "https://proxy.example:8080",
       "socks5://proxy.example:1080",
       "socks5h://proxy.example:1080",
       "ss://proxy.example:8388",
       "DIRECT",
     ] {
       assert_eq!(reqwest_upstream_url(untouched), untouched);
+    }
+  }
+
+  #[test]
+  fn a_proxy_called_https_is_asked_in_plaintext_like_a_launch_does() {
+    for (stored, asked) in [
+      ("https://proxy.example:8080", "http://proxy.example:8080"),
+      (
+        "https://user:p%40ss@proxy.example:443",
+        "http://user:p%40ss@proxy.example:443",
+      ),
+      ("https://proxy.example", "http://proxy.example:443"),
+      ("https://[2001:db8::8]:3128", "http://[2001:db8::8]:3128"),
+    ] {
+      assert_eq!(reqwest_upstream_url(stored), asked);
     }
   }
 

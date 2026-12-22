@@ -156,7 +156,7 @@ const PROTOCOL_VERSION: &str = "2025-11-25";
 /// What an agent must tell the person after `send_feedback`.
 const ANONYMOUS_FEEDBACK_NOTE: &str = "Tell the person: this feedback was sent anonymously, so the Donut team cannot reply to it. For an answer, they can send feedback from the More menu in Donut.";
 
-const INITIALIZE_INSTRUCTIONS: &str = "Donut Browser MCP server. Use tools/list to discover the browser tools. A person watches your work in Donut: call get_human_updates when you start and between steps, report_progress during longer jobs, ask_human when you are unsure, and request_human_help when a page needs a person. When a Donut tool fails in a way you cannot explain, or you need something it cannot do, tell the Donut team with send_feedback. A call refused with AGENT_PAUSED or PROFILE_HELD_BY_HUMAN means the person is in control; do not retry it until get_human_updates shows the pause or hold is gone.";
+const INITIALIZE_INSTRUCTIONS: &str = "Owl MCP server. Use tools/list to discover the browser tools. A person watches your work in Owl: call get_human_updates when you start and between steps, report_progress during longer jobs, ask_human when you are unsure, and request_human_help when a page needs a person. When an Owl tool fails in a way you cannot explain, or you need something it cannot do, tell the Donut team with send_feedback. A call refused with AGENT_PAUSED or PROFILE_HELD_BY_HUMAN means the person is in control; do not retry it until get_human_updates shows the pause or hold is gone.";
 
 const PLAN_WITHOUT_AUTOMATION: &str = " This account's plan does not include browser automation: tools that launch, drive or read a browser are refused with PLAN_REQUIRED. Managing profiles, groups, proxies, VPNs and extensions works.";
 
@@ -184,7 +184,7 @@ fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
   }
 }
 const SERVER_NAME: &str = "donut-browser";
-const SERVER_TITLE: &str = "Donut Browser";
+const SERVER_TITLE: &str = "Owl";
 const SERVER_WEBSITE: &str = "https://donutbrowser.com";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -470,7 +470,7 @@ fn command_error(method: &str, error: CdpError) -> McpError {
   }
   McpError {
     code: -32000,
-    message: "This profile's browser is too old for this tool. Ask the person to update the browser in Donut Browser and restart the profile, then try again.".to_string(),
+    message: "This profile's browser is too old for this tool. Ask the person to update the browser in Owl and restart the profile, then try again.".to_string(),
     data: Some(serde_json::json!({ "code": "BROWSER_UPDATE_REQUIRED", "method": method })),
   }
 }
@@ -928,6 +928,8 @@ fn redact_proxy_secrets(proxy: &mut serde_json::Value) {
     }
   }
   if let Some(map) = proxy.as_object_mut() {
+    // A field of a newer version (`unknown_fields`) may be a secret as well.
+    map.retain(|field, _| crate::proxy_manager::StoredProxy::knows_field(field));
     for field in ["dynamic_proxy_url", "rotation_url"] {
       if map.get(field).is_some_and(|v| !v.is_null()) {
         map.insert(field.to_string(), serde_json::Value::from(REDACTED));
@@ -955,6 +957,30 @@ pub(crate) fn is_navigable_url(url: &str) -> bool {
   }
   let lowered = trimmed.to_ascii_lowercase();
   lowered.starts_with("http://") || lowered.starts_with("https://")
+}
+
+/// The profiles a tool that names several may touch: those locked against bulk
+/// actions stay out of it.
+fn split_bulk_locked(
+  profile_ids: &[String],
+) -> Result<crate::profile::bulk_lock::BulkSplit, McpError> {
+  crate::profile::bulk_lock::split_stored(profile_ids).map_err(|e| McpError {
+    code: -32000,
+    message: format!("Failed to list profiles: {e}"),
+    data: None,
+  })
+}
+
+/// What a batch tool's answer adds about the profiles it left alone.
+fn skipped_note(profiles: &crate::profile::bulk_lock::BulkSplit) -> String {
+  match profiles.skipped.as_slice() {
+    [] => String::new(),
+    skipped => format!(
+      "; {} skipped, locked against bulk actions: {}",
+      skipped.len(),
+      skipped.join(", ")
+    ),
+  }
 }
 
 fn validate_navigable_url(url: &str) -> Result<(), McpError> {
@@ -7314,7 +7340,7 @@ impl McpServer {
       },
       McpTool {
         name: "get_diagnostics".to_string(),
-        description: "Read what a bug report would attach, to find out why Donut Browser misbehaves: facts about this install (version, OS, install kind, sync, installed Wayfern versions, running browsers and proxy workers, one line per profile) and the newest app and proxy worker log lines. Profiles, proxies, VPNs and groups appear as aliases such as profile-3, the same in the facts and the logs; names, emails, account details, IP addresses, web addresses and secrets are removed. Use it when the person reports a problem: follow the triage playbook at https://raw.githubusercontent.com/donutbrowser/donutbrowser/main/docs/TRIAGE.md, then report with send_feedback (include_logs: true). Returns {diagnostics}.".to_string(),
+        description: "Read what a bug report would attach, to find out why Owl misbehaves: facts about this install (version, OS, install kind, sync, installed Wayfern versions, running browsers and proxy workers, one line per profile) and the newest app and proxy worker log lines. Profiles, proxies, VPNs and groups appear as aliases such as profile-3, the same in the facts and the logs; names, emails, account details, IP addresses, web addresses and secrets are removed. Use it when the person reports a problem: follow the triage playbook at https://raw.githubusercontent.com/donutbrowser/donutbrowser/main/docs/TRIAGE.md, then report with send_feedback (include_logs: true). Returns {diagnostics}.".to_string(),
         input_schema: serde_json::json!({
           "type": "object",
           "properties": {
@@ -7726,8 +7752,9 @@ impl McpServer {
             data: None,
           })?
           .unwrap_or_default();
+        let profiles = split_bulk_locked(&profile_ids)?;
         let changed = ProfileManager::instance()
-          .apply_patch(&profile_ids, patch)
+          .apply_patch(&profiles.allowed, patch)
           .map_err(|e| McpError {
             code: -32000,
             message: format!("Bulk edit failed: {e}"),
@@ -7736,7 +7763,11 @@ impl McpServer {
         Ok(serde_json::json!({
           "content": [{
             "type": "text",
-            "text": format!("{changed} of {} profiles changed", profile_ids.len())
+            "text": format!(
+              "{changed} of {} profiles changed{}",
+              profile_ids.len(),
+              skipped_note(&profiles)
+            )
           }]
         }))
       }
@@ -8512,9 +8543,17 @@ impl McpServer {
         .clone()
     };
 
+    let locked = crate::profile::bulk_lock::split(&profiles, &profile_ids).skipped;
     let mut launched = 0usize;
     let mut lines: Vec<String> = Vec::with_capacity(profile_ids.len());
     for profile_id in &profile_ids {
+      if locked.contains(profile_id) {
+        lines.push(format!(
+          "{profile_id}: {}",
+          crate::profile::bulk_lock::SKIPPED
+        ));
+        continue;
+      }
       let Some(profile) = profiles.iter().find(|p| p.id.to_string() == *profile_id) else {
         lines.push(format!("{profile_id}: not found"));
         continue;
@@ -8598,9 +8637,17 @@ impl McpServer {
         .clone()
     };
 
+    let locked = crate::profile::bulk_lock::split(&profiles, &profile_ids).skipped;
     let mut stopped = 0usize;
     let mut lines: Vec<String> = Vec::with_capacity(profile_ids.len());
     for profile_id in &profile_ids {
+      if locked.contains(profile_id) {
+        lines.push(format!(
+          "{profile_id}: {}",
+          crate::profile::bulk_lock::SKIPPED
+        ));
+        continue;
+      }
       let Some(profile) = profiles.iter().find(|p| p.id.to_string() == *profile_id) else {
         lines.push(format!("{profile_id}: not found"));
         continue;
@@ -9592,8 +9639,9 @@ impl McpServer {
         .clone()
     };
 
+    let profiles = split_bulk_locked(&profile_ids)?;
     ProfileManager::instance()
-      .assign_profiles_to_group(&app_handle, profile_ids.clone(), group_id.clone())
+      .assign_profiles_to_group(&app_handle, profiles.allowed.clone(), group_id.clone())
       .map_err(|e| McpError {
         code: -32000,
         message: format!("Failed to assign profiles to group: {e}"),
@@ -9604,7 +9652,12 @@ impl McpServer {
     Ok(serde_json::json!({
       "content": [{
         "type": "text",
-        "text": format!("{} profile(s) assigned to group '{}'", profile_ids.len(), group_name)
+        "text": format!(
+          "{} profile(s) assigned to group '{}'{}",
+          profiles.allowed.len(),
+          group_name,
+          skipped_note(&profiles)
+        )
       }]
     }))
   }
@@ -10100,35 +10153,28 @@ impl McpServer {
           data: None,
         })?,
       "txt" => {
-        use crate::proxy_manager::{ProxyManager, ProxyParseResult};
-
-        let parse_results = ProxyManager::parse_txt_proxies(content);
-        let parsed: Vec<_> = parse_results
-          .into_iter()
-          .filter_map(|r| {
-            if let ProxyParseResult::Parsed(p) = r {
-              Some(p)
-            } else {
-              None
-            }
-          })
-          .collect();
-
+        let (parsed, problems) = crate::proxy_text::usable(content);
         if parsed.is_empty() {
+          let detail = problems.first().map(|p| format!(". {p}"));
           return Err(McpError {
             code: -32000,
-            message: "No valid proxies found in content".to_string(),
+            message: format!(
+              "No valid proxies found in content{}",
+              detail.unwrap_or_default()
+            ),
             data: None,
           });
         }
 
-        PROXY_MANAGER
+        let mut result = PROXY_MANAGER
           .import_proxies_from_parsed(&app_handle, parsed, name_prefix)
           .map_err(|e| McpError {
             code: -32000,
             message: format!("Failed to import proxies: {e}"),
             data: None,
-          })?
+          })?;
+        result.errors.extend(problems);
+        result
       }
       _ => {
         return Err(McpError {
@@ -10143,10 +10189,16 @@ impl McpServer {
       "content": [{
         "type": "text",
         "text": format!(
-          "Import complete: {} imported, {} skipped, {} errors",
+          "Import complete: {} imported, {} skipped, {} errors{}",
           result.imported_count,
           result.skipped_count,
-          result.errors.len()
+          result.errors.len(),
+          result
+            .errors
+            .iter()
+            .take(20)
+            .map(|error| format!("\n{error}"))
+            .collect::<String>()
         )
       }]
     }))
@@ -10286,20 +10338,6 @@ impl McpServer {
           message: format!("Failed to import cookies: {e}"),
           data: None,
         })?;
-
-    if let Some(scheduler) = crate::sync::get_global_scheduler() {
-      let profile_manager = crate::profile::manager::ProfileManager::instance();
-      if let Ok(profiles) = profile_manager.list_profiles() {
-        if let Some(profile) = profiles.iter().find(|p| p.id.to_string() == profile_id) {
-          if profile.is_sync_enabled() {
-            let pid = profile_id.to_string();
-            tauri::async_runtime::spawn(async move {
-              scheduler.queue_profile_sync(pid).await;
-            });
-          }
-        }
-      }
-    }
 
     Ok(serde_json::json!({
       "content": [{
@@ -15543,7 +15581,8 @@ mod tests {
       },
       "geo_country": "DE",
       "dynamic_proxy_url": "https://lists.example/rotate?key=SECRET",
-      "rotation_url": "https://provider.example/change-ip?token=ROTATE"
+      "rotation_url": "https://provider.example/change-ip?token=ROTATE",
+      "of_a_newer_owl": "NEWKEY"
     });
     redact_proxy_secrets(&mut proxy);
 
@@ -15561,6 +15600,10 @@ mod tests {
     let text = proxy.to_string();
     assert!(!text.contains("hunter2") && !text.contains("SECRET") && !text.contains("vless://"));
     assert!(!text.contains("ROTATE"));
+    assert!(
+      !text.contains("NEWKEY"),
+      "a field this version cannot judge"
+    );
 
     // A proxy with no secrets is left exactly as it was: no field is invented
     // just to say it was redacted.

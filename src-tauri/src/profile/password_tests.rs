@@ -38,6 +38,8 @@ fn parse_err_code(err: &str) -> Option<&'static str> {
     "INVALID_PROFILE_ID" => "INVALID_PROFILE_ID",
     "PASSWORD_TOO_SHORT" => "PASSWORD_TOO_SHORT",
     "INTERNAL_ERROR" => "INTERNAL_ERROR",
+    "PROFILE_NOT_SEALED" => "PROFILE_NOT_SEALED",
+    "PROFILE_STILL_SYNCING" => "PROFILE_STILL_SYNCING",
     _ => return None,
   })
 }
@@ -116,8 +118,12 @@ fn browser_writes(path: &Path, contents: impl AsRef<[u8]>) {
 /// What the sealed copy decrypts to, by relpath.
 fn sealed_files(profile: &BrowserProfile, store: &Path) -> HashMap<String, Vec<u8>> {
   let key = derive_profile_key(PASSWORD, profile.encryption_salt.as_deref().unwrap()).unwrap();
+  opened_with(&key, store)
+}
+
+fn opened_with(key: &[u8; 32], store: &Path) -> HashMap<String, Vec<u8>> {
   let out = TempDir::new().unwrap();
-  let decrypted = crate::profile::encryption::decrypt_profile_dir(&key, store, out.path()).unwrap();
+  let decrypted = crate::profile::encryption::decrypt_profile_dir(key, store, out.path()).unwrap();
   assert_eq!(decrypted.unreadable, 0, "the sealed copy has damaged files");
   decrypted
     .baseline
@@ -320,6 +326,141 @@ fn integration_keep_decrypted_keeps_ephemeral_but_still_re_encrypts() {
   assert_eq!(path, "Default/Cookies");
   assert_eq!(content, b"new-bytes");
 
+  fresh_test_state(&profile.id);
+}
+
+#[test]
+#[serial_test::serial]
+fn every_password_change_is_an_edit_other_devices_receive() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (set, _) = protected_profile("edits");
+  let id = set.id.to_string();
+  assert!(set.updated_at.is_some());
+
+  rt.block_on(change_profile_password(
+    id.clone(),
+    PASSWORD.into(),
+    "newpassword!".into(),
+  ))
+  .unwrap();
+  let changed = load_profile(&set.id).unwrap();
+  assert!(changed.updated_at > set.updated_at);
+
+  rt.block_on(remove_profile_password(id, "newpassword!".into()))
+    .unwrap();
+  assert!(load_profile(&set.id).unwrap().updated_at > changed.updated_at);
+  fresh_test_state(&set.id);
+}
+
+/// What a password change on another device leaves here once it is synced.
+fn change_password_elsewhere(profile: &BrowserProfile, store: &Path, password: &str) {
+  let key = get_cached_key(&profile.id).unwrap();
+  let salt = fresh_salt();
+  let new_key = derive_profile_key(password, &salt).unwrap();
+  rekey_profile_dir(&key, &new_key, store)
+    .unwrap()
+    .finish(store)
+    .unwrap();
+  ProfileManager::instance()
+    .update_stored(&profile.id, |stored| {
+      stored.encryption_salt = Some(salt);
+      true
+    })
+    .unwrap();
+}
+
+#[test]
+#[serial_test::serial]
+fn a_password_changed_on_another_device_keeps_the_files_of_a_copy_kept_here() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (profile, store) = protected_profile("changed-elsewhere");
+  let id = profile.id.to_string();
+  prepare_for_launch(&profile).unwrap();
+  complete_after_quit_blocking(&profile, true).unwrap();
+
+  change_password_elsewhere(&profile, &store, "newpassword!");
+  rt.block_on(lock_profile(id.clone())).unwrap();
+  assert!(!has_cached_key(&profile.id));
+
+  rt.block_on(unlock_profile(id, "newpassword!".into()))
+    .unwrap();
+  assert_eq!(
+    opened_with(&get_cached_key(&profile.id).unwrap(), &store)["Default/Cookies"],
+    b"sqlite-data"
+  );
+  fresh_test_state(&profile.id);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_copy_with_changes_waits_for_the_password_set_on_another_device() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (profile, store) = protected_profile("changed-with-changes");
+  let copy = prepare_for_launch(&profile).unwrap();
+  browser_writes(&copy.join("Default/Cookies"), b"logged-in");
+
+  change_password_elsewhere(&profile, &store, "newpassword!");
+  let refused = prepare_for_launch(&profile).unwrap_err();
+  assert_eq!(parse_err_code(&refused), Some("PROFILE_LOCKED"));
+  assert_eq!(complete_after_quit_blocking(&profile, false), None);
+
+  rt.block_on(unlock_profile(
+    profile.id.to_string(),
+    "newpassword!".into(),
+  ))
+  .unwrap();
+  prepare_for_launch(&profile).unwrap();
+  let sealed = opened_with(&get_cached_key(&profile.id).unwrap(), &store);
+  assert_eq!(sealed["Default/Cookies"], b"logged-in");
+  assert_eq!(sealed["Local State"], b"local-state");
+  fresh_test_state(&profile.id);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_password_is_not_set_over_files_sealed_on_another_device() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (profile, store) = protected_profile("sealed-first");
+  store_salt(&profile.id, None).unwrap();
+
+  let refused = rt
+    .block_on(set_profile_password(
+      profile.id.to_string(),
+      PASSWORD.into(),
+    ))
+    .unwrap_err();
+  assert_eq!(parse_err_code(&refused), Some("PROFILE_STILL_SYNCING"));
+  assert_eq!(contents(&store), Contents::Sealed);
+  fresh_test_state(&profile.id);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_password_removed_on_another_device_can_be_removed_here() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (profile, store) = protected_profile("elsewhere");
+  let id = profile.id.to_string();
+  std::fs::remove_dir_all(&store).unwrap();
+  populate_plaintext_dir(&store);
+
+  let refused = rt
+    .block_on(unlock_profile(id.clone(), PASSWORD.into()))
+    .unwrap_err();
+  assert_eq!(parse_err_code(&refused), Some("PROFILE_NOT_SEALED"));
+  rt.block_on(remove_profile_password(id, PASSWORD.into()))
+    .unwrap();
+
+  let after = load_profile(&profile.id).unwrap();
+  assert!(!after.password_protected && after.encryption_salt.is_none());
+  assert_eq!(
+    std::fs::read(store.join("Default/Cookies")).unwrap(),
+    b"sqlite-data"
+  );
   fresh_test_state(&profile.id);
 }
 

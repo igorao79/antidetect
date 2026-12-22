@@ -429,6 +429,22 @@ pub struct ManifestDiff {
   pub files_to_delete_remote: Vec<String>,
 }
 
+/// Whether a pull brought down everything the remote copy holds, given what
+/// is still different afterwards (`left`) and the files whose stored bytes
+/// differ from the manifest (`differing`).
+///
+/// Files the pull sends up (the ones the remote's writer never syncs) are not
+/// part of it: the remote manifest lists them only once a later sync uploads
+/// it. A file whose stored bytes differ from the manifest came down as stored,
+/// and reading it again brings the same bytes.
+pub fn pull_is_complete(left: &ManifestDiff, differing: &[String]) -> bool {
+  left.files_to_delete_local.is_empty()
+    && left
+      .files_to_download
+      .iter()
+      .all(|file| differing.contains(&file.path))
+}
+
 impl ManifestDiff {
   pub fn is_empty(&self) -> bool {
     self.files_to_upload.is_empty()
@@ -442,7 +458,10 @@ impl ManifestDiff {
 /// Which side a sync should believe when both have moved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DiffBias {
-  /// Newest `updated_at` wins. What an ordinary background sync uses.
+  /// Newest `updated_at` wins, for a copy with no record of its last sync.
+  /// A file only the remote copy has comes down instead of being deleted
+  /// there: without a record, a copy that never came down whole looks the same
+  /// as one whose files were deleted.
   #[default]
   Auto,
   /// Remote wins regardless of timestamps.
@@ -480,6 +499,7 @@ impl Changed {
   /// The direction this change calls for; `Auto` when timestamps decide.
   /// Both changed keeps the local copy: a download would replace files this
   /// device changed with a copy that does not have those changes.
+  #[cfg(test)]
   pub fn bias(self) -> DiffBias {
     match self {
       Changed::Local | Changed::Both => DiffBias::PreferLocal,
@@ -492,6 +512,27 @@ impl Changed {
 /// A digest of a manifest's files by path and content. Times are left out:
 /// a copy with the same content is the same copy.
 pub fn files_digest(manifest: &SyncManifest) -> String {
+  use sha2::Digest;
+  hex(files_hasher(manifest).finalize())
+}
+
+/// One published copy: its files and the times in its manifest. The same files
+/// published again, as a restore point or an undone change does, are another
+/// one.
+fn published_id(manifest: &SyncManifest) -> String {
+  use sha2::Digest;
+  let mut hasher = files_hasher(manifest);
+  hasher.update(manifest.updated_at.as_bytes());
+  hasher.update(*b"\n");
+  hasher.update(manifest.generated_at.as_bytes());
+  hex(hasher.finalize())
+}
+
+fn hex(digest: impl AsRef<[u8]>) -> String {
+  digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn files_hasher(manifest: &SyncManifest) -> sha2::Sha256 {
   use sha2::Digest;
   let mut files: Vec<(&str, &str)> = manifest
     .files
@@ -507,23 +548,64 @@ pub fn files_digest(manifest: &SyncManifest) -> String {
     hasher.update(*b"\n");
   }
   hasher
-    .finalize()
-    .iter()
-    .map(|b| format!("{b:02x}"))
-    .collect()
 }
 
 fn synced_path(profile_dir: &Path) -> std::path::PathBuf {
   profile_dir.join(".donut-sync").join("synced")
 }
 
-/// Notes the copy both sides hold after a successful sync.
-pub fn save_synced(profile_dir: &Path, manifest: &SyncManifest) -> std::io::Result<()> {
+/// How many published copies a profile remembers.
+const SEEN_COPIES: usize = 500;
+
+fn seen_path(profile_dir: &Path) -> std::path::PathBuf {
+  profile_dir.join(".donut-sync").join("seen")
+}
+
+/// Adds the server's copy to those this device has been level with.
+fn note_seen(profile_dir: &Path, remote: &SyncManifest) -> std::io::Result<()> {
+  let path = seen_path(profile_dir);
+  let id = published_id(remote);
+  let noted = fs::read_to_string(&path).unwrap_or_default();
+  let mut seen: Vec<&str> = noted.lines().filter(|line| *line != id).collect();
+  seen.push(&id);
+  let text = seen[seen.len().saturating_sub(SEEN_COPIES)..].join("\n");
+  if text == noted {
+    return Ok(());
+  }
+  let part = path.with_extension("seen-part");
+  fs::write(&part, text)?;
+  fs::rename(part, path)
+}
+
+/// Whether the server holds a copy this device already went past. Nobody
+/// publishes one of those again: the server's data was put back from a backup.
+fn server_went_back(profile_dir: &Path, remote: &SyncManifest) -> bool {
+  let id = published_id(remote);
+  fs::read_to_string(seen_path(profile_dir)).is_ok_and(|seen| seen.lines().any(|line| line == id))
+}
+
+/// Notes the copy each side holds after a successful sync. They are the same
+/// one, except after a pull of files the server holds in another state than
+/// its manifest says: then the second line is the server's.
+pub fn save_synced(
+  profile_dir: &Path,
+  local: &SyncManifest,
+  remote_manifest: &SyncManifest,
+) -> std::io::Result<()> {
   let path = synced_path(profile_dir);
   if let Some(parent) = path.parent() {
     fs::create_dir_all(parent)?;
   }
-  fs::write(path, files_digest(manifest))
+  let (local, remote) = (files_digest(local), files_digest(remote_manifest));
+  let text = if local == remote {
+    local
+  } else {
+    format!("{local}\n{remote}")
+  };
+  let part = path.with_extension("part");
+  fs::write(&part, text)?;
+  fs::rename(part, path)?;
+  note_seen(profile_dir, remote_manifest)
 }
 
 pub fn changed_since_sync(
@@ -531,21 +613,56 @@ pub fn changed_since_sync(
   local: &SyncManifest,
   remote: &SyncManifest,
 ) -> Changed {
-  let Some(synced) = fs::read_to_string(synced_path(profile_dir))
-    .ok()
-    .map(|s| s.trim().to_string())
-    .filter(|s| !s.is_empty())
-  else {
+  let noted = fs::read_to_string(synced_path(profile_dir)).unwrap_or_default();
+  let mut sides = noted.split_whitespace();
+  let Some(synced_local) = sides.next() else {
     return Changed::Unknown;
   };
+  let synced_remote = sides.next().unwrap_or(synced_local);
   match (
-    files_digest(local) != synced,
-    files_digest(remote) != synced,
+    files_digest(local) != synced_local,
+    files_digest(remote) != synced_remote,
   ) {
     (false, false) => Changed::Neither,
     (true, false) => Changed::Local,
+    (_, true) if server_went_back(profile_dir, remote) => {
+      log::warn!("The server holds an earlier copy again, this device's is kept");
+      Changed::Local
+    }
     (false, true) => Changed::Remote,
     (true, true) => Changed::Both,
+  }
+}
+
+/// Sealed and readable files never share a folder, and timestamps would merge
+/// a copy that has no record of its last sync with the server's. When a
+/// password was set or removed on one side only, the newer side is taken whole.
+pub fn without_mixing(changed: Changed, local: &SyncManifest, remote: &SyncManifest) -> Changed {
+  if changed != Changed::Unknown
+    || local.files.is_empty()
+    || remote.files.is_empty()
+    || is_password_sealed(local) == is_password_sealed(remote)
+  {
+    return changed;
+  }
+  if local.updated_at_datetime() > remote.updated_at_datetime() {
+    Changed::Both
+  } else {
+    Changed::Remote
+  }
+}
+
+/// Leaves out of a remote manifest what this app never syncs: a file such as
+/// the profile's own metadata or its sync records must not come down over this
+/// device's.
+pub fn drop_excluded(manifest: &mut SyncManifest) {
+  let patterns: Vec<String> = DEFAULT_EXCLUDE_PATTERNS
+    .iter()
+    .map(|p| p.to_string())
+    .collect();
+  match build_exclude_globset(&patterns) {
+    Ok(excluded) => manifest.files.retain(|f| !excluded.is_match(&f.path)),
+    Err(e) => log::warn!("Exclude patterns unreadable err=\"{e}\""),
   }
 }
 
@@ -571,7 +688,7 @@ pub fn differing_key_files(a: &SyncManifest, b: &SyncManifest) -> String {
   }
 }
 
-/// The files that hold a Wayfern profile's cookies and the key that opens
+/// The files that hold a profile's cookies and logins and the key that opens
 /// them, by manifest path. A sync that moves one without the other logs the
 /// person out of every site, so the result line names what happened to each.
 const KEY_FILES: &[(&str, &str)] = &[
@@ -579,13 +696,62 @@ const KEY_FILES: &[(&str, &str)] = &[
   ("profile/Local State", "Local State"),
   ("profile/Default/Network/Cookies", "Cookies"),
   ("profile/Default/Cookies", "Cookies"),
+  ("profile/key4.db", "key4.db"),
+  ("profile/logins.db", "logins"),
+  ("profile/logins.json", "logins"),
+  ("profile/cookies.sqlite", "cookies.sqlite"),
 ];
 
 /// Key material a sync never deletes locally: without it every encrypted
 /// cookie and password in the profile is lost, and a remote copy that lacks it
 /// cannot replace it.
 pub fn is_key_material(path: &str) -> bool {
-  matches!(path, "profile/os_crypt_key" | "profile/Local State")
+  matches!(
+    path,
+    "profile/os_crypt_key" | "profile/Local State" | "profile/key4.db"
+  )
+}
+
+/// Whether the files of `manifest` are sealed with the profile's password.
+fn is_password_sealed(manifest: &SyncManifest) -> bool {
+  let marker = crate::profile::encryption::VERIFY_FILE_NAME;
+  manifest
+    .files
+    .iter()
+    .any(|file| file.path.strip_prefix("profile/") == Some(marker))
+}
+
+/// Whether a pull replaces readable files with sealed ones: a password was set
+/// on another device. What it leaves of the readable files would lie open
+/// beside the sealed ones, keys and caches included.
+pub fn pull_seals(local: &SyncManifest, remote: &SyncManifest, diff: &ManifestDiff) -> bool {
+  !is_password_sealed(local) && is_password_sealed(remote) && !diff.files_to_download.is_empty()
+}
+
+/// Every file of the browser's folder that `manifest` does not list, those a
+/// sync passes over among them.
+pub fn files_outside(profile_dir: &Path, manifest: &SyncManifest) -> std::io::Result<Vec<String>> {
+  let listed: std::collections::HashSet<&str> =
+    manifest.files.iter().map(|f| f.path.as_str()).collect();
+  let mut outside = Vec::new();
+  let mut folders = vec!["profile".to_string()];
+  while let Some(folder) = folders.pop() {
+    let entries = match fs::read_dir(profile_dir.join(&folder)) {
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+      entries => entries?,
+    };
+    for entry in entries {
+      let entry = entry?;
+      let path = format!("{folder}/{}", entry.file_name().to_string_lossy());
+      // A link is a file here, whatever it leads to.
+      if entry.file_type()?.is_dir() {
+        folders.push(path);
+      } else if !listed.contains(path.as_str()) {
+        outside.push(path);
+      }
+    }
+  }
+  Ok(outside)
 }
 
 /// `os_crypt_key:downloaded,Cookies:replaced`: what `diff` does to the
@@ -623,6 +789,17 @@ pub fn key_file_changes(diff: &ManifestDiff, local: &SyncManifest, keeps_keys: b
 
 pub fn compute_diff(local: &SyncManifest, remote: Option<&SyncManifest>) -> ManifestDiff {
   compute_diff_with_bias(local, remote, DiffBias::Auto)
+}
+
+/// The paths `manifest`'s writer left out of it. A path it excluded is
+/// missing from it because that app never syncs it, not because it was
+/// deleted, so a diff never deletes such a path on the other side. A pattern
+/// that does not compile excludes nothing.
+fn excluded_by(manifest: &SyncManifest) -> GlobSet {
+  build_exclude_globset(&manifest.exclude_globs).unwrap_or_else(|e| {
+    log::warn!("Manifest exclude patterns unreadable err=\"{e}\"");
+    GlobSet::empty()
+  })
 }
 
 pub fn compute_diff_with_bias(
@@ -688,8 +865,14 @@ pub fn compute_diff_with_bias(
       }
     }
 
-    for path in remote_files.keys() {
-      if !local_files.contains_key(path) {
+    let local_excludes = excluded_by(local);
+    for (path, remote_entry) in &remote_files {
+      if local_files.contains_key(path) || local_excludes.is_match(path) {
+        continue;
+      }
+      if bias == DiffBias::Auto {
+        diff.files_to_download.push((*remote_entry).clone());
+      } else {
         diff.files_to_delete_remote.push(path.to_string());
       }
     }
@@ -707,8 +890,17 @@ pub fn compute_diff_with_bias(
       }
     }
 
-    for path in local_files.keys() {
-      if !remote_files.contains_key(path) {
+    // A file the remote's writer never syncs is kept and sent up: an app
+    // that syncs more than the one that wrote the remote copy would else
+    // delete every file it newly syncs on its first pull.
+    let remote_excludes = excluded_by(remote);
+    for (path, local_entry) in &local_files {
+      if remote_files.contains_key(path) {
+        continue;
+      }
+      if remote_excludes.is_match(path) {
+        diff.files_to_upload.push((*local_entry).clone());
+      } else {
         diff.files_to_delete_local.push(path.to_string());
       }
     }
@@ -727,6 +919,22 @@ fn local_edit_secs(profile_dir: &Path) -> Option<i64> {
     .trim()
     .parse()
     .ok()
+}
+
+/// The direction for a copy with no record of its last sync. Files a repair
+/// moved out of the synced set are gone on purpose, so a copy marked that way
+/// and newer than the server's replaces it whole.
+pub fn unrecorded_bias(
+  profile_dir: &Path,
+  local: &SyncManifest,
+  remote: &SyncManifest,
+) -> DiffBias {
+  let edited = local_edit_secs(profile_dir).is_some();
+  if edited && local.updated_at_datetime() > remote.updated_at_datetime() {
+    DiffBias::PreferLocal
+  } else {
+    DiffBias::Auto
+  }
 }
 
 /// Marks a profile's synced files as edited now, for a change no file mtime
@@ -750,6 +958,41 @@ pub fn get_cache_path(profile_dir: &Path) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_pull_is_complete_once_everything_to_bring_down_came_down() {
+    let file = |path: &str| ManifestFileEntry {
+      path: path.to_string(),
+      size: 1,
+      mtime: 0,
+      hash: "h".to_string(),
+    };
+    let done = ManifestDiff::default();
+    assert!(pull_is_complete(&done, &[]));
+
+    // Stored bytes that differ from the manifest come down as stored; reading
+    // them again brings the same bytes, so they do not keep the pull open.
+    let differs = ManifestDiff {
+      files_to_download: vec![file("Default/Cookies")],
+      ..ManifestDiff::default()
+    };
+    assert!(pull_is_complete(&differs, &["Default/Cookies".to_string()]));
+    assert!(!pull_is_complete(&differs, &[]));
+
+    // A file the remote's writer never syncs goes up and is listed only by a
+    // later manifest: it is not missing from the pull.
+    let kept = ManifestDiff {
+      files_to_upload: vec![file("Default/Extra")],
+      ..ManifestDiff::default()
+    };
+    assert!(pull_is_complete(&kept, &[]));
+
+    let stale = ManifestDiff {
+      files_to_delete_local: vec!["Default/Old".to_string()],
+      ..ManifestDiff::default()
+    };
+    assert!(!pull_is_complete(&stale, &[]));
+  }
   use tempfile::TempDir;
 
   #[test]
@@ -1000,6 +1243,83 @@ mod tests {
     assert!(diff.files_to_delete_remote.is_empty());
   }
 
+  /// The service worker and preference paths an app before 0.35 left out.
+  fn older_excludes() -> Vec<String> {
+    [
+      "**/Cache/**",
+      "**/Service Worker/CacheStorage/**",
+      "**/Service Worker/ScriptCache/**",
+      "**/Secure Preferences",
+    ]
+    .iter()
+    .map(|p| p.to_string())
+    .collect()
+  }
+
+  #[test]
+  fn a_pull_keeps_and_uploads_files_the_remote_app_never_synced() {
+    let local = manifest_at(
+      "2026-01-01T00:00:00Z",
+      &[
+        ("profile/Default/Cookies", "c1"),
+        ("profile/Default/Secure Preferences", "sp"),
+        ("profile/Default/Service Worker/ScriptCache/abc_0", "s0"),
+        ("profile/Default/Service Worker/CacheStorage/x/index", "cs"),
+        ("profile/Default/Bookmarks", "b1"),
+      ],
+    );
+    // Written later by an app that excluded the service worker files.
+    let mut remote = manifest_at("2026-02-01T00:00:00Z", &[("profile/Default/Cookies", "c2")]);
+    remote.exclude_globs = older_excludes();
+
+    for bias in [DiffBias::Auto, DiffBias::PreferRemote, DiffBias::Restore] {
+      let diff = compute_diff_with_bias(&local, Some(&remote), bias);
+      assert_eq!(
+        diff.files_to_delete_local,
+        vec!["profile/Default/Bookmarks".to_string()],
+        "{bias:?}: only a file the remote app syncs and lacks is deleted"
+      );
+      let mut uploads: Vec<&str> = diff
+        .files_to_upload
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+      uploads.sort_unstable();
+      assert_eq!(
+        uploads,
+        vec![
+          "profile/Default/Secure Preferences",
+          "profile/Default/Service Worker/CacheStorage/x/index",
+          "profile/Default/Service Worker/ScriptCache/abc_0",
+        ],
+        "{bias:?}"
+      );
+      assert_eq!(diff.files_to_download.len(), 1, "{bias:?}");
+    }
+  }
+
+  #[test]
+  fn a_push_never_deletes_remote_files_this_app_does_not_sync() {
+    let mut local = manifest_at("2026-02-01T00:00:00Z", &[("profile/Default/Cookies", "c2")]);
+    local.exclude_globs = older_excludes();
+    let remote = manifest_at(
+      "2026-01-01T00:00:00Z",
+      &[
+        ("profile/Default/Cookies", "c1"),
+        ("profile/Default/Service Worker/ScriptCache/abc_0", "s0"),
+        ("profile/Default/Bookmarks", "b1"),
+      ],
+    );
+    let diff = compute_diff_with_bias(&local, Some(&remote), DiffBias::PreferLocal);
+    assert_eq!(
+      diff.files_to_delete_remote,
+      vec!["profile/Default/Bookmarks".to_string()]
+    );
+    // With no record of the last sync, nothing is deleted there at all.
+    let diff = compute_diff_with_bias(&local, Some(&remote), DiffBias::Auto);
+    assert!(diff.files_to_delete_remote.is_empty());
+  }
+
   /// A manifest with one file, at a stated time.
   fn manifest_at(updated_at: &str, files: &[(&str, &str)]) -> SyncManifest {
     SyncManifest {
@@ -1019,6 +1339,61 @@ mod tests {
         .collect(),
       encrypted: false,
     }
+  }
+
+  #[test]
+  fn a_password_set_elsewhere_leaves_no_readable_file_here() {
+    let plain = manifest_at(
+      "2026-01-01T00:00:00Z",
+      &[("profile/key4.db", "k"), ("profile/prefs.js", "p")],
+    );
+    let sealed = manifest_at(
+      "2026-01-02T00:00:00Z",
+      &[("profile/.donut-pw-verify", "v"), ("profile/abc", "s")],
+    );
+    assert!(pull_seals(
+      &plain,
+      &sealed,
+      &compute_diff(&plain, Some(&sealed))
+    ));
+    assert!(!pull_seals(
+      &sealed,
+      &sealed,
+      &compute_diff(&sealed, Some(&sealed))
+    ));
+
+    // Without a record of the last sync the newer side is taken whole.
+    let newer = SyncManifest {
+      updated_at: "2026-01-03T00:00:00Z".to_string(),
+      ..plain.clone()
+    };
+    let whole = |local, remote| without_mixing(Changed::Unknown, local, remote);
+    assert_eq!(whole(&plain, &sealed), Changed::Remote);
+    assert_eq!(whole(&newer, &sealed), Changed::Both);
+    let diff = compute_diff_with_bias(&newer, Some(&sealed), whole(&newer, &sealed).bias());
+    assert!(diff.files_to_download.is_empty());
+    assert_eq!(diff.files_to_delete_remote.len(), sealed.files.len());
+    assert_eq!(whole(&newer, &plain), Changed::Unknown);
+    let empty = manifest_at("2026-01-03T00:00:00Z", &[]);
+    assert_eq!(whole(&empty, &sealed), Changed::Unknown);
+    assert_eq!(
+      without_mixing(Changed::Local, &newer, &sealed),
+      Changed::Local
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    for path in [
+      "profile/key4.db",
+      "profile/cache2/entries/A1",
+      "profile/abc",
+    ] {
+      let file = dir.path().join(path);
+      fs::create_dir_all(file.parent().unwrap()).unwrap();
+      fs::write(file, "x").unwrap();
+    }
+    let mut outside = files_outside(dir.path(), &sealed).unwrap();
+    outside.sort();
+    assert_eq!(outside, ["profile/cache2/entries/A1", "profile/key4.db"]);
   }
 
   #[test]
@@ -1072,7 +1447,7 @@ mod tests {
     // The exact shape of the data-loss bug. A remote session finishes and the
     // host pushes the profile; the user then launches locally before the pull
     // lands, so every local mtime is newer than the host's write. Under Auto
-    // that uploads the stale copy and deletes the session's own files.
+    // that uploads the stale copy.
     let local = manifest_at("2026-01-02T00:00:00Z", &[("Cookies", "before-session")]);
     let remote = manifest_at(
       "2026-01-01T00:00:00Z",
@@ -1080,8 +1455,11 @@ mod tests {
     );
 
     let lossy = compute_diff_with_bias(&local, Some(&remote), DiffBias::Auto);
-    assert_eq!(lossy.files_to_delete_remote, vec!["History".to_string()]);
     assert_eq!(lossy.files_to_upload.len(), 1);
+    assert!(
+      lossy.files_to_delete_remote.is_empty(),
+      "a guess by the clock never deletes the server's files"
+    );
 
     let safe = compute_diff_with_bias(&local, Some(&remote), DiffBias::PreferRemote);
     assert!(
@@ -1173,19 +1551,83 @@ mod tests {
 
     let diff = compute_diff(&local, Some(&remote));
 
-    // Local is newer, so we upload changed/new and delete remote-only
+    // Local is newer, so we upload changed/new. Nothing says the remote-only
+    // file was deleted here, so it comes down.
     assert_eq!(diff.files_to_upload.len(), 2); // changed + new
     assert!(diff.files_to_upload.iter().any(|f| f.path == "changed.txt"));
     assert!(diff
       .files_to_upload
       .iter()
       .any(|f| f.path == "new_file.txt"));
-    assert!(diff.files_to_download.is_empty());
+    assert_eq!(diff.files_to_download.len(), 1);
+    assert_eq!(diff.files_to_download[0].path, "deleted.txt");
     assert!(diff.files_to_delete_local.is_empty());
-    assert_eq!(diff.files_to_delete_remote.len(), 1);
-    assert!(diff
-      .files_to_delete_remote
-      .contains(&"deleted.txt".to_string()));
+    assert!(diff.files_to_delete_remote.is_empty());
+
+    // Known to be the only side that changed since the last sync, it is gone
+    // on purpose and goes there too.
+    let diff = compute_diff_with_bias(&local, Some(&remote), DiffBias::PreferLocal);
+    assert!(diff.files_to_download.is_empty());
+    assert_eq!(diff.files_to_delete_remote, vec!["deleted.txt".to_string()]);
+  }
+
+  /// A first download that broke off leaves a few new files and no record of
+  /// a sync. They are newer than the server's, and must not cost it the rest.
+  #[test]
+  fn a_copy_that_never_came_down_whole_deletes_nothing_on_the_server() {
+    let remote = manifest_at(
+      "2026-01-01T00:00:00Z",
+      &[
+        ("profile/cookies.sqlite", "c"),
+        ("profile/key4.db", "k"),
+        ("profile/logins.db", "l"),
+      ],
+    );
+    let partial = manifest_at("2026-02-01T00:00:00Z", &[("profile/cookies.sqlite", "c")]);
+    let diff = compute_diff_with_bias(&partial, Some(&remote), Changed::Unknown.bias());
+    assert!(diff.files_to_delete_remote.is_empty());
+    assert!(diff.files_to_upload.is_empty());
+    assert_eq!(diff.files_to_download.len(), 2);
+  }
+
+  #[test]
+  fn a_remote_manifest_never_names_this_devices_own_files() {
+    let mut remote = manifest_at(
+      "2026-01-01T00:00:00Z",
+      &[
+        ("metadata.json", "m"),
+        (".donut-sync/synced", "s"),
+        ("profile/user.js", "u"),
+        ("profile/cookies.sqlite", "c"),
+      ],
+    );
+    drop_excluded(&mut remote);
+    assert_eq!(remote.files.len(), 1);
+    assert_eq!(remote.files[0].path, "profile/cookies.sqlite");
+  }
+
+  /// The server may hold a file in another state than its manifest says. It
+  /// came down as it is there; that alone is no change on either side.
+  #[test]
+  fn a_pull_that_differs_from_the_manifest_is_not_a_change() {
+    let dir = TempDir::new().unwrap();
+    let local = manifest_at("2026-02-01T00:00:00Z", &[("profile/a", "stored")]);
+    let remote = manifest_at("2026-01-01T00:00:00Z", &[("profile/a", "described")]);
+    save_synced(dir.path(), &local, &remote).unwrap();
+    assert_eq!(
+      changed_since_sync(dir.path(), &local, &remote),
+      Changed::Neither
+    );
+    let used = manifest_at("2026-02-02T00:00:00Z", &[("profile/a", "used here")]);
+    assert_eq!(
+      changed_since_sync(dir.path(), &used, &remote),
+      Changed::Local
+    );
+    let newer = manifest_at("2026-02-02T00:00:00Z", &[("profile/a", "used there")]);
+    assert_eq!(
+      changed_since_sync(dir.path(), &local, &newer),
+      Changed::Remote
+    );
   }
 
   #[test]
@@ -1331,7 +1773,9 @@ mod tests {
       .files
       .iter()
       .all(|f| !f.path.starts_with(".donut-sync")));
-    let diff = compute_diff(&after, Some(&remote));
+    let bias = unrecorded_bias(dir.path(), &after, &remote);
+    assert_eq!(bias, DiffBias::PreferLocal);
+    let diff = compute_diff_with_bias(&after, Some(&remote), bias);
     assert!(diff.files_to_download.is_empty());
     assert_eq!(
       diff.files_to_delete_remote,
@@ -1375,7 +1819,7 @@ mod tests {
     cookie_jar(&jar, "rotated-1");
     fs::write(dir.path().join("profile/Local State"), "{}").unwrap();
     let synced = generate_manifest("p", dir.path(), &mut HashCache::default()).unwrap();
-    save_synced(dir.path(), &synced).unwrap();
+    save_synced(dir.path(), &synced, &synced).unwrap();
     // Remote clocks run far ahead: by timestamps the remote copy always wins.
     let remote = with_hash(&synced, COOKIES, "remote-jar", "2099-01-01T00:00:00Z");
 
@@ -1433,11 +1877,60 @@ mod tests {
     assert_eq!(diff.files_to_upload.len(), 1);
 
     // After the sync both hold the local copy: nothing changed.
-    save_synced(dir.path(), &local).unwrap();
+    save_synced(dir.path(), &local, &local).unwrap();
     assert_eq!(
       changed_since_sync(dir.path(), &local, &local),
       Changed::Neither
     );
+  }
+
+  #[test]
+  fn a_server_put_back_from_a_backup_does_not_take_profiles_back() {
+    let dir = TempDir::new().unwrap();
+    let copy = |day: &str, content: &str| {
+      manifest_at(
+        &format!("2026-02-{day}T00:00:00Z"),
+        &[("profile/a", content)],
+      )
+    };
+    let (backed_up, latest) = (copy("01", "1"), copy("02", "2"));
+    save_synced(dir.path(), &backed_up, &backed_up).unwrap();
+    save_synced(dir.path(), &latest, &latest).unwrap();
+
+    let used = copy("03", "3");
+    for local in [&latest, &used] {
+      assert_eq!(
+        changed_since_sync(dir.path(), local, &backed_up),
+        Changed::Local
+      );
+    }
+    // Something added and removed again gives the first files and their time.
+    let undone = SyncManifest {
+      generated_at: "2026-02-04T00:00:00Z".to_string(),
+      ..backed_up.clone()
+    };
+    assert_eq!(
+      changed_since_sync(dir.path(), &latest, &undone),
+      Changed::Remote
+    );
+    // A restore point publishes the same files as a new copy, on purpose.
+    assert_eq!(
+      changed_since_sync(dir.path(), &latest, &copy("04", "1")),
+      Changed::Remote
+    );
+  }
+
+  #[test]
+  fn a_profile_remembers_a_bounded_number_of_copies() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join(".donut-sync")).unwrap();
+    let copy = |n: usize| manifest_at("2026-02-01T00:00:00Z", &[("profile/a", &n.to_string())]);
+    for n in 0..=SEEN_COPIES {
+      note_seen(dir.path(), &copy(n)).unwrap();
+    }
+    assert!(!server_went_back(dir.path(), &copy(0)));
+    assert!(server_went_back(dir.path(), &copy(1)));
+    assert!(server_went_back(dir.path(), &copy(SEEN_COPIES)));
   }
 
   #[test]

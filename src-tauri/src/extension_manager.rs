@@ -65,6 +65,10 @@ pub struct Extension {
   /// The Chrome Web Store id, when it came from the store; it can update then.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub web_store_id: Option<String>,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  #[schema(ignore)]
+  pub extra: crate::unknown_fields::UnknownFields,
 }
 
 impl Extension {
@@ -86,6 +90,10 @@ pub struct ExtensionGroup {
   pub sync_enabled: bool,
   #[serde(default)]
   pub last_sync: Option<u64>,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  #[schema(ignore)]
+  pub extra: crate::unknown_fields::UnknownFields,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -240,6 +248,43 @@ fn extract_gecko_id_from_signature(file_data: &[u8], file_type: &str) -> Option<
 }
 
 const MAX_SIGNATURE_BYTES: u64 = 1024 * 1024;
+
+/// What an extension's archive may unpack to. Twice the bytes of a folder, so
+/// that an archive stored before this limit still opens.
+fn unpack_budget() -> crate::unpack_budget::UnpackBudget {
+  crate::unpack_budget::UnpackBudget::new(2 * MAX_UNPACKED_BYTES, MAX_UNPACKED_FILES)
+}
+
+/// Refuses an archive that a profile could not unpack at launch. An unreadable
+/// one is left to the checks that say what is wrong with it.
+fn check_unpacked_size(
+  file_data: &[u8],
+  file_type: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+  let zip_start = if file_type == "crx" {
+    find_zip_start(file_data)
+  } else {
+    0
+  };
+  let Some(data) = file_data.get(zip_start..) else {
+    return Ok(());
+  };
+  let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(data)) else {
+    return Ok(());
+  };
+  let mut budget = unpack_budget();
+  for i in 0..archive.len() {
+    let fits = budget.entry().is_ok()
+      && match archive.by_index(i) {
+        Ok(mut file) => budget.copy(&mut file, &mut std::io::sink()).is_ok(),
+        Err(_) => return Ok(()),
+      };
+    if !fits {
+      return Err(err_code("EXTENSION_TOO_LARGE"));
+    }
+  }
+  Ok(())
+}
 
 fn read_archive_entry(file_data: &[u8], file_type: &str, name: &str, cap: u64) -> Option<Vec<u8>> {
   let zip_start = if file_type == "crx" {
@@ -764,13 +809,12 @@ pub(crate) fn path_is_load_extension_safe(path: &Path) -> bool {
 /// Drop `ext_id` from every group that lists it and bump those groups'
 /// `updated_at`, so the removal wins the sync. Returns the changed group ids.
 fn remove_extension_from_groups(groups: &mut [ExtensionGroup], ext_id: &str) -> Vec<String> {
-  let now = now_secs();
   groups
     .iter_mut()
     .filter(|group| group.extension_ids.iter().any(|eid| eid == ext_id))
     .map(|group| {
       group.extension_ids.retain(|eid| eid != ext_id);
-      group.updated_at = now;
+      group.updated_at = crate::proxy_manager::edit_stamp(group.updated_at);
       group.id.clone()
     })
     .collect()
@@ -932,7 +976,7 @@ struct ManagedExtensions {
   files: Vec<String>,
 }
 
-fn read_managed_extensions(extensions_dir: &Path) -> Vec<String> {
+pub(crate) fn read_managed_extensions(extensions_dir: &Path) -> Vec<String> {
   let Ok(data) = fs::read(extensions_dir.join(MANAGED_EXTENSIONS_FILE)) else {
     return Vec::new();
   };
@@ -947,6 +991,31 @@ fn read_managed_extensions(extensions_dir: &Path) -> Vec<String> {
   }
 }
 
+/// Puts `data` in place of everything `file_dir` holds. The old payload leaves
+/// only once the new one is written whole.
+fn replace_payload(file_dir: &Path, file_name: &str, data: &[u8]) -> std::io::Result<()> {
+  let parent = file_dir
+    .parent()
+    .ok_or_else(|| std::io::Error::other("extension folder has no parent"))?;
+  fs::create_dir_all(parent)?;
+  let staged = tempfile::Builder::new()
+    .prefix(".owl-write-")
+    .tempdir_in(parent)?;
+  let new = staged.path().join("new");
+  fs::create_dir(&new)?;
+  crate::app_dirs::write_owner_only(&new.join(file_name), data)?;
+  let old = staged.path().join("old");
+  let had_old = file_dir.exists();
+  if had_old {
+    fs::rename(file_dir, &old)?;
+  }
+  fs::rename(&new, file_dir).inspect_err(|_| {
+    if had_old {
+      let _ = fs::rename(&old, file_dir);
+    }
+  })
+}
+
 fn write_managed_extensions(
   extensions_dir: &Path,
   files: &[String],
@@ -954,7 +1023,7 @@ fn write_managed_extensions(
   let data = serde_json::to_vec_pretty(&ManagedExtensions {
     files: files.to_vec(),
   })?;
-  fs::write(extensions_dir.join(MANAGED_EXTENSIONS_FILE), data)?;
+  crate::app_dirs::write_owner_only(&extensions_dir.join(MANAGED_EXTENSIONS_FILE), &data)?;
   Ok(())
 }
 
@@ -1072,6 +1141,7 @@ impl ExtensionManager {
     {
       return Err(err_code("EXTENSION_MANIFEST_MISSING"));
     }
+    check_unpacked_size(&file_data, &file_type)?;
     let now = now_secs();
 
     let (manifest_name, version, description, author, homepage_url) =
@@ -1098,6 +1168,7 @@ impl ExtensionManager {
       linked_path: None,
       gecko_id,
       web_store_id: None,
+      extra: Default::default(),
     };
 
     let file_dir = self.get_file_dir(&ext.id);
@@ -1153,6 +1224,7 @@ impl ExtensionManager {
       linked_path: Some(absolute.to_string_lossy().to_string()),
       gecko_id: None,
       web_store_id: None,
+      extra: Default::default(),
     };
 
     if let Some((icon_data, icon_ext)) = extract_icon_from_dir(&absolute, manifest) {
@@ -1192,7 +1264,7 @@ impl ExtensionManager {
       fs::create_dir_all(parent)?;
     }
     let json = serde_json::to_string_pretty(&ext)?;
-    fs::write(metadata_path, json)?;
+    crate::app_dirs::write_owner_only(&metadata_path, json.as_bytes())?;
 
     if let Err(e) = events::emit_empty("extensions-changed") {
       log::warn!("Event emit failed event=extensions-changed err=\"{e}\"");
@@ -1360,13 +1432,9 @@ impl ExtensionManager {
     if determine_browser_compatibility(&file_type).is_empty() || !is_plain_path_part(&file_name) {
       return Err(err_code("EXTENSION_UNSUPPORTED_FILE_TYPE"));
     }
+    check_unpacked_size(data, &file_type)?;
 
-    let file_dir = self.get_file_dir(&ext.id);
-    if file_dir.exists() {
-      fs::remove_dir_all(&file_dir)?;
-    }
-    fs::create_dir_all(&file_dir)?;
-    fs::write(file_dir.join(&file_name), data)?;
+    replace_payload(&self.get_file_dir(&ext.id), &file_name, data)?;
 
     ext.gecko_id = extract_gecko_id(data, &file_type);
     ext.browser_compatibility = archive_compatibility(&file_type, ext.gecko_id.as_deref());
@@ -1474,11 +1542,11 @@ impl ExtensionManager {
   }
 
   fn finish_update(&self, mut ext: Extension) -> Result<Extension, Box<dyn std::error::Error>> {
-    ext.updated_at = now_secs();
+    ext.updated_at = crate::proxy_manager::edit_stamp(ext.updated_at);
 
     let metadata_path = self.get_metadata_path(&ext.id);
     let json = serde_json::to_string_pretty(&ext)?;
-    fs::write(metadata_path, json)?;
+    crate::app_dirs::write_owner_only(&metadata_path, json.as_bytes())?;
 
     if let Err(e) = events::emit_empty("extensions-changed") {
       log::warn!("Event emit failed event=extensions-changed err=\"{e}\"");
@@ -1533,22 +1601,7 @@ impl ExtensionManager {
 
     if ext.sync_enabled {
       crate::team_activity::record("extension.delete", &ext.id, Some(&ext.name), None);
-      let ext_id = id.to_string();
-      let app_handle_clone = app_handle.clone();
-      tauri::async_runtime::spawn(async move {
-        match crate::sync::SyncEngine::create_from_settings(&app_handle_clone).await {
-          Ok(engine) => {
-            if let Err(e) = engine.delete_extension(&ext_id).await {
-              log::warn!("Remote extension delete failed extension={ext_id} err=\"{e}\"");
-            }
-          }
-          Err(e) => {
-            log::debug!(
-              "Remote extension delete skipped: sync not configured extension={ext_id} err=\"{e}\""
-            );
-          }
-        }
-      });
+      crate::sync::owed_deletes::delete_remote(app_handle, "extensions", id, Some(ext.updated_at));
     }
 
     Ok(())
@@ -1557,13 +1610,8 @@ impl ExtensionManager {
   // Extension Group CRUD
 
   fn load_groups_data(&self) -> Result<ExtensionGroupsData, Box<dyn std::error::Error>> {
-    let path = extension_groups_file();
-    if !path.exists() {
-      return Ok(ExtensionGroupsData { groups: Vec::new() });
-    }
-    let content = fs::read_to_string(path)?;
-    let data: ExtensionGroupsData = serde_json::from_str(&content)?;
-    Ok(data)
+    let stored = crate::app_dirs::read_json(&extension_groups_file())?;
+    Ok(stored.unwrap_or(ExtensionGroupsData { groups: Vec::new() }))
   }
 
   fn save_groups_data(&self, data: &ExtensionGroupsData) -> Result<(), Box<dyn std::error::Error>> {
@@ -1572,7 +1620,7 @@ impl ExtensionManager {
       fs::create_dir_all(parent)?;
     }
     let json = serde_json::to_string_pretty(data)?;
-    fs::write(path, json)?;
+    crate::app_dirs::write_owner_only(&path, json.as_bytes())?;
     Ok(())
   }
 
@@ -1604,6 +1652,7 @@ impl ExtensionManager {
       updated_at: now,
       sync_enabled: crate::sync::is_sync_configured(),
       last_sync: None,
+      extra: Default::default(),
     };
 
     data.groups.push(group.clone());
@@ -1682,7 +1731,7 @@ impl ExtensionManager {
     if let Some(new_ids) = extension_ids {
       group.extension_ids = new_ids;
     }
-    group.updated_at = now_secs();
+    group.updated_at = crate::proxy_manager::edit_stamp(group.updated_at);
 
     let updated = group.clone();
     self.save_groups_data(&data)?;
@@ -1716,12 +1765,12 @@ impl ExtensionManager {
   ) -> Result<(), Box<dyn std::error::Error>> {
     let mut data = self.load_groups_data()?;
 
-    let was_sync_enabled = data
+    let (was_sync_enabled, edited_at) = data
       .groups
       .iter()
       .find(|g| g.id == id)
-      .map(|g| g.sync_enabled)
-      .unwrap_or(false);
+      .map(|g| (g.sync_enabled, Some(g.updated_at)))
+      .unwrap_or_default();
 
     let initial_len = data.groups.len();
     data.groups.retain(|g| g.id != id);
@@ -1743,24 +1792,7 @@ impl ExtensionManager {
 
     if was_sync_enabled {
       crate::team_activity::record("extension.group_delete", id, None, None);
-      let group_id_owned = id.to_string();
-      let app_handle_clone = app_handle.clone();
-      tauri::async_runtime::spawn(async move {
-        match crate::sync::SyncEngine::create_from_settings(&app_handle_clone).await {
-          Ok(engine) => {
-            if let Err(e) = engine.delete_extension_group(&group_id_owned).await {
-              log::warn!(
-                "Remote extension group delete failed extension_group={group_id_owned} err=\"{e}\""
-              );
-            }
-          }
-          Err(e) => {
-            log::debug!(
-              "Remote extension group delete skipped: sync not configured extension_group={group_id_owned} err=\"{e}\""
-            );
-          }
-        }
-      });
+      crate::sync::owed_deletes::delete_remote(app_handle, "extension_groups", id, edited_at);
     }
 
     if let Err(e) = events::emit_empty("extensions-changed") {
@@ -1787,7 +1819,7 @@ impl ExtensionManager {
 
     if !group.extension_ids.contains(&extension_id.to_string()) {
       group.extension_ids.push(extension_id.to_string());
-      group.updated_at = now_secs();
+      group.updated_at = crate::proxy_manager::edit_stamp(group.updated_at);
     }
 
     let updated = group.clone();
@@ -1828,7 +1860,7 @@ impl ExtensionManager {
       .ok_or_else(|| format!("Extension group with id '{group_id}' not found"))?;
 
     group.extension_ids.retain(|eid| eid != extension_id);
-    group.updated_at = now_secs();
+    group.updated_at = crate::proxy_manager::edit_stamp(group.updated_at);
 
     let updated = group.clone();
     self.save_groups_data(&data)?;
@@ -1869,7 +1901,7 @@ impl ExtensionManager {
       fs::create_dir_all(parent)?;
     }
     let json = serde_json::to_string_pretty(ext)?;
-    fs::write(metadata_path, json)?;
+    crate::app_dirs::write_owner_only(&metadata_path, json.as_bytes())?;
     Ok(())
   }
 
@@ -1902,11 +1934,7 @@ impl ExtensionManager {
   ) -> Result<(), Box<dyn std::error::Error>> {
     let mut data = self.load_groups_data()?;
     if let Some(existing) = data.groups.iter_mut().find(|g| g.id == group.id) {
-      existing.name = group.name.clone();
-      existing.extension_ids = group.extension_ids.clone();
-      existing.sync_enabled = group.sync_enabled;
-      existing.last_sync = group.last_sync;
-      existing.updated_at = group.updated_at;
+      *existing = group.clone();
       self.save_groups_data(&data)?;
     }
     Ok(())
@@ -1918,11 +1946,7 @@ impl ExtensionManager {
   ) -> Result<(), Box<dyn std::error::Error>> {
     let mut data = self.load_groups_data()?;
     if let Some(existing) = data.groups.iter_mut().find(|g| g.id == group.id) {
-      existing.name = group.name.clone();
-      existing.extension_ids = group.extension_ids.clone();
-      existing.sync_enabled = group.sync_enabled;
-      existing.last_sync = group.last_sync;
-      existing.updated_at = group.updated_at;
+      *existing = group.clone();
     } else {
       data.groups.push(group.clone());
     }
@@ -2004,7 +2028,7 @@ impl ExtensionManager {
     {
       if !group.extension_ids.contains(&ext.id) {
         group.extension_ids.push(ext.id.clone());
-        group.updated_at = now;
+        group.updated_at = crate::proxy_manager::edit_stamp_at(now, group.updated_at);
         rejoined.push(group.clone());
       }
     }
@@ -2176,6 +2200,7 @@ impl ExtensionManager {
         updated_at: 0,
         sync_enabled: false,
         last_sync: None,
+        extra: Default::default(),
       },
       None => return Ok(Vec::new()),
     };
@@ -2357,7 +2382,9 @@ impl ExtensionManager {
         }
       }
     };
+    let mut budget = unpack_budget();
     for i in 0..archive.len() {
+      budget.entry()?;
       let mut file = archive.by_index(i)?;
       let out_path = dest.join(file.mangled_name()?);
 
@@ -2368,7 +2395,7 @@ impl ExtensionManager {
           fs::create_dir_all(parent)?;
         }
         let mut out_file = fs::File::create(&out_path)?;
-        std::io::copy(&mut file, &mut out_file)?;
+        budget.copy(&mut file, &mut out_file)?;
       }
     }
 
@@ -2526,7 +2553,9 @@ impl ExtensionManager {
     let metadata_path = self.get_metadata_path(&ext.id);
     serde_json::to_string_pretty(&updated)
       .ok()
-      .is_some_and(|json| fs::write(metadata_path, json).is_ok())
+      .is_some_and(|json| {
+        crate::app_dirs::write_owner_only(&metadata_path, json.as_bytes()).is_ok()
+      })
   }
 
   pub fn get_extension_icon(&self, ext_id: &str) -> Option<String> {
@@ -3144,6 +3173,43 @@ mod tests {
   }
 
   #[test]
+  fn an_extension_that_unpacks_to_too_much_is_refused() {
+    type Writer<'a> = zip::ZipWriter<&'a mut std::io::Cursor<Vec<u8>>>;
+    let archive = |write: &dyn Fn(&mut Writer)| {
+      let mut buffer = std::io::Cursor::new(Vec::new());
+      let mut writer = zip::ZipWriter::new(&mut buffer);
+      write(&mut writer);
+      writer.finish().unwrap();
+      buffer.into_inner()
+    };
+    let options: zip::write::SimpleFileOptions = zip::write::FileOptions::default();
+    let crowded = archive(&|writer| {
+      for i in 0..=MAX_UNPACKED_FILES {
+        writer.start_file(format!("f{i}"), options).unwrap();
+      }
+    });
+    let refused = check_unpacked_size(&crowded, "zip").unwrap_err();
+    assert!(refused.to_string().contains("EXTENSION_TOO_LARGE"));
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("crowded.zip");
+    fs::write(&source, &crowded).unwrap();
+    assert!(ExtensionManager::unpack_extension(&source, &dir.path().join("out")).is_err());
+
+    let large = archive(&|writer| {
+      let chunk = vec![0u8; 8 * 1024 * 1024];
+      writer.start_file("zeros", options).unwrap();
+      for _ in 0..=2 * MAX_UNPACKED_BYTES / chunk.len() as u64 {
+        std::io::Write::write_all(writer, &chunk).unwrap();
+      }
+    });
+    assert!(large.len() < 1024 * 1024);
+    assert!(check_unpacked_size(&large, "zip").is_err());
+
+    assert!(check_unpacked_size(&minimal_extension_zip(), "zip").is_ok());
+    assert!(check_unpacked_size(b"not an archive", "zip").is_ok());
+  }
+
+  #[test]
   fn an_oversized_manifest_is_not_read() {
     let mut buffer = std::io::Cursor::new(Vec::new());
     {
@@ -3583,6 +3649,7 @@ mod tests {
       updated_at: 0,
       sync_enabled: false,
       last_sync: None,
+      extra: Default::default(),
     };
     let mut groups = vec![group("a", &["x", "y"]), group("b", &["y"])];
 

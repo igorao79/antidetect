@@ -56,13 +56,23 @@ export function ProxyReplaceDialog({
     if (!proxy || !targetId) return;
     setIsBusy(true);
     try {
-      const moved = await invoke<number>("replace_proxy_in_profiles", {
+      const { moved, skipped } = await invoke<{
+        moved: number;
+        skipped: number;
+      }>("replace_proxy_in_profiles", {
         fromProxyId: proxy.id,
         toProxyId: targetId,
       });
       const target = proxies.find((candidate) => candidate.id === targetId);
       showSuccessToast(
         t("proxies.replace.done", { count: moved, name: target?.name ?? "" }),
+        skipped > 0
+          ? {
+              description: t("profileTable.bulkLock.skipped", {
+                count: skipped,
+              }),
+            }
+          : undefined,
       );
       onClose();
     } catch (error: unknown) {

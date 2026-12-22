@@ -5,10 +5,20 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 
 const MMDB_REPO: &str = "P3TERX/GeoLite.mmdb";
+
+/// GitHub allows an address 60 unsigned requests an hour, shared by everyone
+/// behind it, so one answer about the releases, good or bad, is kept this long.
+const LOOKUP_PAUSE: Duration = Duration::from_secs(10 * 60);
+/// The longest a refusal keeps the app from asking again.
+const LONGEST_PAUSE: Duration = Duration::from_secs(6 * 60 * 60);
+/// A request that never reached GitHub counts against no limit.
+const UNREACHABLE_PAUSE: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeoIPDownloadProgress {
@@ -24,8 +34,62 @@ pub struct GeoIPDownloadProgress {
 
 static DOWNLOAD_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
+/// The one download slot. It is freed when the download ends in any way, a
+/// caller that stopped waiting for it included.
+struct DownloadSlot;
+
+impl DownloadSlot {
+  fn take() -> Option<Self> {
+    DOWNLOAD_IN_PROGRESS
+      .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+      .is_ok()
+      .then_some(Self)
+  }
+}
+
+impl Drop for DownloadSlot {
+  fn drop(&mut self) {
+    DOWNLOAD_IN_PROGRESS.store(false, Ordering::SeqCst);
+  }
+}
+
+/// A file as it was published.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Published {
+  url: String,
+  size: u64,
+  /// `None` only for the files the E2E suite serves itself.
+  sha256: Option<String>,
+}
+
+/// The files of one release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Databases {
+  tag: Option<String>,
+  city: Published,
+  asn: Option<Published>,
+}
+
+/// What GitHub last said about the releases, and until when that holds.
+struct Lookup {
+  until: Instant,
+  answer: Result<Databases, String>,
+}
+
 pub struct GeoIPDownloader {
   client: Client,
+  releases_url: String,
+  lookup: Mutex<Option<Lookup>>,
+}
+
+/// How long to leave GitHub alone after it refused: what it asks for, within
+/// bounds. A refusal that names no time gets an hour, the length of its limit.
+fn refusal_pause(headers: &reqwest::header::HeaderMap, now_unix: u64) -> Duration {
+  let number = |name: &str| headers.get(name)?.to_str().ok()?.trim().parse::<u64>().ok();
+  let seconds = number("retry-after")
+    .or_else(|| number("x-ratelimit-reset").map(|reset| reset.saturating_sub(now_unix)))
+    .unwrap_or(60 * 60);
+  Duration::from_secs(seconds).clamp(LOOKUP_PAUSE, LONGEST_PAUSE)
 }
 
 /// How the files are checked before they replace the ones in use.
@@ -50,13 +114,20 @@ impl DatabaseKind {
 fn verify_database(
   path: &std::path::Path,
   kind: DatabaseKind,
-  expected_size: u64,
+  published: &Published,
 ) -> Result<(), String> {
   let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-  if expected_size > 0 && size != expected_size {
+  if published.size > 0 && size != published.size {
     return Err(format!(
-      "size {size} differs from the published {expected_size}"
+      "size {size} differs from the published {}",
+      published.size
     ));
+  }
+  if let Some(expected) = &published.sha256 {
+    let actual = crate::checksum::sha256_file(path).map_err(|e| e.to_string())?;
+    if !actual.eq_ignore_ascii_case(expected) {
+      return Err(format!("SHA-256 {actual} differs from the published one"));
+    }
   }
   let reader = maxminddb::Reader::open_readfile(path).map_err(|e| e.to_string())?;
   let database_type = &reader.metadata().database_type;
@@ -76,17 +147,24 @@ impl GeoIPDownloader {
       .timeout(std::time::Duration::from_secs(30 * 60))
       .build()
       .unwrap_or_else(|_| Client::new());
-    Self { client }
+    Self {
+      client,
+      releases_url: format!("https://api.github.com/repos/{MMDB_REPO}/releases"),
+      lookup: Mutex::new(None),
+    }
   }
 
   pub fn instance() -> &'static GeoIPDownloader {
     &GEOIP_DOWNLOADER
   }
 
-  /// Create a new downloader with custom client (for testing)
   #[cfg(test)]
-  pub fn new_with_client(client: Client) -> Self {
-    Self { client }
+  fn asking(releases_url: String) -> Self {
+    Self {
+      client: Client::new(),
+      releases_url,
+      lookup: Mutex::new(None),
+    }
   }
 
   fn get_cache_dir() -> PathBuf {
@@ -204,15 +282,11 @@ impl GeoIPDownloader {
     &self,
     _app_handle: &tauri::AppHandle,
   ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if DOWNLOAD_IN_PROGRESS
-      .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-      .is_err()
-    {
+    let Some(_slot) = DownloadSlot::take() else {
       log::debug!("GeoIP download already running");
       return Ok(());
-    }
-    let result = self.download_geoip_database_inner(_app_handle).await;
-    DOWNLOAD_IN_PROGRESS.store(false, Ordering::SeqCst);
+    };
+    let result = self.download_geoip_database_inner().await;
     // The progress toast stays until this ends it.
     if result.is_err() {
       let _ = events::emit(
@@ -231,10 +305,156 @@ impl GeoIPDownloader {
     result
   }
 
+  /// How long until another attempt can end differently from the last one.
+  pub fn retry_after(&self) -> Duration {
+    let lookup = self.lookup.lock().unwrap_or_else(|e| e.into_inner());
+    match &*lookup {
+      Some(Lookup {
+        until,
+        answer: Err(_),
+      }) => until.saturating_duration_since(Instant::now()),
+      _ => UNREACHABLE_PAUSE,
+    }
+  }
+
+  fn remember(&self, answer: Result<Databases, String>, pause: Duration) {
+    *self.lookup.lock().unwrap_or_else(|e| e.into_inner()) = Some(Lookup {
+      until: Instant::now() + pause,
+      answer,
+    });
+  }
+
+  /// The files of the newest release, asked of GitHub at most once per
+  /// `LOOKUP_PAUSE`.
+  async fn published_databases(
+    &self,
+  ) -> Result<Databases, Box<dyn std::error::Error + Send + Sync>> {
+    let known = {
+      let lookup = self.lookup.lock().unwrap_or_else(|e| e.into_inner());
+      lookup
+        .as_ref()
+        .filter(|lookup| lookup.until > Instant::now())
+        .map(|lookup| lookup.answer.clone())
+    };
+    if let Some(answer) = known {
+      return answer.map_err(Into::into);
+    }
+    let (answer, pause) = self.fetch_databases().await;
+    if let Err(e) = &answer {
+      log::warn!(
+        "GeoIP release lookup failed retry_s={} err=\"{}\"",
+        pause.as_secs(),
+        crate::log_redaction::text(e)
+      );
+    }
+    self.remember(answer.clone(), pause);
+    answer.map_err(Into::into)
+  }
+
+  /// One request to GitHub, and how long its answer holds.
+  async fn fetch_databases(&self) -> (Result<Databases, String>, Duration) {
+    let response = match self
+      .client
+      .get(&self.releases_url)
+      .header("User-Agent", "Mozilla/5.0 (compatible; donutbrowser)")
+      .send()
+      .await
+    {
+      Ok(response) => response,
+      Err(e) => return (Err(e.to_string()), UNREACHABLE_PAUSE),
+    };
+    let status = response.status();
+    if !status.is_success() {
+      let refused = matches!(status.as_u16(), 403 | 429);
+      let pause = if refused {
+        refusal_pause(response.headers(), crate::proxy_manager::now_secs())
+      } else {
+        LOOKUP_PAUSE
+      };
+      return (Err(format!("GitHub answered HTTP {status}")), pause);
+    }
+    match response.json::<Vec<GithubRelease>>().await {
+      Ok(releases) => (Self::databases_of(&releases), LOOKUP_PAUSE),
+      Err(e) => (Err(e.to_string()), UNREACHABLE_PAUSE),
+    }
+  }
+
+  fn databases_of(releases: &[GithubRelease]) -> Result<Databases, String> {
+    let release =
+      Self::pick_release(releases).ok_or("No compatible GeoIP database release found")?;
+    let city = Self::find_mmdb_asset(release, "-City.mmdb")
+      .ok_or("No compatible GeoIP database asset found")?;
+    Ok(Databases {
+      tag: Some(release.tag_name.clone()),
+      city: Self::published(city)?,
+      // It only names the exit's provider, so a launch never fails over it.
+      asn: Self::find_mmdb_asset(release, "-ASN.mmdb").and_then(|asset| {
+        Self::published(asset)
+          .inspect_err(|e| log::warn!("GeoIP ASN database skipped err=\"{e}\""))
+          .ok()
+      }),
+    })
+  }
+
+  /// An asset with the digest GitHub took of it. One without is not used:
+  /// nothing would tell a changed file from the published one.
+  fn published(asset: &GithubAsset) -> Result<Published, String> {
+    let sha256 = asset
+      .digest
+      .as_deref()
+      .and_then(|digest| digest.strip_prefix("sha256:"))
+      .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+      .ok_or_else(|| format!("GitHub reports no SHA-256 for {}", asset.name))?;
+    Ok(Published {
+      url: asset.browser_download_url.clone(),
+      size: asset.size,
+      sha256: Some(sha256.to_string()),
+    })
+  }
+
+  /// The files the E2E suite serves in place of GitHub's.
+  #[cfg(feature = "e2e")]
+  fn fixture_databases() -> Option<Databases> {
+    let fixture = |name: &str| {
+      std::env::var(name)
+        .ok()
+        .filter(|url| !url.is_empty())
+        .map(|url| Published {
+          url,
+          size: 0,
+          sha256: None,
+        })
+    };
+    Some(Databases {
+      tag: None,
+      city: fixture("DONUT_E2E_GEOIP_DOWNLOAD_URL")?,
+      asn: fixture("DONUT_E2E_GEOIP_ASN_DOWNLOAD_URL"),
+    })
+  }
+
+  #[cfg(not(feature = "e2e"))]
+  fn fixture_databases() -> Option<Databases> {
+    None
+  }
+
   async fn download_geoip_database_inner(
     &self,
-    _app_handle: &tauri::AppHandle,
   ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let databases = match Self::fixture_databases() {
+      Some(fixtures) => fixtures,
+      None => match self.published_databases().await {
+        Ok(published) => published,
+        // The files in place go on serving until GitHub answers again.
+        Err(_) if Self::is_geoip_database_available() => return Ok(()),
+        Err(e) => return Err(e),
+      },
+    };
+    let Databases {
+      tag: release_tag,
+      city,
+      asn,
+    } = databases;
+
     // Emit initial progress
     let _ = events::emit(
       "geoip-download-progress",
@@ -249,40 +469,6 @@ impl GeoIPDownloader {
       },
     );
 
-    #[cfg(feature = "e2e")]
-    let fixture_url = std::env::var("DONUT_E2E_GEOIP_DOWNLOAD_URL")
-      .ok()
-      .filter(|url| !url.is_empty());
-    #[cfg(not(feature = "e2e"))]
-    let fixture_url: Option<String> = None;
-
-    #[cfg(feature = "e2e")]
-    let asn_fixture_url = std::env::var("DONUT_E2E_GEOIP_ASN_DOWNLOAD_URL")
-      .ok()
-      .filter(|url| !url.is_empty());
-    #[cfg(not(feature = "e2e"))]
-    let asn_fixture_url: Option<String> = None;
-
-    // The ASN asset comes off the same release as the city one, so the release
-    // is kept rather than looked up twice.
-    let (download_url, city_size, asn_url, asn_size, release_tag) = if let Some(url) = fixture_url {
-      (url, 0, asn_fixture_url, 0, None)
-    } else {
-      let releases = self.fetch_geoip_releases().await?;
-      let release =
-        Self::pick_release(&releases).ok_or("No compatible GeoIP database release found")?;
-      let city = Self::find_mmdb_asset(release, "-City.mmdb")
-        .ok_or("No compatible GeoIP database asset found")?;
-      let asn = Self::find_mmdb_asset(release, "-ASN.mmdb");
-      (
-        city.browser_download_url.clone(),
-        city.size,
-        asn.map(|asset| asset.browser_download_url.clone()),
-        asn.map_or(0, |asset| asset.size),
-        Some(release.tag_name.clone()),
-      )
-    };
-
     // The same release as the files in place: nothing to fetch but a missing
     // ASN file. A 60 MB file is not downloaded again to learn that.
     let city_current = release_tag.is_some()
@@ -290,8 +476,8 @@ impl GeoIPDownloader {
       && Self::is_geoip_database_available();
     if city_current {
       Self::write_timestamp();
-      if let (true, Some(url)) = (Self::asn_missing(), asn_url.as_deref()) {
-        if let Err(e) = self.download_asn_database(url, asn_size).await {
+      if let (true, Some(asn)) = (Self::asn_missing(), &asn) {
+        if let Err(e) = self.download_asn_database(asn).await {
           log::warn!(
             "GeoIP ASN database download failed err=\"{}\"",
             crate::log_redaction::text(&e.to_string())
@@ -328,7 +514,7 @@ impl GeoIPDownloader {
     let _ = fs::remove_file(&temp_path).await;
 
     // Download the file
-    let response = self.client.get(&download_url).send().await?;
+    let response = self.client.get(&city.url).send().await?;
 
     if !response.status().is_success() {
       return Err(
@@ -346,7 +532,6 @@ impl GeoIPDownloader {
     let mut stream = response.bytes_stream();
 
     use futures_util::StreamExt;
-    use std::time::Instant;
     let start_time = Instant::now();
     let mut last_update = Instant::now();
     while let Some(chunk) = stream.next().await {
@@ -389,12 +574,19 @@ impl GeoIPDownloader {
       }
     }
 
+    // On disk before the rename makes it the file in use.
     file.flush().await?;
+    file.sync_all().await?;
     drop(file);
 
-    if let Err(reason) = verify_database(&temp_path, DatabaseKind::City, city_size) {
+    if let Err(reason) = verify_database(&temp_path, DatabaseKind::City, &city) {
       let _ = fs::remove_file(&temp_path).await;
-      return Err(format!("Downloaded GeoIP database failed verification: {reason}").into());
+      let failure = format!("Downloaded GeoIP database failed verification: {reason}");
+      // Fetching the same 50 MB again at once would only repeat it.
+      if city.sha256.is_some() {
+        self.remember(Err(failure.clone()), LOOKUP_PAUSE);
+      }
+      return Err(failure.into());
     }
 
     // Atomically replace the old database with the new one
@@ -411,8 +603,8 @@ impl GeoIPDownloader {
     // The autonomous-system database, best effort. It only feeds the exit
     // organisation a proxy check reports, so a failure here must never fail
     // the download that fingerprint geolocation actually depends on.
-    if let Some(url) = asn_url {
-      if let Err(e) = self.download_asn_database(&url, asn_size).await {
+    if let Some(asn) = &asn {
+      if let Err(e) = self.download_asn_database(asn).await {
         log::warn!(
           "GeoIP ASN database download failed err=\"{}\"",
           crate::log_redaction::text(&e.to_string())
@@ -441,14 +633,13 @@ impl GeoIPDownloader {
   /// half-written file is never left where a lookup would read it.
   async fn download_asn_database(
     &self,
-    url: &str,
-    expected_size: u64,
+    asn: &Published,
   ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let path = Self::get_asn_mmdb_file_path()?;
     let temp_path = path.with_extension("mmdb.downloading");
     let _ = fs::remove_file(&temp_path).await;
 
-    let response = self.client.get(url).send().await?;
+    let response = self.client.get(&asn.url).send().await?;
     if !response.status().is_success() {
       return Err(format!("HTTP {}", response.status()).into());
     }
@@ -460,33 +651,15 @@ impl GeoIPDownloader {
       file.write_all(&chunk?).await?;
     }
     file.flush().await?;
+    file.sync_all().await?;
     drop(file);
 
-    if let Err(reason) = verify_database(&temp_path, DatabaseKind::Asn, expected_size) {
+    if let Err(reason) = verify_database(&temp_path, DatabaseKind::Asn, asn) {
       let _ = fs::remove_file(&temp_path).await;
       return Err(format!("failed verification: {reason}").into());
     }
     fs::rename(&temp_path, &path).await?;
     Ok(())
-  }
-
-  async fn fetch_geoip_releases(
-    &self,
-  ) -> Result<Vec<GithubRelease>, Box<dyn std::error::Error + Send + Sync>> {
-    let url = format!("https://api.github.com/repos/{MMDB_REPO}/releases");
-    let response = self
-      .client
-      .get(&url)
-      .header("User-Agent", "Mozilla/5.0 (compatible; donutbrowser)")
-      .send()
-      .await?;
-
-    if !response.status().is_success() {
-      return Err(format!("Failed to fetch releases: HTTP {}", response.status()).into());
-    }
-
-    let releases: Vec<GithubRelease> = response.json().await?;
-    Ok(releases)
   }
 }
 
@@ -529,7 +702,7 @@ mod tests {
         id: Some(1),
         node_id: Some("test_asset_node_id".to_string()),
         name: "GeoLite2-City.mmdb".to_string(),
-        digest: None,
+        digest: Some(format!("sha256:{}", "ab".repeat(32))),
         label: None,
         content_type: Some("application/octet-stream".to_string()),
         state: Some("uploaded".to_string()),
@@ -542,38 +715,84 @@ mod tests {
     }
   }
 
-  #[tokio::test]
-  async fn test_fetch_geoip_releases_success() {
-    let mock_server = MockServer::start().await;
-    let releases = vec![create_mock_release()];
-
+  async fn github(answer: ResponseTemplate, requests: u64) -> (MockServer, GeoIPDownloader) {
+    let server = MockServer::start().await;
     Mock::given(method("GET"))
-      .and(path(format!("/repos/{MMDB_REPO}/releases")))
-      .respond_with(ResponseTemplate::new(200).set_body_json(&releases))
-      .mount(&mock_server)
+      .and(path("/releases"))
+      .respond_with(answer)
+      .expect(requests)
+      .mount(&server)
       .await;
+    let downloader = GeoIPDownloader::asking(format!("{}/releases", server.uri()));
+    (server, downloader)
+  }
 
-    let client = Client::builder()
-      .build()
-      .expect("Failed to create HTTP client");
+  #[tokio::test]
+  async fn github_is_asked_once_for_several_downloads() {
+    let answer = ResponseTemplate::new(200).set_body_json(vec![create_mock_release()]);
+    let (_server, downloader) = github(answer, 1).await;
+    for _ in 0..5 {
+      let found = downloader.published_databases().await.unwrap();
+      assert_eq!(found.tag.as_deref(), Some("v1.0.0"));
+      assert_eq!(found.city.sha256, Some("ab".repeat(32)));
+    }
+  }
 
-    let downloader = GeoIPDownloader::new_with_client(client);
+  #[tokio::test]
+  async fn a_refusal_is_not_asked_again_before_its_time() {
+    let answer = ResponseTemplate::new(403).insert_header("retry-after", "1800");
+    let (_server, downloader) = github(answer, 1).await;
+    for _ in 0..5 {
+      assert!(downloader.published_databases().await.is_err());
+    }
+    let wait = downloader.retry_after().as_secs();
+    assert!((1700..=1800).contains(&wait), "{wait}");
+  }
 
-    // Override the URL for testing
-    let url = format!("{}/repos/{}/releases", mock_server.uri(), MMDB_REPO);
-    let response = downloader
-      .client
-      .get(&url)
-      .header("User-Agent", "Mozilla/5.0 (compatible; donutbrowser)")
-      .send()
-      .await
-      .expect("Request should succeed");
+  #[tokio::test]
+  async fn a_refused_lookup_leaves_the_files_in_place_in_use() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_cache_dir(tmp.path().to_path_buf());
+    let (_server, downloader) = github(ResponseTemplate::new(429), 1).await;
+    assert!(downloader.download_geoip_database_inner().await.is_err());
+    let file = GeoIPDownloader::get_mmdb_file_path().unwrap();
+    std::fs::write(&file, "older").unwrap();
+    assert!(downloader.download_geoip_database_inner().await.is_ok());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "older");
+  }
 
-    assert!(response.status().is_success());
+  #[test]
+  fn a_refusal_waits_as_long_as_it_asks_within_bounds() {
+    let headers = |name: &'static str, value: &str| {
+      let mut headers = reqwest::header::HeaderMap::new();
+      headers.insert(name, value.parse().unwrap());
+      headers
+    };
+    let pause = |headers| refusal_pause(&headers, 1_000).as_secs();
+    assert_eq!(pause(headers("retry-after", "1200")), 1200);
+    assert_eq!(pause(headers("x-ratelimit-reset", "2800")), 1800);
+    assert_eq!(pause(headers("retry-after", "5")), LOOKUP_PAUSE.as_secs());
+    assert_eq!(
+      pause(headers("retry-after", "999999")),
+      LONGEST_PAUSE.as_secs()
+    );
+    assert_eq!(pause(reqwest::header::HeaderMap::new()), 3600);
+  }
 
-    let fetched_releases: Vec<GithubRelease> = response.json().await.expect("Should parse JSON");
-    assert_eq!(fetched_releases.len(), 1);
-    assert_eq!(fetched_releases[0].tag_name, "v1.0.0");
+  #[test]
+  fn the_download_slot_is_free_again_after_an_abandoned_download() {
+    let slot = DownloadSlot::take().expect("no other test downloads");
+    assert!(DownloadSlot::take().is_none());
+    drop(slot);
+    assert!(DownloadSlot::take().is_some());
+  }
+
+  #[test]
+  fn a_release_whose_city_file_has_no_digest_is_not_used() {
+    let mut release = create_mock_release();
+    release.assets[0].digest = None;
+    let refused = GeoIPDownloader::databases_of(&[release]).unwrap_err();
+    assert!(refused.contains("SHA-256"), "{refused}");
   }
 
   #[test]
@@ -613,11 +832,20 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let page = dir.path().join("City.mmdb.downloading");
     std::fs::write(&page, b"<html>rate limited</html>").unwrap();
-    assert!(verify_database(&page, DatabaseKind::City, 0).is_err());
-    assert!(verify_database(&page, DatabaseKind::City, 25).is_err());
-    assert!(verify_database(&page, DatabaseKind::City, 999)
-      .unwrap_err()
-      .contains("differs"));
+    let refused = |size, sha256: Option<String>| {
+      let published = Published {
+        url: String::new(),
+        size,
+        sha256,
+      };
+      verify_database(&page, DatabaseKind::City, &published).unwrap_err()
+    };
+    assert!(!refused(0, None).contains("differs"));
+    assert!(!refused(25, None).contains("differs"));
+    assert!(refused(999, None).contains("differs"));
+    let same = crate::checksum::sha256_file(&page).unwrap();
+    assert!(!refused(25, Some(same)).contains("SHA-256"));
+    assert!(refused(25, Some("ab".repeat(32))).contains("SHA-256"));
   }
 
   #[test]

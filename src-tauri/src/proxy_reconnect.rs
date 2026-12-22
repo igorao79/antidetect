@@ -8,8 +8,11 @@
 //! another port and measures the exit through it. Once the proxy answers, the
 //! session's worker is started again, on the port the browser points at,
 //! through the same upstream (`ProxyManager::reconnect_session`, which
-//! re-checks the session under the worker lifecycle lock). Nothing listens on
-//! that port before then, so the browser has no way out in between.
+//! re-checks the session under the worker lifecycle lock). Until then the app
+//! itself holds that port and closes every connection (`local_ports.rs`), so
+//! the browser has no way out in between and no other program can take the
+//! port. A session cut before a restart of the app is brought back the same
+//! way (`proxy_manager/adoption.rs`).
 //!
 //! The exit is compared with the place the browser was launched for (the
 //! country and time zone its fingerprint carries). A proxy without a fixed
@@ -26,6 +29,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::browser::ProxySettings;
 use crate::events;
 use crate::proxy_manager::PROXY_MANAGER;
@@ -34,9 +39,12 @@ use crate::proxy_manager::PROXY_MANAGER;
 const RETRY_DELAYS_SECS: [u64; 3] = [15, 30, 60];
 /// How long one exit lookup through the probe worker may take.
 const EXIT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// A session cut by an earlier run of the app is announced once the window
+/// has had time to load.
+const RESUME_DELAY: Duration = Duration::from_secs(5);
 
 /// What a worker start of a profile was given, so the same worker can be
-/// started again. Kept in memory only: it holds the proxy's credentials.
+/// started again. Holds the proxy's credentials.
 #[derive(Clone, Debug)]
 pub struct WorkerStart {
   pub settings: ProxySettings,
@@ -67,7 +75,8 @@ pub enum Restart {
 }
 
 /// Where the browser behind a local port was told it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LaunchExit {
   /// The fingerprint took the exit's place at launch.
   Follows(ExitPlace),
@@ -77,7 +86,7 @@ pub enum LaunchExit {
   Fixed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExitPlace {
   pub timezone: String,
   pub country: Option<String>,
@@ -229,6 +238,13 @@ pub fn start_is_current(profile_id: &str, generation: u64) -> bool {
     .unwrap_or(false)
 }
 
+/// Whether this run of the app has started or taken over the profile.
+pub fn has_start(profile_id: &str) -> bool {
+  STARTS
+    .lock()
+    .is_ok_and(|starts| starts.contains_key(profile_id))
+}
+
 fn current_start(profile_id: &str) -> Option<(u64, WorkerStart)> {
   STARTS.lock().ok()?.get(profile_id).cloned()
 }
@@ -259,8 +275,36 @@ pub fn note_launch_exit(local_url: Option<&str>, exit: LaunchExit) {
   else {
     return;
   };
+  restore_launch_exit(port, exit);
+  persist_launch_exit(port);
+}
+
+/// What an earlier run of the app recorded for the browser behind `port`.
+pub fn restore_launch_exit(port: u16, exit: LaunchExit) {
   if let Ok(mut exits) = LAUNCH_EXITS.lock() {
     exits.insert(port, exit);
+  }
+}
+
+pub fn launch_exit_of_port(port: u16) -> Option<LaunchExit> {
+  LAUNCH_EXITS.lock().ok()?.get(&port).cloned()
+}
+
+/// Write the launch place to the record of the worker on `port`, so the
+/// session can be brought back after a restart of the app.
+pub fn persist_launch_exit(port: u16) {
+  let Some(exit) = launch_exit_of_port(port) else {
+    return;
+  };
+  let worker = crate::proxy_storage::list_proxy_configs()
+    .into_iter()
+    .find(|worker| worker.local_port == Some(port));
+  let Some(mut worker) = worker else {
+    return;
+  };
+  worker.launch_exit = Some(exit);
+  if !crate::proxy_storage::update_proxy_config(&worker) {
+    log::warn!("Launch place not recorded proxy_worker={}", worker.id);
   }
 }
 
@@ -272,6 +316,44 @@ fn emit(profile_id: &str, payload: serde_json::Value) {
   }
 }
 
+/// Wait again for the proxy of a session an earlier run of the app had cut.
+/// Its port must be held already.
+pub fn resume(
+  app_handle: tauri::AppHandle,
+  profile_id: &str,
+  session: CutSession,
+  start: WorkerStart,
+  launch_exit: Option<LaunchExit>,
+) {
+  remember_start(profile_id, session.local_port, true, start);
+  if let Some(exit) = launch_exit {
+    restore_launch_exit(session.local_port, exit);
+  }
+  let Some((generation, _)) = current_start(profile_id) else {
+    return;
+  };
+  log::info!(
+    "Cut session of an earlier run found profile={profile_id} port={}",
+    session.local_port
+  );
+  let profile_id = profile_id.to_string();
+  tauri::async_runtime::spawn(async move {
+    tokio::time::sleep(RESUME_DELAY).await;
+    if !start_is_current(&profile_id, generation) {
+      return;
+    }
+    emit(
+      &profile_id,
+      serde_json::json!({
+        "status": "down",
+        "at": crate::proxy_manager::now_secs(),
+        "code": "PROXY_UPSTREAM_UNREACHABLE",
+      }),
+    );
+    begin(app_handle, &profile_id, session);
+  });
+}
+
 /// Start waiting for the proxy of a session the kill switch just cut.
 pub fn begin(app_handle: tauri::AppHandle, profile_id: &str, session: CutSession) {
   let Some((generation, start)) = current_start(profile_id) else {
@@ -281,10 +363,7 @@ pub fn begin(app_handle: tauri::AppHandle, profile_id: &str, session: CutSession
   // that could not be placed), or when the recorded start is not the one the
   // cut worker ran (its route changed since), a new exit cannot be checked:
   // the session stays cut and the banner asks for a restart, as before.
-  let has_launch_exit = LAUNCH_EXITS
-    .lock()
-    .map(|exits| exits.contains_key(&session.local_port))
-    .unwrap_or(false);
+  let has_launch_exit = launch_exit_of_port(session.local_port).is_some();
   if !has_launch_exit || !same_upstream(&start, &session) {
     return;
   }
@@ -341,6 +420,7 @@ async fn wait_and_reconnect(
         "Reconnect dropped, browser gone profile={profile_id} pid={}",
         session.browser_pid
       );
+      crate::local_ports::release_ports_of_gone_browsers().await;
       return Err("SESSION_ENDED");
     }
     if !start_is_current(profile_id, generation) {
@@ -401,10 +481,7 @@ async fn try_once(
   let now = crate::geolocation::get_geolocation(&exit)
     .ok()
     .map(|geo| ExitPlace::of(&geo));
-  let launch = LAUNCH_EXITS
-    .lock()
-    .ok()
-    .and_then(|exits| exits.get(&session.local_port).cloned());
+  let launch = launch_exit_of_port(session.local_port);
   let check = compare_exit(launch.as_ref(), now.as_ref());
   let elsewhere = Elsewhere::of(check, launch.as_ref(), now);
   match PROXY_MANAGER

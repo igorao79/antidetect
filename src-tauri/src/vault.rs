@@ -116,26 +116,21 @@ pub fn install_key() -> Result<[u8; KEY_LEN], String> {
   Ok(key)
 }
 
-/// Write a fresh key next to the sealed files. Written to a sibling first and
-/// renamed into place, so a crash mid-write never leaves a short key behind.
+/// Write a fresh key next to the sealed files, readable by its owner only from
+/// the first byte.
 fn mint_key(path: &Path) -> Result<[u8; KEY_LEN], String> {
   let key: [u8; KEY_LEN] = rand::rng().random();
   if let Some(parent) = path.parent() {
     std::fs::create_dir_all(parent)
       .map_err(|e| format!("Could not create the settings folder: {e}"))?;
   }
-  let staging = path.with_extension("key.tmp");
-  std::fs::write(&staging, key).map_err(|e| format!("Could not write the vault key: {e}"))?;
-  crate::app_dirs::restrict_to_owner(&staging);
-  if let Err(e) = std::fs::rename(&staging, path) {
-    let _ = std::fs::remove_file(&staging);
+  if let Err(e) = crate::app_dirs::write_owner_only(path, &key) {
     // Another process minted the key first; theirs is the one to keep.
     if path.exists() {
       return install_key();
     }
-    return Err(format!("Could not place the vault key: {e}"));
+    return Err(format!("Could not write the vault key: {e}"));
   }
-  crate::app_dirs::restrict_to_owner(path);
   Ok(key)
 }
 
@@ -169,12 +164,11 @@ fn seal_with(file: &Path, magic: &[u8; 6], secret: &str, material: &[u8]) -> Res
   data.extend_from_slice(&ciphertext);
 
   forget(file);
-  let written = std::fs::write(file, data).map_err(|e| format!("Failed to write file: {e}"));
+  let written = crate::app_dirs::write_owner_only(file, &data)
+    .map_err(|e| format!("Failed to write file: {e}"));
   // File times can be too coarse to show two quick writes apart.
   forget(file);
-  written?;
-  crate::app_dirs::restrict_to_owner(file);
-  Ok(())
+  written
 }
 
 /// The parts of a sealed file, once the layout has been checked.

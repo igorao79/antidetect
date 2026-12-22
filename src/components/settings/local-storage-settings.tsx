@@ -19,12 +19,13 @@ import {
 } from "@/components/ui/select";
 import { translateBackendError } from "@/lib/backend-errors";
 import { formatBytes } from "@/lib/format-bytes";
-import { autoKey, monthOf, readLimit, writeLimit } from "@/lib/profile-limits";
+import { monthOf, readLimit, writeLimit } from "@/lib/profile-limits";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 import type { BrowserProfile, TrafficSnapshot } from "@/types";
 
 interface Backup {
   id: string;
+  source: string;
   name: string;
   created: number;
   bytes: number;
@@ -42,29 +43,42 @@ interface Usage {
 interface Report {
   profiles: Usage[];
   backups: Backup[];
+  unreadable: { id: string; bytes: number }[];
+  automatic: string[];
   restored?: string;
 }
-type Action = "list" | "scan" | "restore" | "delete" | "create" | "clearCache";
+type Action =
+  | "list"
+  | "scan"
+  | "restore"
+  | "delete"
+  | "create"
+  | "clearCache"
+  | "automaticOn"
+  | "automaticOff";
 type Pending = {
   action: "restore" | "delete" | "clearCache";
   id: string;
   name: string;
+  /** The profile the copy was made from is still here. */
+  twin?: boolean;
 };
 
 function ProfileOptions({
   profile,
   busy,
+  automatic,
   create,
+  setAutomatic,
 }: {
   profile: BrowserProfile;
   busy: boolean;
+  automatic: boolean;
   create: () => void;
+  setAutomatic: (on: boolean) => void;
 }) {
   const { t } = useTranslation();
   const id = profile.id;
-  const [automatic, setAutomatic] = useState(
-    () => localStorage.getItem(autoKey(id)) === "1",
-  );
   const [limit, setLimit] = useState(() => readLimit(id));
   const [mb, setMb] = useState(() => limit?.mb.toString() ?? "");
   const [saving, setSaving] = useState(false);
@@ -119,11 +133,8 @@ function ProfileOptions({
           <Switch
             id="owl-backup-auto"
             checked={automatic}
-            onCheckedChange={(v) => {
-              if (v) localStorage.setItem(autoKey(id), "1");
-              else localStorage.removeItem(autoKey(id));
-              setAutomatic(v);
-            }}
+            disabled={busy}
+            onCheckedChange={setAutomatic}
           />
           {t("localTools.auto")}
         </label>
@@ -180,6 +191,8 @@ export function LocalStorageSettings() {
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [selected, setSelected] = useState("");
   const [copies, setCopies] = useState<Backup[]>([]);
+  const [unreadable, setUnreadable] = useState<Report["unreadable"]>([]);
+  const [automatic, setAutomatic] = useState<string[]>([]);
   const [usage, setUsage] = useState<Usage[] | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -195,6 +208,8 @@ export function LocalStorageSettings() {
           id,
         });
         setCopies(report.backups);
+        setUnreadable(report.unreadable);
+        setAutomatic(report.automatic);
         if (action === "scan") setUsage(report.profiles);
         if (action === "restore") setUsage(null);
         if (action === "clearCache")
@@ -228,7 +243,11 @@ export function LocalStorageSettings() {
     return () => window.removeEventListener("owl-backups-updated", load);
   }, [refresh]);
   const total = usage?.reduce((n, row) => n + (row.bytes ?? 0), 0) ?? 0;
-  const backupTotal = copies.reduce((n, row) => n + row.bytes, 0);
+  const backupTotal = [...copies, ...unreadable].reduce(
+    (n, row) => n + row.bytes,
+    0,
+  );
+  const sourceOf = (copy: Backup) => profiles.find((p) => p.id === copy.source);
   const matches = (name: string) =>
     name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   return (
@@ -258,7 +277,14 @@ export function LocalStorageSettings() {
               key={selectedProfile.id}
               profile={selectedProfile}
               busy={busy}
+              automatic={automatic.includes(selectedProfile.id)}
               create={() => void refresh("create", selectedProfile.id)}
+              setAutomatic={(on) =>
+                void refresh(
+                  on ? "automaticOn" : "automaticOff",
+                  selectedProfile.id,
+                )
+              }
             />
           </div>
         )}
@@ -317,13 +343,24 @@ export function LocalStorageSettings() {
                       {formatBytes(b.bytes)}
                       {b.automatic && ` · ${t("localTools.daily")}`}
                     </div>
+                    {!b.protected && sourceOf(b)?.password_protected && (
+                      <div className="text-xs text-warning-text">
+                        {t("localTools.notProtected")}
+                      </div>
+                    )}
                   </div>
                   <Button
                     size="sm"
                     variant="soft"
                     data-slot="local-restore"
                     disabled={busy}
-                    onClick={() => setPending({ ...b, action: "restore" })}
+                    onClick={() =>
+                      setPending({
+                        ...b,
+                        action: "restore",
+                        twin: !!sourceOf(b),
+                      })
+                    }
                   >
                     {t("trash.restore")}
                   </Button>
@@ -340,6 +377,32 @@ export function LocalStorageSettings() {
               ))}
           </div>
         )}
+        {unreadable.map((copy) => (
+          <div
+            key={copy.id}
+            className="flex items-center gap-2"
+            data-slot="local-copy-unreadable"
+          >
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              {t("localTools.unreadable")} · {formatBytes(copy.bytes)}
+            </p>
+            <Button
+              size="icon"
+              variant="subtle"
+              disabled={busy}
+              aria-label={t("common.buttons.delete")}
+              onClick={() =>
+                setPending({
+                  id: copy.id,
+                  name: t("localTools.backups"),
+                  action: "delete",
+                })
+              }
+            >
+              <LuTrash2 />
+            </Button>
+          </div>
+        ))}
         {usage && (
           <div
             className="max-h-72 divide-y divide-foreground/10 overflow-y-auto"
@@ -399,7 +462,7 @@ export function LocalStorageSettings() {
           title={pending.name}
           description={
             pending.action === "restore"
-              ? t("localTools.restore")
+              ? `${t("localTools.restore")}${pending.twin ? ` ${t("localTools.twin")}` : ""}`
               : pending.action === "delete"
                 ? t("localTools.delete")
                 : `${t("localTools.cache")} · ${pending.name}?`

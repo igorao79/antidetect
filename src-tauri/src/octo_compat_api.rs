@@ -14,7 +14,15 @@
 //! The profile, proxy and tag calls of Octo's cloud automation API
 //! (`/api/v2/automation/profiles`, `/proxies`, `/tags`: list, read, create,
 //! edit, delete, cookie import) are served here too, against local data, with
-//! Octo's `{success, msg, data, code}` envelope.
+//! Octo's `{success, msg, data, code}` envelope. What a profile or proxy body
+//! may say, and which of Octo's fields mean nothing here, is in `request.rs`.
+
+mod answer;
+mod deletion;
+mod inline_proxy;
+mod profiles;
+mod proxies;
+mod request;
 
 use axum::{
   extract::{Path, Query, Request, State},
@@ -25,12 +33,16 @@ use axum::{
   Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::local_api_guard::{scripts_only, serve};
+use crate::profile::edit;
 use crate::profile::{BrowserProfile, ProfileManager};
+use answer::{bad_request, envelope, manager_error, ApiError, ApiResult, Body};
+use request::{check_flags, Fields, IGNORED_START_FIELDS};
 
 pub const DEFAULT_PORT: u16 = 58888;
 
@@ -52,20 +64,6 @@ struct ApiState {
   app_handle: tauri::AppHandle,
 }
 
-type ApiResult = Result<Response, ApiError>;
-
-struct ApiError(StatusCode, String);
-
-impl IntoResponse for ApiError {
-  fn into_response(self) -> Response {
-    (self.0, Json(json!({ "error": self.1 }))).into_response()
-  }
-}
-
-fn bad_request(msg: impl Into<String>) -> ApiError {
-  ApiError(StatusCode::BAD_REQUEST, msg.into())
-}
-
 /// `debug_port` is `true` (pick a free port), `false`/absent (pick one too:
 /// automation always needs it) or a fixed port number.
 #[derive(Deserialize, Default)]
@@ -74,6 +72,8 @@ enum DebugPort {
   // Either value picks a free port; the flag is only parsed.
   Flag(#[allow(dead_code)] bool),
   Port(u16),
+  /// Octo answers the port as text, and scripts send it back that way.
+  Text(String),
   #[default]
   Unset,
 }
@@ -91,6 +91,14 @@ struct StartRequest {
   flags: Vec<String>,
   #[serde(default)]
   url: Option<String>,
+  /// Opens a password-protected profile that is locked.
+  #[serde(default)]
+  password: Option<String>,
+  /// What the call that led here already found to have no effect.
+  #[serde(skip)]
+  ignored: Vec<String>,
+  #[serde(flatten)]
+  rest: serde_json::Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +116,9 @@ struct ProfileState {
   debug_port: u16,
   browser_pid: Option<u32>,
   browser: String,
+  /// The fields of the request that have no effect here.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  ignored: Vec<String>,
 }
 
 fn normalize_id(id: &str) -> String {
@@ -175,8 +186,15 @@ async fn ws_endpoint(browser: &str, port: u16) -> String {
   format!("ws://127.0.0.1:{port}/devtools/browser")
 }
 
-async fn start_profile(State(state): State<ApiState>, Json(req): Json<StartRequest>) -> ApiResult {
+async fn start_profile(State(state): State<ApiState>, Body(req): Body<StartRequest>) -> ApiResult {
   let profile = find_profile(&req.uuid)?;
+  let mut rest = Fields::new("", Value::Object(req.rest))?;
+  rest.ignore(&IGNORED_START_FIELDS);
+  let mut ignored = req.ignored;
+  ignored.extend(rest.finish()?);
+  if check_flags("flags", &req.flags)? {
+    ignored.push("flags".to_string());
+  }
   if crate::browser_runner::browser_is_running_for(&profile.id.to_string()) {
     return Err(ApiError(
       StatusCode::CONFLICT,
@@ -190,17 +208,28 @@ async fn start_profile(State(state): State<ApiState>, Json(req): Json<StartReque
   }
   if !req.flags.is_empty() {
     log::info!(
-      "Local API: ignoring {} custom flag(s) for profile {}",
-      req.flags.len(),
-      profile.name
+      "Local API custom flags ignored profile={} count={}",
+      profile.id,
+      req.flags.len()
     );
   }
 
   let port = match req.debug_port {
     DebugPort::Port(port) if port >= 1024 => port,
     DebugPort::Port(_) => return Err(bad_request("debug_port must be 1024-65534")),
+    DebugPort::Text(text) => text
+      .trim()
+      .parse()
+      .ok()
+      .filter(|port| *port >= 1024)
+      .ok_or_else(|| bad_request("debug_port must be 1024-65534"))?,
     DebugPort::Flag(_) | DebugPort::Unset => free_port().await?,
   };
+  if let Some(password) = req.password.filter(|password| !password.is_empty()) {
+    crate::profile::password::unlock_profile(profile.id.to_string(), password)
+      .await
+      .map_err(manager_error)?;
+  }
 
   crate::team_lock::acquire_team_lock_if_needed(&profile)
     .await
@@ -212,8 +241,18 @@ async fn start_profile(State(state): State<ApiState>, Json(req): Json<StartReque
     req.url,
     crate::browser_runner::LaunchOptions::automation(Some(port), req.headless),
   )
-  .await
-  .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+  .await;
+  let launched = match launched {
+    Ok(launched) => launched,
+    Err(e) => {
+      // Taken above, so nothing else gives it back. A browser that did start
+      // (another launch won) keeps it.
+      if !crate::browser_runner::browser_is_running_for(&profile.id.to_string()) {
+        crate::team_lock::release_team_lock_if_needed(&profile).await;
+      }
+      return Err(ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+    }
+  };
 
   let session = Session {
     headless: req.headless,
@@ -236,12 +275,13 @@ async fn start_profile(State(state): State<ApiState>, Json(req): Json<StartReque
       debug_port: session.debug_port,
       browser_pid: launched.process_id,
       browser: launched.browser,
+      ignored,
     })
     .into_response(),
   )
 }
 
-async fn stop_profile(State(state): State<ApiState>, Json(req): Json<UuidRequest>) -> ApiResult {
+async fn stop_profile(State(state): State<ApiState>, Body(req): Body<UuidRequest>) -> ApiResult {
   let profile = find_profile(&req.uuid)?;
   crate::browser_runner::BrowserRunner::instance()
     .kill_browser_process(state.app_handle.clone(), &profile)
@@ -251,11 +291,10 @@ async fn stop_profile(State(state): State<ApiState>, Json(req): Json<UuidRequest
   if let Ok(mut sessions) = SESSIONS.lock() {
     sessions.remove(&octo_uuid(&profile));
   }
+  if profile.temporary {
+    inline_proxy::sweep(&state.app_handle);
+  }
   Ok(Json(json!({ "msg": "Profile stopped" })).into_response())
-}
-
-fn envelope(data: serde_json::Value) -> Response {
-  Json(json!({ "success": true, "msg": "", "data": data, "code": null })).into_response()
 }
 
 fn profile_json(profile: &BrowserProfile) -> serde_json::Value {
@@ -264,6 +303,8 @@ fn profile_json(profile: &BrowserProfile) -> serde_json::Value {
     "title": profile.name,
     "tags": profile.tags,
     "description": profile.note,
+    "start_pages": profile.start_urls,
+    "has_password": profile.password_protected,
     "browser": profile.browser,
     "version": profile.version,
     "proxy": profile.proxy_id.as_ref().map(|id| json!({ "uuid": id })),
@@ -346,60 +387,9 @@ async fn get_profile(Path(uuid): Path<String>) -> ApiResult {
   Ok(envelope(profile_json(&find_profile(&uuid)?)))
 }
 
-/// A field that tells "left out" from "set to null".
-fn present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-  T: Deserialize<'de>,
-  D: serde::Deserializer<'de>,
-{
-  T::deserialize(deserializer).map(Some)
-}
-
-/// Octo's profile edit: only the fields that are sent change.
-#[derive(Deserialize)]
-struct UpdateProfileRequest {
-  #[serde(default)]
-  title: Option<String>,
-  #[serde(default)]
-  description: Option<String>,
-  #[serde(default)]
-  tags: Option<Vec<String>>,
-  /// `{ "uuid": "<proxy id>" }` attaches a stored proxy, `null` detaches it.
-  #[serde(default, deserialize_with = "present")]
-  proxy: Option<Option<UuidRequest>>,
-}
-
-async fn update_profile(
-  State(state): State<ApiState>,
-  Path(uuid): Path<String>,
-  Json(req): Json<UpdateProfileRequest>,
-) -> ApiResult {
-  let id = find_profile(&uuid)?.id.to_string();
-  let manager = ProfileManager::instance();
-  let app_handle = &state.app_handle;
-  if let Some(title) = req.title {
-    manager
-      .rename_profile(app_handle, &id, &title)
-      .map_err(|e| bad_request(e.to_string()))?;
-  }
-  if let Some(description) = req.description {
-    let note = Some(description).filter(|text| !text.trim().is_empty());
-    manager
-      .update_profile_note(app_handle, &id, note)
-      .map_err(|e| bad_request(e.to_string()))?;
-  }
-  if let Some(tags) = req.tags {
-    manager
-      .update_profile_tags(app_handle, &id, tags)
-      .map_err(|e| bad_request(e.to_string()))?;
-  }
-  if let Some(proxy) = req.proxy {
-    manager
-      .update_profile_proxy(app_handle.clone(), &id, proxy.map(|p| p.uuid))
-      .await
-      .map_err(|e| bad_request(e.to_string()))?;
-  }
-  Ok(envelope(profile_json(&find_profile(&uuid)?)))
+/// The cookie calls answer 400 for whatever stopped them.
+fn cookie_error(error: String) -> ApiError {
+  ApiError(StatusCode::BAD_REQUEST, error)
 }
 
 /// Octo's cookie import: `cookies` is a list in the browser-extension export
@@ -412,7 +402,7 @@ struct ImportCookiesRequest {
 async fn import_cookies(
   State(state): State<ApiState>,
   Path(uuid): Path<String>,
-  Json(req): Json<ImportCookiesRequest>,
+  Body(req): Body<ImportCookiesRequest>,
 ) -> ApiResult {
   let profile = find_profile(&uuid)?;
   if crate::browser_runner::browser_is_running_for(&profile.id.to_string()) {
@@ -428,7 +418,7 @@ async fn import_cookies(
     &content,
   )
   .await
-  .map_err(bad_request)?;
+  .map_err(cookie_error)?;
   Ok(envelope(json!({
     "imported": result.cookies_imported,
     "replaced": result.cookies_replaced,
@@ -442,7 +432,7 @@ async fn export_cookies(Path(uuid): Path<String>) -> ApiResult {
   let profile = find_profile(&uuid)?;
   let exported =
     crate::cookie_manager::CookieManager::export_cookies(&profile.id.to_string(), "json")
-      .map_err(bad_request)?;
+      .map_err(cookie_error)?;
   let cookies: serde_json::Value = serde_json::from_str(&exported)
     .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
   Ok(envelope(cookies))
@@ -461,365 +451,39 @@ async fn list_tags() -> ApiResult {
     .collect::<Vec<_>>())))
 }
 
-#[derive(Deserialize, Default)]
-struct OctoFingerprint {
-  /// Octo's `win` / `mac` / `lin`.
-  #[serde(default)]
-  os: Option<String>,
+/// Scripts ask this to learn whether the client is up and signed in. There is
+/// no account here: the name is the one this app has on its Owl server.
+async fn username() -> ApiResult {
+  let name = crate::workspace::current().map_or("Owl".to_string(), |info| info.member.name);
+  Ok(Json(json!({ "username": name })).into_response())
 }
 
-#[derive(Deserialize)]
-struct CreateProfileRequest {
-  title: String,
-  #[serde(default)]
-  tags: Vec<String>,
-  #[serde(default)]
-  fingerprint: OctoFingerprint,
-  /// Stored proxy to attach, as `{ "uuid": "<proxy id>" }`.
-  #[serde(default)]
-  proxy: Option<UuidRequest>,
-  /// Antidetect extension: the engine, `camoufox` (default), `fury` or
-  /// `wayfern`.
-  #[serde(default)]
-  browser: Option<String>,
-  /// Antidetect extension, Camoufox only: the language of the
-  /// browser's own interface, when it should differ from the profile's.
-  #[serde(default)]
-  interface_language: Option<String>,
-}
-
-fn fingerprint_os(os: Option<&str>) -> Result<Option<String>, ApiError> {
-  Ok(match os.map(str::to_ascii_lowercase).as_deref() {
-    None => None,
-    Some("win" | "windows") => Some("windows".to_string()),
-    Some("mac" | "macos") => Some("macos".to_string()),
-    Some("lin" | "linux") => Some("linux".to_string()),
-    Some(other) => return Err(bad_request(format!("unsupported fingerprint os: {other}"))),
-  })
-}
-
-async fn create_profile(
-  State(state): State<ApiState>,
-  Json(req): Json<CreateProfileRequest>,
-) -> ApiResult {
-  let profile = create_from_request(&state.app_handle, req).await?;
-  Ok(envelope(profile_json(&profile)))
-}
-
-async fn create_from_request(
-  app_handle: &tauri::AppHandle,
-  req: CreateProfileRequest,
-) -> Result<BrowserProfile, ApiError> {
-  let browser = req.browser.as_deref().unwrap_or("camoufox").to_string();
-  let os = fingerprint_os(req.fingerprint.os.as_deref())?;
-  let interface_language = match req.interface_language.as_deref() {
-    None => None,
-    Some(language) => Some(
-      crate::interface_language::clean_tag(language)
-        .ok_or_else(|| bad_request(format!("not a language tag: {language}")))?,
-    ),
-  };
-  let (camoufox_config, wayfern_config) = match browser.as_str() {
-    "camoufox" => (
-      Some(crate::camoufox_manager::CamoufoxConfig {
-        os,
-        interface_language: interface_language.clone(),
-        ..Default::default()
-      }),
-      None,
-    ),
-    "wayfern" => (
-      None,
-      Some(crate::wayfern_manager::WayfernConfig {
-        os,
-        ..Default::default()
-      }),
-    ),
-    // A Fury profile draws its own machine, of this computer's OS.
-    "fury" => (None, None),
-    other => return Err(bad_request(format!("unsupported browser: {other}"))),
-  };
-  let mut versions = crate::downloaded_browsers_registry::DownloadedBrowsersRegistry::instance()
-    .get_downloaded_versions(&browser);
-  versions.sort_by(|a, b| crate::api_client::compare_versions(b, a));
-  let version = versions
-    .into_iter()
-    .next()
-    .ok_or_else(|| bad_request(format!("{browser} is not downloaded yet")))?;
-
-  let manager = ProfileManager::instance();
-  let profile = manager
-    .create_profile_with_group(
-      app_handle,
-      &req.title,
-      &browser,
-      &version,
-      "stable",
-      req.proxy.map(|p| p.uuid),
-      None,
-      camoufox_config,
-      wayfern_config,
-      None,
-      false,
-      None,
-      None,
-      None,
-    )
+/// The installed version and the newest one. The app updates itself, so
+/// nothing here ever requires an update.
+async fn app_version() -> ApiResult {
+  let current = crate::app_auto_updater::AppAutoUpdater::get_current_version();
+  let latest = crate::app_auto_updater::check_for_app_updates()
     .await
-    .map_err(|e| bad_request(e.to_string()))?;
-  let profile = if req.tags.is_empty() {
-    profile
-  } else {
-    manager
-      .update_profile_tags(app_handle, &profile.id.to_string(), req.tags)
-      .map_err(|e| bad_request(e.to_string()))?
-  };
-  Ok(profile)
-}
-
-/// A `start` request and a `create` request in one body: Octo's one-time
-/// profile takes the profile's settings beside the launch options.
-#[derive(Deserialize)]
-struct OneTimeStartRequest {
-  #[serde(default)]
-  title: Option<String>,
-  #[serde(default)]
-  tags: Vec<String>,
-  #[serde(default)]
-  fingerprint: OctoFingerprint,
-  #[serde(default)]
-  proxy: Option<UuidRequest>,
-  #[serde(default)]
-  browser: Option<String>,
-  #[serde(default)]
-  headless: bool,
-  #[serde(default)]
-  debug_port: DebugPort,
-  #[serde(default)]
-  flags: Vec<String>,
-  #[serde(default)]
-  url: Option<String>,
-}
-
-/// Create a profile that lives for one session and start it. Its data stays
-/// in memory, and the profile is deleted when its browser stops.
-async fn start_one_time_profile(
-  State(state): State<ApiState>,
-  Json(req): Json<OneTimeStartRequest>,
-) -> ApiResult {
-  let title = req
-    .title
-    .unwrap_or_else(|| format!("One-time {}", now_secs()));
-  let created = create_from_request(
-    &state.app_handle,
-    CreateProfileRequest {
-      title,
-      tags: req.tags,
-      fingerprint: req.fingerprint,
-      proxy: req.proxy,
-      browser: req.browser,
-      interface_language: None,
-    },
+    .map_err(manager_error)?
+    .map_or_else(|| current.clone(), |update| update.new_version);
+  Ok(
+    Json(json!({ "current": current, "latest": latest, "update_required": false })).into_response(),
   )
-  .await?;
-  let manager = ProfileManager::instance();
-  let profile = manager
-    .mark_profile_temporary(&created.id.to_string())
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-  let started = start_profile(
-    State(state.clone()),
-    Json(StartRequest {
-      uuid: octo_uuid(&profile),
-      headless: req.headless,
-      debug_port: req.debug_port,
-      flags: req.flags,
-      url: req.url,
-    }),
-  )
-  .await;
-  if started.is_err() {
-    // Nothing will ever stop a browser that did not start, so nothing else
-    // would delete the profile.
-    if let Err(e) = manager.delete_profile_permanently(&state.app_handle, &profile.id.to_string()) {
-      log::warn!("Could not delete one-time profile {}: {e}", profile.name);
-    }
-  }
-  started
 }
 
 #[derive(Deserialize)]
-struct DeleteProfilesRequest {
-  uuids: Vec<String>,
+struct CreateTagRequest {
+  name: String,
 }
 
-/// Moves the profiles to the trash, like Octo's delete without `skip_trash_bin`.
-async fn delete_profiles(
-  State(state): State<ApiState>,
-  Json(req): Json<DeleteProfilesRequest>,
-) -> ApiResult {
-  let profiles: Vec<BrowserProfile> = req
-    .uuids
-    .iter()
-    .map(|uuid| find_profile(uuid))
-    .collect::<Result<_, _>>()?;
-  for profile in &profiles {
-    ProfileManager::instance()
-      .delete_profile(&state.app_handle, &profile.id.to_string())
-      .map_err(|e| bad_request(e.to_string()))?;
-  }
-  Ok(envelope(json!({ "deleted": profiles.len() })))
-}
-
-fn proxy_json(proxy: &crate::proxy_manager::StoredProxy) -> serde_json::Value {
-  json!({
-    "uuid": proxy.id,
-    "title": proxy.name,
-    "type": proxy.proxy_settings.proxy_type,
-    "host": proxy.proxy_settings.host,
-    "port": proxy.proxy_settings.port,
-    "login": proxy.proxy_settings.username,
-  })
-}
-
-async fn list_proxies() -> ApiResult {
-  let proxies = crate::proxy_manager::PROXY_MANAGER.get_stored_proxies();
-  Ok(envelope(json!(proxies
-    .iter()
-    .map(proxy_json)
-    .collect::<Vec<_>>())))
-}
-
-/// Octo's proxy shape: `type` is `http`, `https`, `socks5` (or `socks4`).
-#[derive(Deserialize)]
-struct CreateProxyRequest {
-  title: String,
-  #[serde(rename = "type")]
-  proxy_type: String,
-  host: String,
-  port: u16,
-  #[serde(default)]
-  login: Option<String>,
-  #[serde(default)]
-  password: Option<String>,
-}
-
-async fn create_proxy(
-  State(state): State<ApiState>,
-  Json(req): Json<CreateProxyRequest>,
-) -> ApiResult {
-  let proxy_type = supported_proxy_type(&req.proxy_type)?;
-  if req.host.trim().is_empty() || req.port == 0 {
-    return Err(bad_request("host and port are required"));
-  }
-  let proxy = crate::proxy_manager::PROXY_MANAGER
-    .create_stored_proxy(
-      &state.app_handle,
-      req.title,
-      crate::browser::ProxySettings {
-        proxy_type,
-        host: req.host.trim().to_string(),
-        port: req.port,
-        username: req.login.filter(|v| !v.is_empty()),
-        password: req.password.filter(|v| !v.is_empty()),
-        vless_uri: None,
-      },
-    )
-    .map_err(bad_request)?;
-  Ok(envelope(proxy_json(&proxy)))
-}
-
-/// Octo's proxy edit: only the fields that are sent change.
-#[derive(Deserialize)]
-struct UpdateProxyRequest {
-  #[serde(default)]
-  title: Option<String>,
-  #[serde(default, rename = "type")]
-  proxy_type: Option<String>,
-  #[serde(default)]
-  host: Option<String>,
-  #[serde(default)]
-  port: Option<u16>,
-  #[serde(default)]
-  login: Option<String>,
-  #[serde(default)]
-  password: Option<String>,
-}
-
-fn supported_proxy_type(proxy_type: &str) -> Result<String, ApiError> {
-  let proxy_type = proxy_type.to_ascii_lowercase();
-  if matches!(
-    proxy_type.as_str(),
-    "http" | "https" | "socks4" | "socks5" | "ssh"
-  ) {
-    Ok(proxy_type)
-  } else {
-    Err(bad_request(format!("unsupported proxy type: {proxy_type}")))
-  }
-}
-
-async fn update_proxy(
-  State(state): State<ApiState>,
-  Path(uuid): Path<String>,
-  Json(req): Json<UpdateProxyRequest>,
-) -> ApiResult {
-  let current = crate::proxy_manager::PROXY_MANAGER
-    .get_stored_proxies()
-    .into_iter()
-    .find(|proxy| proxy.id == uuid)
-    .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("proxy {uuid} not found")))?;
-  let touches_settings = req.proxy_type.is_some()
-    || req.host.is_some()
-    || req.port.is_some()
-    || req.login.is_some()
-    || req.password.is_some();
-  let settings = if touches_settings {
-    let mut settings = current.proxy_settings.clone();
-    if let Some(proxy_type) = req.proxy_type.as_deref() {
-      settings.proxy_type = supported_proxy_type(proxy_type)?;
-    }
-    if let Some(host) = req.host {
-      settings.host = host.trim().to_string();
-    }
-    if let Some(port) = req.port {
-      settings.port = port;
-    }
-    if let Some(login) = req.login {
-      settings.username = Some(login).filter(|v| !v.is_empty());
-    }
-    if let Some(password) = req.password {
-      settings.password = Some(password).filter(|v| !v.is_empty());
-    }
-    if settings.host.is_empty() || settings.port == 0 {
-      return Err(bad_request("host and port are required"));
-    }
-    Some(settings)
-  } else {
-    None
-  };
-  let proxy = crate::proxy_manager::PROXY_MANAGER
-    .update_stored_proxy(&state.app_handle, &uuid, req.title, settings)
-    .map_err(bad_request)?;
-  Ok(envelope(proxy_json(&proxy)))
-}
-
-async fn delete_proxy(State(state): State<ApiState>, Path(uuid): Path<String>) -> ApiResult {
-  crate::proxy_manager::PROXY_MANAGER
-    .delete_stored_proxy(&state.app_handle, &uuid)
-    .map_err(bad_request)?;
-  Ok(envelope(json!({ "deleted": 1 })))
-}
-
-async fn delete_proxies(
-  State(state): State<ApiState>,
-  Json(req): Json<DeleteProfilesRequest>,
-) -> ApiResult {
-  for uuid in &req.uuids {
-    crate::proxy_manager::PROXY_MANAGER
-      .delete_stored_proxy(&state.app_handle, uuid)
-      .map_err(bad_request)?;
-  }
-  Ok(envelope(json!({ "deleted": req.uuids.len() })))
+/// A tag exists here once a profile carries it, so there is nothing to store;
+/// the answer is the tag a profile can be given.
+async fn create_tag(Body(req): Body<CreateTagRequest>) -> ApiResult {
+  let name = edit::checked_tags(vec![req.name])
+    .map_err(manager_error)?
+    .pop()
+    .ok_or_else(|| bad_request("name is required"))?;
+  Ok(envelope(json!({ "uuid": name, "name": name })))
 }
 
 /// The robot's own request, with the profiles named the way this API names
@@ -838,7 +502,7 @@ fn cookie_robot_json() -> serde_json::Value {
 /// Not part of Octo's API: start the Cookie Robot on a set of profiles.
 async fn start_cookie_robot(
   State(state): State<ApiState>,
-  Json(req): Json<CookieRobotBody>,
+  Body(req): Body<CookieRobotBody>,
 ) -> ApiResult {
   let mut request = req.request;
   request.profile_ids.clear();
@@ -874,7 +538,7 @@ struct SynchronizerStopRequest {
 /// in the followers.
 async fn start_synchronizer(
   State(state): State<ApiState>,
-  Json(req): Json<SynchronizerStartRequest>,
+  Body(req): Body<SynchronizerStartRequest>,
 ) -> ApiResult {
   let leader = find_profile(&req.leader)?.id.to_string();
   let mut followers = Vec::new();
@@ -890,7 +554,7 @@ async fn start_synchronizer(
 
 async fn stop_synchronizer(
   State(state): State<ApiState>,
-  Json(req): Json<SynchronizerStopRequest>,
+  Body(req): Body<SynchronizerStopRequest>,
 ) -> ApiResult {
   crate::synchronizer::SynchronizerManager::instance()
     .stop_session(state.app_handle.clone(), &req.session_id)
@@ -913,7 +577,7 @@ struct SynchronizerBidiRequest {
 /// the only one the browser takes. The scenarios drive a leader and read a
 /// follower this way.
 #[cfg(debug_assertions)]
-async fn synchronizer_bidi(Json(req): Json<SynchronizerBidiRequest>) -> ApiResult {
+async fn synchronizer_bidi(Body(req): Body<SynchronizerBidiRequest>) -> ApiResult {
   let profile = find_profile(&req.uuid)?;
   let port = running_debug_port(&profile)
     .await
@@ -987,25 +651,29 @@ async fn active_profiles() -> ApiResult {
       debug_port: session.debug_port,
       browser_pid: profile.process_id,
       browser: profile.browser.clone(),
+      ignored: Vec::new(),
       uuid,
     });
   }
   Ok(Json(active).into_response())
 }
 
-/// Reject requests addressed to anything but a loopback host name. A page on
-/// a rebound DNS name reaches this socket with its own name in `Host`.
-async fn require_loopback_host(request: Request, next: Next) -> Response {
+/// Reject requests addressed to anything but a loopback host name (a page on
+/// a rebound DNS name reaches this socket with its own name in `Host`), and
+/// those the person's choice does not let in.
+async fn require_access(request: Request, next: Next) -> Response {
   let host = request
     .headers()
     .get(header::HOST)
     .and_then(|h| h.to_str().ok())
     .unwrap_or_default();
   let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
-  if matches!(name, "127.0.0.1" | "localhost" | "[::1]") {
-    next.run(request).await
-  } else {
-    ApiError(StatusCode::FORBIDDEN, "forbidden host".to_string()).into_response()
+  if !matches!(name, "127.0.0.1" | "localhost" | "[::1]") {
+    return ApiError(StatusCode::FORBIDDEN, "forbidden host".to_string()).into_response();
+  }
+  match crate::local_api_access::refusal(request.headers()) {
+    Some((status, reason)) => ApiError(status, reason.to_string()).into_response(),
+    None => next.run(request).await,
   }
 }
 
@@ -1015,16 +683,26 @@ fn router(app_handle: tauri::AppHandle) -> Router {
     .route("/api/profiles/stop", post(stop_profile))
     .route("/api/profiles/force_stop", post(stop_profile))
     .route("/api/profiles/active", get(active_profiles))
-    .route("/api/profiles/one_time/start", post(start_one_time_profile))
+    .route(
+      "/api/profiles/one_time/start",
+      post(profiles::start_one_time_profile),
+    )
+    .route(
+      "/api/profiles/password",
+      post(profiles::set_password).delete(profiles::clear_password),
+    )
+    .route("/api/proxies/check", post(proxies::check_proxy))
+    .route("/api/username", get(username))
+    .route("/api/update", get(app_version))
     .route(
       "/api/v2/automation/profiles",
       get(list_profiles)
-        .post(create_profile)
-        .delete(delete_profiles),
+        .post(profiles::create_profile)
+        .delete(profiles::delete_profiles),
     )
     .route(
       "/api/v2/automation/profiles/{uuid}",
-      get(get_profile).patch(update_profile),
+      get(get_profile).patch(profiles::update_profile),
     )
     .route(
       "/api/v2/automation/profiles/{uuid}/import_cookies",
@@ -1034,14 +712,16 @@ fn router(app_handle: tauri::AppHandle) -> Router {
       "/api/v2/automation/profiles/{uuid}/cookies",
       get(export_cookies),
     )
-    .route("/api/v2/automation/tags", get(list_tags))
+    .route("/api/v2/automation/tags", get(list_tags).post(create_tag))
     .route(
       "/api/v2/automation/proxies",
-      get(list_proxies).post(create_proxy).delete(delete_proxies),
+      get(proxies::list_proxies)
+        .post(proxies::create_proxy)
+        .delete(proxies::delete_proxies),
     )
     .route(
       "/api/v2/automation/proxies/{uuid}",
-      patch(update_proxy).delete(delete_proxy),
+      patch(proxies::update_proxy).delete(proxies::delete_proxy),
     )
     .route(
       "/api/v2/automation/synchronizer",
@@ -1059,23 +739,44 @@ fn router(app_handle: tauri::AppHandle) -> Router {
     post(synchronizer_bidi),
   );
   router
-    .layer(middleware::from_fn(require_loopback_host))
+    .layer(middleware::from_fn(require_access))
     .with_state(ApiState { app_handle })
 }
 
-/// Serve the API for the life of the app. A busy port (for example Octo
-/// Browser itself running) is logged and skipped. `ANTIDETECT_LOCAL_API_PORT`
-/// overrides the port; `0` turns the API off.
-pub fn spawn(app_handle: tauri::AppHandle) {
+/// The port the API is served on. `ANTIDETECT_LOCAL_API_PORT` overrides it;
+/// `0` turns the API off.
+pub fn port() -> Option<u16> {
   let port = std::env::var("ANTIDETECT_LOCAL_API_PORT")
     .ok()
     .and_then(|v| v.parse::<u16>().ok())
     .unwrap_or(DEFAULT_PORT);
-  if port == 0 {
+  (port != 0).then_some(port)
+}
+
+static SERVER: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
+
+/// Serve the API as the person's choice says, now and after every change of
+/// it: turned off, it leaves the port to others. A busy port (for example Octo
+/// Browser itself running) is logged and skipped.
+pub fn spawn(app_handle: tauri::AppHandle) {
+  let mut server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
+  let access = crate::local_api_access::current();
+  let served = port().filter(|_| access != crate::local_api_access::Access::Off);
+  let Some(port) = served else {
+    if let Some(running) = server.take() {
+      running.abort();
+    }
     log::info!("Octo-compatible local API disabled");
     return;
+  };
+  // A running server reads the choice at every request.
+  if server
+    .as_ref()
+    .is_some_and(|running| !running.inner().is_finished())
+  {
+    return;
   }
-  tauri::async_runtime::spawn(async move {
+  *server = Some(tauri::async_runtime::spawn(async move {
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
       Ok(listener) => listener,
       Err(e) => {
@@ -1084,10 +785,10 @@ pub fn spawn(app_handle: tauri::AppHandle) {
       }
     };
     log::info!("Octo-compatible local API listening on 127.0.0.1:{port}");
-    if let Err(e) = axum::serve(listener, router(app_handle)).await {
+    if let Err(e) = serve(listener, scripts_only(router(app_handle))).await {
       log::error!("Octo-compatible local API stopped: {e}");
     }
-  });
+  }));
 }
 
 #[cfg(test)]
@@ -1107,35 +808,6 @@ mod tests {
   }
 
   #[test]
-  fn octo_os_names_map_to_fingerprint_os() {
-    assert_eq!(
-      fingerprint_os(Some("win")).ok().flatten().as_deref(),
-      Some("windows")
-    );
-    assert_eq!(
-      fingerprint_os(Some("mac")).ok().flatten().as_deref(),
-      Some("macos")
-    );
-    assert_eq!(fingerprint_os(None).ok().flatten(), None);
-    assert!(fingerprint_os(Some("android")).is_err());
-  }
-
-  #[test]
-  fn a_profile_edit_tells_a_detached_proxy_from_an_untouched_one() {
-    let untouched: UpdateProfileRequest = serde_json::from_str(r#"{"title":"New"}"#).unwrap();
-    assert!(untouched.proxy.is_none());
-    assert_eq!(untouched.title.as_deref(), Some("New"));
-    let detached: UpdateProfileRequest = serde_json::from_str(r#"{"proxy":null}"#).unwrap();
-    assert!(matches!(detached.proxy, Some(None)));
-    let attached: UpdateProfileRequest =
-      serde_json::from_str(r#"{"proxy":{"uuid":"p1"}}"#).unwrap();
-    assert_eq!(
-      attached.proxy.flatten().map(|p| p.uuid).as_deref(),
-      Some("p1")
-    );
-  }
-
-  #[test]
   fn a_page_is_cut_only_when_a_length_is_asked_for() {
     let items: Vec<u32> = (0..7).collect();
     assert_eq!(page_of(items.clone(), 0, None), items);
@@ -1146,12 +818,13 @@ mod tests {
 
   #[test]
   fn proxy_types_are_checked_in_any_letter_case() {
-    assert_eq!(
-      supported_proxy_type("SOCKS5").ok().as_deref(),
-      Some("socks5")
-    );
-    assert_eq!(supported_proxy_type("ssh").ok().as_deref(), Some("ssh"));
-    assert!(supported_proxy_type("vless").is_err());
+    for (sent, stored) in [("SOCKS5", "socks5"), ("ssh", "ssh"), ("socks", "socks5")] {
+      assert_eq!(
+        request::supported_proxy_type(sent).ok().as_deref(),
+        Some(stored)
+      );
+    }
+    assert!(request::supported_proxy_type("vless").is_err());
   }
 
   #[test]
@@ -1160,6 +833,8 @@ mod tests {
     assert!(matches!(flag.debug_port, DebugPort::Flag(true)));
     let port: StartRequest = serde_json::from_str(r#"{"uuid":"x","debug_port":9222}"#).unwrap();
     assert!(matches!(port.debug_port, DebugPort::Port(9222)));
+    let text: StartRequest = serde_json::from_str(r#"{"uuid":"x","debug_port":"9222"}"#).unwrap();
+    assert!(matches!(text.debug_port, DebugPort::Text(port) if port == "9222"));
     let unset: StartRequest = serde_json::from_str(r#"{"uuid":"x"}"#).unwrap();
     assert!(matches!(unset.debug_port, DebugPort::Unset));
     assert!(!unset.headless);

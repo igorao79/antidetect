@@ -60,9 +60,35 @@ pub(crate) fn ensure_autoconfig_pref(resources: &Path) -> std::io::Result<bool> 
   )
 }
 
+/// Rewrite the `camoufox.cfg` of the build at `executable` with `with_hook`
+/// and let it run scripts. True when a file changed. A build without that file
+/// is an error, so a hook that never ran is seen in the log.
+pub(crate) fn install(
+  executable: &Path,
+  with_hook: impl Fn(&str) -> String,
+) -> std::io::Result<bool> {
+  let resources = super::resources_dir(executable).ok_or(std::io::ErrorKind::NotFound)?;
+  let path = crate::api_client::camoufox::config_file(&resources);
+  let cfg = std::fs::read_to_string(&path)?;
+  let prefs = ensure_autoconfig_pref(&resources)?;
+  Ok(super::write_if_changed(&path, &with_hook(&cfg))? || prefs)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_build_without_its_configuration_is_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    let (executable, resources) = super::super::test_build(root.path());
+    assert!(install(&executable, |cfg| cfg.to_string()).is_err());
+
+    std::fs::write(resources.join("camoufox.cfg"), "// camoufox\n").unwrap();
+    let hook = |cfg: &str| upsert_block(cfg, BEGIN, END, "body();\n");
+    assert!(install(&executable, hook).unwrap());
+    assert!(!install(&executable, hook).unwrap());
+  }
 
   const BEGIN: &str = "// test hook (begin)";
   const END: &str = "// test hook (end)";

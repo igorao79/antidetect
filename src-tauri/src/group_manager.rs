@@ -22,6 +22,9 @@ pub struct ProfileGroup {
   /// conflict resolution (last-write-wins); bumped on edits only.
   #[serde(default)]
   pub updated_at: Option<u64>,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  pub extra: crate::unknown_fields::UnknownFields,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,15 +77,8 @@ impl GroupManager {
   }
 
   fn load_groups_data(&self) -> Result<GroupsData, Box<dyn std::error::Error>> {
-    let groups_file = self.get_groups_file_path();
-
-    if !groups_file.exists() {
-      return Ok(GroupsData { groups: Vec::new() });
-    }
-
-    let content = fs::read_to_string(groups_file)?;
-    let groups_data: GroupsData = serde_json::from_str(&content)?;
-    Ok(groups_data)
+    let stored = crate::app_dirs::read_json(&self.get_groups_file_path())?;
+    Ok(stored.unwrap_or(GroupsData { groups: Vec::new() }))
   }
 
   fn save_groups_data(&self, groups_data: &GroupsData) -> Result<(), Box<dyn std::error::Error>> {
@@ -94,7 +90,7 @@ impl GroupManager {
     }
 
     let json = serde_json::to_string_pretty(groups_data)?;
-    fs::write(groups_file, json)?;
+    crate::app_dirs::write_owner_only(&groups_file, json.as_bytes())?;
     Ok(())
   }
 
@@ -133,6 +129,7 @@ impl GroupManager {
       sync_enabled,
       last_sync: None,
       updated_at: Some(crate::proxy_manager::now_secs()),
+      extra: Default::default(),
     };
 
     groups_data.groups.push(group.clone());
@@ -186,7 +183,7 @@ impl GroupManager {
       .ok_or_else(|| serde_json::json!({ "code": "GROUP_NOT_FOUND" }).to_string())?;
 
     group.name = name;
-    group.updated_at = Some(crate::proxy_manager::now_secs());
+    group.updated_at = Some(crate::proxy_manager::edit_stamp(group.updated_at));
     let updated_group = group.clone();
 
     self.save_groups_data(&groups_data)?;
@@ -221,11 +218,7 @@ impl GroupManager {
     let mut groups_data = self.load_groups_data()?;
 
     if let Some(existing) = groups_data.groups.iter_mut().find(|g| g.id == group.id) {
-      existing.name = group.name.clone();
-      existing.bookmarks = group.bookmarks.clone();
-      existing.sync_enabled = group.sync_enabled;
-      existing.last_sync = group.last_sync;
-      existing.updated_at = group.updated_at;
+      *existing = group.clone();
       self.save_groups_data(&groups_data)?;
     }
 
@@ -239,11 +232,7 @@ impl GroupManager {
     let mut groups_data = self.load_groups_data()?;
 
     if let Some(existing) = groups_data.groups.iter_mut().find(|g| g.id == group.id) {
-      existing.name = group.name.clone();
-      existing.bookmarks = group.bookmarks.clone();
-      existing.sync_enabled = group.sync_enabled;
-      existing.last_sync = group.last_sync;
-      existing.updated_at = group.updated_at;
+      *existing = group.clone();
     } else {
       groups_data.groups.push(group.clone());
     }
@@ -275,12 +264,12 @@ impl GroupManager {
     let mut groups_data = self.load_groups_data()?;
 
     // Remember if sync was enabled before deleting
-    let was_sync_enabled = groups_data
+    let (was_sync_enabled, edited_at) = groups_data
       .groups
       .iter()
       .find(|g| g.id == id)
-      .map(|g| g.sync_enabled)
-      .unwrap_or(false);
+      .map(|g| (g.sync_enabled, g.updated_at))
+      .unwrap_or_default();
 
     let initial_len = groups_data.groups.len();
     groups_data.groups.retain(|g| g.id != id);
@@ -298,24 +287,7 @@ impl GroupManager {
     // If sync was enabled, also delete from S3
     if was_sync_enabled {
       crate::team_activity::record("group.delete", &id, None, None);
-      let group_id_owned = id.clone();
-      let app_handle_clone = app_handle.clone();
-      tauri::async_runtime::spawn(async move {
-        match crate::sync::SyncEngine::create_from_settings(&app_handle_clone).await {
-          Ok(engine) => {
-            if let Err(e) = engine.delete_group(&group_id_owned).await {
-              log::warn!("Remote group delete failed group={group_id_owned} err=\"{e}\"");
-            } else {
-              log::info!("Remote group deleted group={group_id_owned}");
-            }
-          }
-          Err(e) => {
-            log::debug!(
-              "Remote group delete skipped: sync not configured group={group_id_owned} err=\"{e}\""
-            );
-          }
-        }
-      });
+      crate::sync::owed_deletes::delete_remote(app_handle, "groups", &id, edited_at);
     }
 
     // Emit event for reactive UI updates
@@ -346,7 +318,7 @@ impl GroupManager {
       .ok_or_else(|| serde_json::json!({ "code": "GROUP_NOT_FOUND" }).to_string())?;
 
     group.bookmarks = bookmarks;
-    group.updated_at = Some(crate::proxy_manager::now_secs());
+    group.updated_at = Some(crate::proxy_manager::edit_stamp(group.updated_at));
     let updated_group = group.clone();
 
     self.save_groups_data(&groups_data)?;

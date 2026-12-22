@@ -6,12 +6,15 @@ scenario with `python3 <scenario>.py` from this directory.
 import json, subprocess, sys, time, urllib.request, urllib.error, os
 
 BASE = "http://127.0.0.1:58888"
+# Only needed when Integrations -> API asks scripts for a token.
+TOKEN = os.environ.get("OWL_LOCAL_API_TOKEN", "")
 HERE = os.path.dirname(os.path.abspath(__file__))
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def api(method, path, body=None, headers=None, raw=False):
     data = json.dumps(body).encode() if body is not None else None
     h = {"Content-Type": "application/json"}
+    if TOKEN: h["Authorization"] = f"Bearer {TOKEN}"
     h.update(headers or {})
     req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
     try:

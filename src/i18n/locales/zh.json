@@ -585,7 +585,6 @@
     "stopAll": {
       "none": "没有正在运行的配置文件。"
     },
-    "duplicated": "已创建副本: {{name}}",
     "lockedToast": "“{{name}}”已锁定"
   },
   "createProfile": {
@@ -1292,6 +1291,15 @@
       "title": "Owl 服务器“{{name}}”的 API",
       "description": "用于读取成员、邀请和共享配置文件的脚本密钥位于“服务器”标签页。",
       "open": "打开"
+    },
+    "localApi": {
+      "label": "供脚本使用的本地 API（兼容 Octo Browser）",
+      "description": "这台电脑上的脚本通过 {{address}} 启动和管理配置文件。",
+      "stopped": "这台电脑上的脚本无法启动或管理配置文件。",
+      "open": "任何程序",
+      "token": "需要令牌",
+      "off": "关闭",
+      "tokenHint": "通过“Authorization: Bearer”或“X-Octo-Api-Token”发送。选择其他选项后再选回来会生成新令牌。"
     }
   },
   "import": {
@@ -1828,11 +1836,15 @@
       "description": "输入克隆配置文件的名称",
       "namePlaceholder": "配置文件名称",
       "button": "克隆",
-      "copiedNote": "会复制:设置和整个浏览器文件夹,包括 Cookie、已保存的登录信息和打开的标签页。会重新生成:指纹的噪声种子。不会复制:同步和密码锁。",
       "madeMany": "已创建 {{count}} 个副本",
       "buttonMany": "克隆 {{count}} 个",
       "namesHint": "副本将命名为 {{first}}、{{second}}…(已被占用的名称会跳过)",
-      "maxHint": "一次最多 {{max}} 个副本"
+      "maxHint": "一次最多 {{max}} 个副本",
+      "kindLabel": "要创建的内容",
+      "newDevice": "新设备",
+      "newDeviceHint": "设置、标签和扩展相同。使用自己的指纹，没有 Cookie 和登录信息，也还没有代理：请在首次启动前选择一个。",
+      "exactCopy": "完全副本",
+      "exactCopyHint": "复制全部内容，包括 Cookie、登录信息、打开的标签页和代理。网站能看出是同一个人，请不要当作两个账号使用。"
     },
     "duplicate": "复制",
     "openDialog": "打开设置",
@@ -1961,7 +1973,8 @@
     "archiveWithData": "包含浏览器数据",
     "archiveConfigOnly": "仅设置",
     "importButton": "导入",
-    "imported": "已导入为 {{name}}"
+    "imported": "已导入为 {{name}}",
+    "twinNotice": "导入的配置文件与存档中的是同一台设备。如果原配置文件仍在别处使用，请不要同时使用两者。"
   },
   "extensions": {
     "title": "扩展程序",
@@ -2788,6 +2801,7 @@
     "profileRunning": "配置文件运行时无法执行此操作",
     "profileEphemeral": "临时配置文件无法设置密码。退出时数据会被清除。",
     "profileMissingSalt": "配置文件缺少加密盐",
+    "profileNotSealed": "此配置文件的文件未加密。如果已在其他设备上移除密码，请在此处也移除。",
     "profileLocked": "配置文件已锁定。先输入密码。",
     "invalidProfileId": "配置文件 ID 无效",
     "passwordTooShort": "密码至少需要 {{min}} 个字符",
@@ -2917,7 +2931,8 @@
       "obfs": "此 Hysteria2 链接使用了 Owl 不支持的混淆方式。Owl 仅支持 Salamander。",
       "scheme": "这不是受支持的分享链接，必须以 vless://、vmess://、trojan://、hysteria2:// 或 hy2:// 开头。",
       "parameter": "链接中包含 Owl 不支持的选项。",
-      "malformed": "分享链接无效。"
+      "malformed": "分享链接无效。",
+      "unencrypted": "此链接传输的流量未加密：连接互联网上的服务器时，VLESS 和 Trojan 需要 TLS 或 REALITY。请向服务商索取使用 TLS 或 REALITY 的链接。"
     },
     "camoufoxRemoved": "Camoufox 已不再受支持。使用 Wayfern 重新创建此配置文件。",
     "noE2ePasswordSet": "尚未设置端到端加密密码。先设置后再同步加密数据。",
@@ -2981,7 +2996,7 @@
     "extensionUrlInvalid": "这不是 Chrome 应用商店或 Firefox Add-ons 链接、扩展程序 ID，也不是直接的 .crx、.zip 或 .xpi 链接。",
     "extensionDownloadFailed": "无法下载该扩展。检查链接和网络连接。",
     "extensionNotAnExtension": "下载的文件不是浏览器扩展。",
-    "extensionTooLarge": "该扩展过大，无法导入。",
+    "extensionTooLarge": "此扩展解压后超过 512 MB 或 20,000 个文件，因此未添加。",
     "dataRootSameAsCurrent": "那已经是当前的数据目录。",
     "dataRootDestinationInsideSource": "选择当前数据目录之外的文件夹。",
     "dataRootBrowserRunning": "移动数据目录前关闭所有正在运行的浏览器。",
@@ -3150,6 +3165,7 @@
     "syncCrossOsProfile": "来自其他操作系统的配置文件只同步其设置。",
     "syncEphemeralProfile": "临时配置文件无法同步。",
     "syncTombstoneNotCleared": "无法连接同步服务器，因此此配置文件的同步保持关闭。",
+    "syncOtherCopyNotKept": "此配置文件在两台设备上都有修改，但另一份副本无法保存，因此没有替换任何内容。请检查磁盘可用空间，然后重新同步。",
     "syncNotEnabled": "此配置文件的同步已关闭。",
     "proxyUpstreamUnreachable": "无法连接到代理。",
     "proxyUpstreamTimeout": "代理没有响应。",
@@ -3306,7 +3322,31 @@
     "agentHookBusy": "等待此例程的 Webhook 调用过多。",
     "agentRoutineDisabled": "例程已关闭。",
     "agentActionCap": "已达到每日操作上限。",
-    "localStorageOperationFailed": "操作失败 · {{detail}}"
+    "localStorageOperationFailed": "操作失败 · {{detail}}",
+    "profileSettingsNotWritten": "Owl 无法写入此配置文件的设置，因此未启动浏览器。请释放磁盘空间后重试。({{detail}})",
+    "exitLocationUnknown": "Owl 无法确定此配置文件的代理或 VPN 的出口位置，因此未启动浏览器：否则网站会看到错误的时区。请检查代理或 VPN 后重试。",
+    "engineVersionInvalid": "此配置文件中保存的引擎版本不是有效版本，因此未打开该配置文件。",
+    "engineOlderThanProfile": "此配置文件上次使用的是 {{engine}} {{used}}，而当前 Owl 只有 {{offered}}。较旧的引擎可能损坏配置文件，因此未打开。请更新 Owl 后重试。",
+    "engineDownloading": "需要先下载 {{engine}} {{version}}。下载正在进行，完成后请重新启动该配置文件。",
+    "engineIncomplete": "{{engine}} {{version}} 已下载，但缺少 Owl 需要的文件，因此未安装。请更新 Owl 后重试。",
+    "updateSignatureInvalid": "下载的更新已损坏，或并非由 Owl 的开发者签名。更新未安装，当前版本保持不变。",
+    "appUpdateNotFound": "此更新已不再提供。请重新检查更新。",
+    "localBackupNoSpace": "磁盘可用空间不足，无法备份。",
+    "profileRepairFailed": "配置文件未修复：{{detail}}",
+    "profileRepairNoCopy": "没有包含此配置文件设置的备份。",
+    "profileSaveFailed": "配置文件未保存：{{detail}}",
+    "profileCreateFailed": "配置文件未创建：{{detail}}",
+    "cloudflareStorageFailed": "无法读取或保存 Cloudflare 数据：{{detail}}",
+    "cloudflareAccountNotFound": "此 Cloudflare 账号已不存在。",
+    "cloudflareToolsMissing": "在这台电脑上找不到 Node.js 或 Cloudflare 脚本。",
+    "cloudflareKeyInvalid": "mailhub 密钥或密文不正确。",
+    "cloudflareMailhubUnreachable": "mailhub 没有响应。请检查连接后重试。",
+    "cloudflareRunning": "正在创建账号，请等待完成。",
+    "cloudflareRunFailed": "账号未创建：{{detail}}",
+    "dnsAllowlistUnreadable": "配置文件未启动：无法读取其允许的域名列表。请打开 DNS 设置并重新保存自定义列表。",
+    "workspaceDeployHostKeyUnknown": "Owl 还不认识服务器 {{host}}。请核对并确认它的密钥：{{fingerprint}}",
+    "workspaceDeployHostKeyChanged": "服务器 {{host}} 显示的密钥与以前不同：{{fingerprint}}。只有在重装过 VPS 时才继续。",
+    "profileBulkLocked": "此配置文件受到保护，不参与批量操作"
   },
   "rail": {
     "profiles": "配置文件",
@@ -5525,6 +5565,13 @@
         "server": "服务器",
         "https": "HTTPS",
         "owner": "所有者"
+      },
+      "hostKey": {
+        "title": "这是您的服务器吗？",
+        "description": "Owl 以前没有连接过 {{host}}。请将此密钥与您的 VPS 服务商显示的密钥进行比较。只有在您确认之后，才会使用密码或 SSH 密钥。",
+        "changedTitle": "服务器的密钥已更改",
+        "changedDescription": "{{host}} 以前显示的是另一个密钥。重装 VPS 之后这属于正常情况。如果没有重装过，可能有人介入了您与服务器之间的连接：请不要继续。",
+        "confirm": "是的，继续"
       }
     },
     "servers": {
@@ -5845,7 +5892,11 @@
     "errorWith": "同步失败：{{error}}",
     "notifyTitle": "同步失败",
     "conflictToast": "你对 {{name}} 的修改已被另一台设备上的较新副本替换",
-    "conflictToastUnnamed": "你的修改已被另一台设备上的较新副本替换"
+    "conflictToastUnnamed": "你的修改已被另一台设备上的较新副本替换",
+    "twoCopiesKeptLocal": "{{name}} 在两台设备上都有修改。继续使用本机的副本。",
+    "twoCopiesKeptRemote": "{{name}} 在两台设备上都有修改。正在使用服务器上的副本。",
+    "otherCopyComputer": "另一份副本保存在设置的“{{place}}”中。",
+    "otherCopyServer": "另一份副本保存在此配置文件详情的“{{place}}”中。"
   },
   "launchNotice": {
     "fingerprintEditsNotApplied": "{{name}} 将在不含自定义指纹更改的情况下启动",
@@ -6221,8 +6272,21 @@
     "blank": "空白标签页",
     "pages": "指定网站",
     "replace": "替换",
-    "bookmarkHint": "下次启动时，Owl 文件夹将使用独立列表替代继承列表。受批量操作保护的配置会跳过。",
+    "bookmarkHint": "更改会在下次启动时应用到 Owl 文件夹。这些书签会与配置文件所在分组的书签合并。受批量操作保护的配置会跳过。",
     "applied": "已更新 {{count}} / {{total}}",
-    "select": "选择配置"
+    "select": "选择配置",
+    "failed": "未能备份 {{name}}",
+    "notProtected": "未受密码保护：在设置密码之前创建",
+    "twin": "原配置文件仍在这里。两者是同一台设备，登录信息也相同，请不要同时使用。",
+    "unreadable": "此备份无法读取，只会占用空间。"
+  },
+  "startupNotice": {
+    "title": "需要您注意",
+    "crashed": "Owl 上次没有正常关闭。如果再次发生，请复制日志并发送给团队。",
+    "damagedFile": "{{name}} 已损坏，无法读取。损坏的文件保存在 {{path}}。",
+    "damagedProfile": "配置文件 {{name}} 的设置已损坏，因此不在列表中。它的浏览器数据仍在这台电脑上。",
+    "showFolder": "显示文件夹",
+    "repair": "从备份恢复设置",
+    "repaired": "已恢复 {{name}} 的设置"
   }
 }

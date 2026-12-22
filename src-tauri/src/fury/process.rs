@@ -16,12 +16,13 @@ use std::process::Stdio;
 /// `DeviceBoundSessions` and `KeychainKeyProviderUserDataDirProtection` are
 /// Fury's: the first ties a login to one machine's TPM, the second made
 /// Chromium 158 delete every cookie of a non-default user data dir on a Mac.
-/// The rest keep speculative loads and name lookups inside the profile's
-/// proxy.
+/// The spare renderers and the preloaded toolbar pages cost each profile some
+/// 40 MB before anything needs them. The rest keep speculative loads and name
+/// lookups inside the profile's proxy.
 #[cfg(target_os = "macos")]
-const DISABLED_FEATURES: &str = "DeviceBoundSessions,KeychainKeyProviderUserDataDirProtection,DialMediaRouteProvider,DnsOverHttps,AsyncDns,Prefetch,PrefetchProxy,SpeculationRulesPrefetchFuture,NoStatePrefetch";
+const DISABLED_FEATURES: &str = "DeviceBoundSessions,KeychainKeyProviderUserDataDirProtection,DialMediaRouteProvider,DnsOverHttps,AsyncDns,Prefetch,PrefetchProxy,SpeculationRulesPrefetchFuture,NoStatePrefetch,SpareRendererForSitePerProcess,MultipleSpareRPHs,PreloadTopChromeWebUI";
 #[cfg(not(target_os = "macos"))]
-const DISABLED_FEATURES: &str = "DeviceBoundSessions,DialMediaRouteProvider,DnsOverHttps,AsyncDns,Prefetch,PrefetchProxy,SpeculationRulesPrefetchFuture,NoStatePrefetch";
+const DISABLED_FEATURES: &str = "DeviceBoundSessions,DialMediaRouteProvider,DnsOverHttps,AsyncDns,Prefetch,PrefetchProxy,SpeculationRulesPrefetchFuture,NoStatePrefetch,SpareRendererForSitePerProcess,MultipleSpareRPHs,PreloadTopChromeWebUI";
 
 /// Fury's: a TPM-bound Google session cannot move with the profile, and the
 /// last session reopens as the person left it.
@@ -79,6 +80,13 @@ fn launch_args(request: &LaunchRequest) -> Vec<String> {
     // No implicit loopback bypass: a page probing local ports goes through
     // the proxy like everything else.
     "--proxy-bypass-list=<-loopback>".to_string(),
+    // The core resolves nothing itself: a name a page hands to WebRTC as a
+    // STUN or TURN server went to this computer's resolver, and its own
+    // DNS-over-HTTPS prober connected past the proxy.
+    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1".to_string(),
+    // On macOS Chromium keeps the cache of a profile under Application Support
+    // in Library/Caches instead, where clearing and deleting it do not reach.
+    format!("--disk-cache-dir={}", request.profile_path),
     "--no-first-run".to_string(),
     "--no-default-browser-check".to_string(),
     "--disable-background-mode".to_string(),
@@ -145,11 +153,10 @@ pub async fn launch(request: LaunchRequest<'_>) -> Result<FuryProcess, String> {
     .args(&args)
     .stdin(Stdio::null())
     .stdout(Stdio::null());
-  let stderr_log = std::env::temp_dir().join(format!("fury-stderr-{}.log", request.profile_id));
-  command.stderr(match std::fs::File::create(&stderr_log) {
-    Ok(file) => Stdio::from(file),
-    Err(_) => Stdio::null(),
-  });
+  command.stderr(crate::diagnostics::browser_stderr(
+    "fury",
+    request.profile_id,
+  ));
   carrier.attach(&mut command);
 
   let mut child = tokio::process::Command::from(command)
@@ -196,6 +203,18 @@ fn main_process_cdp_port(cmd: &[&str], profile_path: &str) -> Option<Option<u16>
       .find_map(|arg| arg.strip_prefix("--remote-debugging-port="))
       .and_then(|port| port.parse().ok()),
   )
+}
+
+/// The running Fury of `profile_path`, asking for the PID the profile remembers
+/// first: walking every process for every open profile is what made many open
+/// profiles slow.
+pub fn find_running(profile_path: &str, stored_pid: Option<u32>) -> Option<FuryProcess> {
+  let remembered = stored_pid.and_then(|pid| {
+    let cmd = crate::proxy_storage::process_command_line(pid)?;
+    let cmd: Vec<&str> = cmd.iter().map(String::as_str).collect();
+    main_process_cdp_port(&cmd, profile_path).map(|cdp_port| FuryProcess { pid, cdp_port })
+  });
+  remembered.or_else(|| find_by_profile(profile_path))
 }
 
 /// The running Fury of `profile_path`, if any.
@@ -329,6 +348,7 @@ mod tests {
     assert!(args.contains(&"--proxy-server=socks5://127.0.0.1:4000".to_string()));
     assert!(args.contains(&"--proxy-bypass-list=<-loopback>".to_string()));
     assert!(args.contains(&"--disable-quic".to_string()));
+    assert!(args.contains(&"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1".to_string()));
     assert!(args.contains(&"--lang=de".to_string()));
     assert_eq!(
       args
@@ -342,6 +362,13 @@ mod tests {
       .any(|a| a.starts_with("--screen-info={1920x1080 ")));
     assert_eq!(args.last().map(String::as_str), Some("https://example.com"));
     assert!(!args.iter().any(|a| a.contains("fury-fp")), "{args:?}");
+  }
+
+  #[test]
+  fn the_cache_stays_in_the_profile() {
+    let config = serde_json::json!({});
+    let args = launch_args(&request(&config, &[]));
+    assert!(args.contains(&"--disk-cache-dir=/p/profile".to_string()));
   }
 
   #[test]

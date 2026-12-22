@@ -40,7 +40,7 @@ impl ProfileManager {
         .filter(|value| !value.is_empty()),
       ..current
     });
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
     self
       .save_profile(&profile)
       .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?;
@@ -60,24 +60,47 @@ impl ProfileManager {
   ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
     let profile_path =
       crate::ephemeral_dirs::get_effective_profile_path(profile, &self.get_profiles_dir());
-    let running = crate::fury::process::find_by_profile(&profile_path.to_string_lossy());
-    let running_pid = running.as_ref().map(|process| process.pid);
+    let running =
+      crate::fury::process::find_running(&profile_path.to_string_lossy(), profile.process_id);
+    let running_pid = running.map(|process| process.pid);
+    self
+      .note_running_pid(app_handle, profile, running_pid)
+      .await;
+    Ok(running_pid.is_some())
+  }
 
+  /// Keep the stored PID of a profile in step with the browser that is there,
+  /// and give a profile whose browser has gone what it is owed. Every engine
+  /// the fork adds is watched through this.
+  pub(super) async fn note_running_pid(
+    &self,
+    app_handle: &tauri::AppHandle,
+    profile: &BrowserProfile,
+    running_pid: Option<u32>,
+  ) {
     // Read again so a concurrent metadata edit is not overwritten.
-    let Ok(mut latest) = load_profile(self, &profile.id.to_string()) else {
-      return Ok(running.is_some());
+    let mut previous = None;
+    let updated = self
+      .update_stored(&profile.id, |stored| {
+        previous = stored.process_id;
+        stored.process_id = running_pid;
+        previous != running_pid
+      })
+      .map_err(|e| e.to_string());
+    let mut latest = match updated {
+      Ok(latest) => latest,
+      Err(e) => {
+        log::warn!("Browser pid not saved profile={} err=\"{e}\"", profile.id);
+        return;
+      }
     };
-    if latest.process_id == running_pid {
-      return Ok(running.is_some());
+    if previous == running_pid {
+      return;
     }
-    let previous = latest.process_id;
-    latest.process_id = running_pid;
-    if let Err(e) = self.save_profile(&latest) {
-      log::warn!(
-        "Fury process info not saved profile={} err=\"{e}\"",
-        profile.id
-      );
-    }
+    log::info!(
+      "Browser pid changed profile={} pid={running_pid:?} old_pid={previous:?}",
+      profile.id
+    );
     match (previous, running_pid) {
       (Some(prev), Some(new)) => {
         let _ = crate::proxy_manager::PROXY_MANAGER.update_proxy_pid(prev, new);
@@ -86,7 +109,7 @@ impl ProfileManager {
         // The person closed the window; the app never ran its stop path.
         super::after_exit::settle(app_handle, &latest).await;
         if latest.temporary {
-          return Ok(false);
+          return;
         }
         if let Some(updated) = crate::auto_updater::AutoUpdater::instance()
           .update_profile_to_latest_installed(app_handle, &latest)
@@ -99,7 +122,6 @@ impl ProfileManager {
     if let Err(e) = events::emit("profile-updated", &latest) {
       log::warn!("Event emit failed event=profile-updated err=\"{e}\"");
     }
-    Ok(running.is_some())
   }
 }
 

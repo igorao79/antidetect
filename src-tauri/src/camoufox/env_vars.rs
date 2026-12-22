@@ -32,14 +32,33 @@ pub fn config_to_env_vars(
   Ok(chunk_config_string(&config_json))
 }
 
+/// The prefs the build sets while it starts up, before it reads the profile:
+/// `CAMOU_PREFS_1` and on. A build that cannot apply them all quits.
+pub fn startup_prefs_env(
+  prefs: impl IntoIterator<Item = (&'static str, serde_json::Value)>,
+) -> HashMap<String, String> {
+  let prefs: serde_json::Map<String, serde_json::Value> = prefs
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value))
+    .collect();
+  if prefs.is_empty() {
+    return HashMap::new();
+  }
+  chunk(&serde_json::Value::Object(prefs).to_string(), "CAMOU_PREFS")
+}
+
 /// Split a config string into chunks and create environment variable map.
 pub fn chunk_config_string(config_str: &str) -> HashMap<String, String> {
+  chunk(config_str, "CAMOU_CONFIG")
+}
+
+fn chunk(config_str: &str, name: &str) -> HashMap<String, String> {
   let chunk_size = get_chunk_size();
   let mut env_vars = HashMap::new();
 
   for (i, chunk) in config_str.as_bytes().chunks(chunk_size).enumerate() {
     let chunk_str = String::from_utf8_lossy(chunk).to_string();
-    let env_name = format!("CAMOU_CONFIG_{}", i + 1);
+    let env_name = format!("{name}_{}", i + 1);
     env_vars.insert(env_name, chunk_str);
   }
 
@@ -73,6 +92,17 @@ pub fn get_fontconfig_env(target_os: &str, camoufox_path: &std::path::Path) -> O
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn startup_prefs_are_one_document() {
+    let proxy = crate::camoufox::user_prefs::LocalProxy::parse("http://127.0.0.1:41234").unwrap();
+    let env = startup_prefs_env(proxy.prefs());
+    let prefs: serde_json::Value = serde_json::from_str(&env["CAMOU_PREFS_1"]).unwrap();
+    assert_eq!(prefs["network.proxy.type"], 1);
+    assert_eq!(prefs["network.proxy.ssl_port"], 41234);
+    assert_eq!(prefs["network.proxy.failover_direct"], false);
+    assert!(startup_prefs_env([]).is_empty());
+  }
 
   #[test]
   fn test_chunk_small_config() {

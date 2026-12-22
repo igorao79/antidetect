@@ -10,7 +10,7 @@ use super::ApiClient;
 
 /// The Fury release this build launches. Bump together with the `fury-shared`
 /// and `fury-platform` tags in `Cargo.toml` and the digests below.
-pub const FURY_VERSION: &str = "0.9.1";
+pub const FURY_VERSION: &str = "0.10.7";
 
 const RELEASE_URL: &str =
   "https://github.com/furyteamtop/fury-antidetect-browser/releases/download";
@@ -28,11 +28,11 @@ fn platform_slot(os: &str, arch: &str) -> Option<(&'static str, &'static str)> {
   match (os, arch) {
     ("macos", "arm64") => Some((
       "macos-arm64",
-      "a21941043c11b7582a5a96d03af893b7bd344feaed88b747afe04fd72801b17c",
+      "ffa3f378181db6986f177bc26b97659c59c8493e72e921533bf40161b7a195ae",
     )),
     ("windows", "x64") => Some((
       "windows-x64",
-      "6b0d7733d94358eddc09e12b4598eed8007ddbdc120455676cd8a719d749280d",
+      "3928d3e9c8d844781e70b893ddd562aeb7914a8c1a686aa141b325116e31f9c1",
     )),
     _ => None,
   }
@@ -72,10 +72,10 @@ mod tests {
   #[test]
   fn only_the_pinned_core_of_a_supported_platform_is_offered() {
     let mac = archive_for("macos", "arm64", FURY_VERSION).expect("a Mac core");
-    assert_eq!(mac.filename, "fury-core-0.9.1-macos-arm64.tar.xz");
+    assert_eq!(mac.filename, "fury-core-0.10.7-macos-arm64.tar.xz");
     assert_eq!(
       mac.url,
-      "https://github.com/furyteamtop/fury-antidetect-browser/releases/download/v0.9.1/fury-core-0.9.1-macos-arm64.tar.xz"
+      "https://github.com/furyteamtop/fury-antidetect-browser/releases/download/v0.10.7/fury-core-0.10.7-macos-arm64.tar.xz"
     );
     assert_eq!(mac.sha256.len(), 64);
     let windows = archive_for("windows", "x64", FURY_VERSION).expect("a Windows core");
@@ -83,6 +83,6 @@ mod tests {
 
     assert_eq!(archive_for("macos", "x64", FURY_VERSION), None);
     assert_eq!(archive_for("linux", "x64", FURY_VERSION), None);
-    assert_eq!(archive_for("macos", "arm64", "0.9.0"), None);
+    assert_eq!(archive_for("macos", "arm64", "0.9.1"), None);
   }
 }

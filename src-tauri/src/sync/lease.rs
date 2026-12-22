@@ -182,7 +182,10 @@ async fn target(profile: &BrowserProfile) -> Option<(SyncClient, String)> {
   }
   let engine = SyncEngine::create_from_settings(app).await.ok()?;
   let prefix = SyncEngine::get_team_key_prefix(profile).await;
-  Some((engine.client, format!("{prefix}profiles/{}/", profile.id)))
+  Some((
+    engine.client.beyond_runs(),
+    format!("{prefix}profiles/{}/", profile.id),
+  ))
 }
 
 /// Takes the profile's lease before its browser starts. `Ok(true)` when a
@@ -247,7 +250,8 @@ async fn take(profile: &BrowserProfile, force: bool) -> Result<bool, String> {
           stopped: None,
         },
       );
-      clear_taken_over(&profile_id);
+      // A lost lease stays noted until the pull that follows took the other
+      // device's copy: forgotten here, that pull would take this device's.
       start_heartbeat();
       log::info!(
         "Sync lease acquired profile={profile_id} device={} force={force} elapsed_ms={}",
@@ -295,6 +299,9 @@ pub async fn take_over_profile_lease(profile_id: String) -> Result<(), String> {
 }
 
 async fn sync_pending(profile_id: &str) -> bool {
+  if super::retries::owes("profile", profile_id) {
+    return true;
+  }
   match super::get_global_scheduler() {
     Some(scheduler) => scheduler.is_profile_sync_in_progress(profile_id).await,
     None => false,
@@ -319,8 +326,9 @@ pub(crate) async fn browser_stopped(profile_id: &str) {
 }
 
 /// A sync of the profile ended. After the browser stopped, that sync was
-/// its upload: a success frees the lease; a failure leaves it to expire, so
-/// another device does not start from a copy that lacks this session.
+/// its upload: a success frees the lease. After a failure it is kept while the
+/// upload is tried again (`STOPPED_LIMIT`), so another device does not start
+/// from a copy that lacks this session.
 pub(crate) async fn sync_finished(profile_id: &str, uploaded: bool) {
   let stopped = held()
     .get(profile_id)
@@ -330,7 +338,7 @@ pub(crate) async fn sync_finished(profile_id: &str, uploaded: bool) {
   }
   if uploaded {
     release(profile_id, "uploaded").await;
-  } else if held().remove(profile_id).is_some() {
+  } else if !super::retries::owes("profile", profile_id) && held().remove(profile_id).is_some() {
     log::warn!("Sync lease left to expire, upload failed profile={profile_id}");
   }
 }

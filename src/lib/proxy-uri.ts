@@ -14,10 +14,12 @@ export interface ProxyUriSettings {
   vless_uri?: string | null;
 }
 
-const SCHEME_ALIASES = new Map<string, string>([
-  ["shadowsocks", "ss"],
-  ["httpstls", "https"],
-]);
+/**
+ * `httpstls` keeps its own spelling: Owl reads `https://` as the plain CONNECT
+ * type most provider lists mean by it, so a proxy copied that way came back
+ * without TLS and sent its login in the clear.
+ */
+const SCHEME_ALIASES = new Map<string, string>([["shadowsocks", "ss"]]);
 
 const SHARE_LINK_SCHEMES = new Set([
   "vless",

@@ -3050,6 +3050,7 @@ test("Cloudflare account generation keeps its settings and refuses to run unset"
     assert.equal(settings.mailhubKey, "");
     assert.equal(settings.hasSecret, false);
     assert.deepEqual(await app.invoke("cloudflare_accounts"), []);
+    assert.equal(typeof (await app.invoke("cloudflare_available")), "boolean");
 
     assert.match(
       await app.invokeError("cloudflare_save_settings", {
@@ -3525,6 +3526,14 @@ test("an Owl server is installed on a machine over SSH and joined as its owner",
     plainHttp: true,
   };
   await withApp("entities-workspace-deploy", async (app) => {
+    // The first connection stops before the login and names the machine's key.
+    const refusal = await app.invokeError("deploy_workspace_server", {
+      request,
+    });
+    const asked = JSON.parse(refusal.match(/\{"code".*\}/s)[0]);
+    assert.equal(asked.code, "WORKSPACE_DEPLOY_HOST_KEY_UNKNOWN");
+    assert.match(asked.params.fingerprint, /^SHA256:/);
+    request.hostKey = asked.params.fingerprint;
     const joined = await app.invoke(
       "deploy_workspace_server",
       { request },
@@ -3620,12 +3629,17 @@ test("replacing a proxy moves every profile that uses it, and refuses a missing 
     const first = await createProfile(app, "Replace 1");
     const second = await createProfile(app, "Replace 2");
     const bystander = await createProfile(app, "Replace 3");
-    for (const profile of [first, second]) {
+    const locked = await createProfile(app, "Replace 4");
+    for (const profile of [first, second, locked]) {
       await app.invoke("update_profile_proxy", {
         profileId: profile.id,
         proxyId: from.id,
       });
     }
+    await app.invoke("update_profile_bulk_locked", {
+      profileId: locked.id,
+      bulkLocked: true,
+    });
 
     assert.match(
       await app.invokeError("replace_proxy_in_profiles", {
@@ -3642,17 +3656,18 @@ test("replacing a proxy moves every profile that uses it, and refuses a missing 
       /PROXY_REPLACE_SAME/,
     );
 
-    const moved = await app.invoke("replace_proxy_in_profiles", {
+    const replaced = await app.invoke("replace_proxy_in_profiles", {
       fromProxyId: from.id,
       toProxyId: to.id,
     });
-    assert.equal(moved, 2);
+    assert.deepEqual(replaced, { moved: 2, skipped: 1 });
 
     const profiles = await app.invoke("list_browser_profiles");
     const proxyOf = (id) => profiles.find((p) => p.id === id).proxy_id ?? null;
     assert.equal(proxyOf(first.id), to.id);
     assert.equal(proxyOf(second.id), to.id);
     assert.equal(proxyOf(bystander.id), null);
+    assert.equal(proxyOf(locked.id), from.id, "locked against bulk actions");
   });
 });
 
@@ -3743,6 +3758,22 @@ test("clone_profile_copies numbers its copies, skips taken names and refuses a b
     );
     assert.equal(new Set(copies.map((copy) => copy.id)).size, 3);
 
+    await writeFile(
+      path.join(app.dataRoot, "data", "profiles", profile.id, "login"),
+      "signed in",
+    );
+    const copyOf = async (newDevice) => {
+      const [copy] = await app.invoke("clone_profile_copies", {
+        profileId: profile.id,
+        name: newDevice ? "New Device" : "Exact Copy",
+        count: 1,
+        newDevice,
+      });
+      return path.join(app.dataRoot, "data", "profiles", copy.id, "login");
+    };
+    assert.equal(await readFile(await copyOf(false), "utf8"), "signed in");
+    assert.ok(!existsSync(await copyOf(true)), "a new device has no logins");
+
     for (const count of [0, 51]) {
       await assert.rejects(
         app.invoke("clone_profile_copies", {
@@ -3778,6 +3809,59 @@ test("a profile that is not a quick profile cannot be kept or discarded as one",
       (await app.invoke("list_browser_profiles")).length,
       listed.length,
       "a refused quick profile leaves nothing behind",
+    );
+  });
+});
+
+test("a profile with damaged settings is reported and repaired from its local copy", async () => {
+  await withApp("entities-startup-report", async (app) => {
+    const profile = await createProfile(app, "Damaged");
+    const bare = await createProfile(app, "Damaged without a copy");
+    const report = () => app.invoke("get_startup_report");
+    assert.deepEqual((await report()).damaged_profiles, []);
+    assert.match(
+      await app.invokeError("show_damaged_profile_folder", {
+        profileId: profile.id,
+      }),
+      /PROFILE_NOT_FOUND/,
+    );
+
+    await app.invoke("local_profile_storage", {
+      action: "create",
+      id: profile.id,
+    });
+    for (const { id } of [profile, bare]) {
+      await writeFile(
+        path.join(app.dataRoot, "data", "profiles", id, "metadata.json"),
+        '{"id":',
+      );
+    }
+    const damaged = (await report()).damaged_profiles;
+    assert.deepEqual(
+      damaged.find((row) => row.id === profile.id),
+      { id: profile.id, name: "Damaged", repairable: true },
+    );
+    assert.equal(damaged.find((row) => row.id === bare.id).repairable, false);
+    assert.match(
+      await app.invokeError("repair_damaged_profile", { profileId: bare.id }),
+      /PROFILE_REPAIR_NO_COPY/,
+    );
+
+    const repaired = await app.invoke("repair_damaged_profile", {
+      profileId: profile.id,
+    });
+    assert.equal(repaired.name, "Damaged");
+    assert.ok(
+      (await app.invoke("list_browser_profiles")).some(
+        (row) => row.id === profile.id,
+      ),
+    );
+    await app.invoke("dismiss_startup_report");
+    const after = await report();
+    assert.deepEqual(after.damaged_files, []);
+    assert.deepEqual(
+      after.damaged_profiles.map((row) => row.id),
+      [bare.id],
     );
   });
 });
@@ -3867,5 +3951,7 @@ test("local storage restores a separate profile and limits cache removal to brow
     assert.equal((await storage("delete", copy.id)).backups.length, 0);
     assert.equal((await storage("automatic", p.id)).backups.length, 1);
     assert.equal((await storage("automatic", p.id)).backups.length, 1);
+    assert.deepEqual((await storage("automaticOn", p.id)).automatic, [p.id]);
+    assert.deepEqual((await storage("automaticOff", p.id)).automatic, []);
   });
 });

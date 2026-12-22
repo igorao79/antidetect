@@ -72,9 +72,7 @@ fn write(profile_id: &str, entries: &[StoredEntry]) -> Result<(), String> {
     };
   }
   let json = serde_json::to_string(entries).map_err(|e| e.to_string())?;
-  crate::vault::seal(&file, &magic(), &json)?;
-  crate::app_dirs::restrict_to_owner(&file);
-  Ok(())
+  crate::vault::seal(&file, &magic(), &json)
 }
 
 fn view(entry: &StoredEntry) -> TotpEntry {

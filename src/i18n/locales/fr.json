@@ -586,7 +586,6 @@
     "stopAll": {
       "none": "Aucun profil n'est en cours d'exécution."
     },
-    "duplicated": "Copie créée : {{name}}",
     "lockedToast": "« {{name}} » est verrouillé"
   },
   "createProfile": {
@@ -1303,6 +1302,15 @@
       "title": "API du serveur Owl « {{name}} »",
       "description": "Les clés pour les scripts qui lisent les membres, les invitations et les profils partagés se trouvent dans l’onglet « Serveur ».",
       "open": "Ouvrir"
+    },
+    "localApi": {
+      "label": "API locale pour les scripts (compatible Octo Browser)",
+      "description": "Les scripts de cet ordinateur lancent et gèrent les profils à l'adresse {{address}}.",
+      "stopped": "Les scripts de cet ordinateur ne peuvent ni lancer ni gérer les profils.",
+      "open": "Tout programme",
+      "token": "Avec un jeton",
+      "off": "Désactivée",
+      "tokenHint": "Envoyez-le dans « Authorization: Bearer » ou « X-Octo-Api-Token ». Choisir une autre option puis revenir crée un nouveau jeton."
     }
   },
   "import": {
@@ -1841,11 +1849,15 @@
       "description": "Entrez un nom pour le profil cloné",
       "namePlaceholder": "Nom du profil",
       "button": "Cloner",
-      "copiedNote": "Copiés : les réglages et tout le dossier du navigateur, y compris cookies, identifiants enregistrés et onglets ouverts. Nouvelles : les graines de bruit de l'empreinte. Non copiés : la synchronisation et le verrou par mot de passe.",
       "madeMany": "{{count}} copies créées",
       "buttonMany": "Cloner {{count}}",
       "namesHint": "Les copies s'appelleront {{first}}, {{second}}… (les noms déjà pris sont ignorés)",
-      "maxHint": "Jusqu'à {{max}} copies à la fois"
+      "maxHint": "Jusqu'à {{max}} copies à la fois",
+      "kindLabel": "Que créer",
+      "newDevice": "Nouvel appareil",
+      "newDeviceHint": "Mêmes réglages, étiquettes et extensions. Sa propre empreinte, sans cookies ni connexions, et pas encore de proxy : choisissez-en un avant le premier lancement.",
+      "exactCopy": "Copie exacte",
+      "exactCopyHint": "Tout, y compris les cookies, les connexions, les onglets ouverts et le proxy. Les sites peuvent voir qu'il s'agit de la même personne : ne les utilisez pas comme deux comptes."
     },
     "duplicate": "Dupliquer",
     "openDialog": "Ouvrir les paramètres",
@@ -1974,7 +1986,8 @@
     "archiveWithData": "Contient les données du navigateur",
     "archiveConfigOnly": "Configuration seulement",
     "importButton": "Importer",
-    "imported": "Importé sous le nom {{name}}"
+    "imported": "Importé sous le nom {{name}}",
+    "twinNotice": "Le profil importé est le même appareil que celui de l'archive. Si l'original est encore utilisé ailleurs, n'utilisez pas les deux en même temps."
   },
   "extensions": {
     "title": "Extensions",
@@ -2809,6 +2822,7 @@
     "profileRunning": "Impossible d'effectuer cette action pendant que le profil est en cours d'exécution",
     "profileEphemeral": "Les profils éphémères ne peuvent pas être protégés par mot de passe. Leurs données s'effacent à la fermeture.",
     "profileMissingSalt": "Le sel de chiffrement du profil est manquant",
+    "profileNotSealed": "Les fichiers de ce profil ne sont pas chiffrés. Si le mot de passe a été supprimé sur un autre appareil, supprimez-le ici aussi.",
     "profileLocked": "Le profil est verrouillé. Entrez d'abord le mot de passe.",
     "invalidProfileId": "Identifiant de profil non valide",
     "passwordTooShort": "Le mot de passe doit comporter au moins {{min}} caractères",
@@ -2938,7 +2952,8 @@
       "obfs": "Ce lien Hysteria2 utilise une obfuscation que Owl ne prend pas en charge. Owl prend en charge Salamander uniquement.",
       "scheme": "Ce n'est pas un lien de partage pris en charge. Il doit commencer par vless://, vmess://, trojan://, hysteria2:// ou hy2://.",
       "parameter": "Le lien contient une option que Owl ne prend pas en charge.",
-      "malformed": "Le lien de partage n'est pas valide."
+      "malformed": "Le lien de partage n'est pas valide.",
+      "unencrypted": "Ce lien transporte votre trafic sans chiffrement : VLESS et Trojan ont besoin de TLS ou REALITY vers un serveur sur internet. Demandez au fournisseur un lien avec TLS ou REALITY."
     },
     "camoufoxRemoved": "Camoufox n'est plus pris en charge. Recréez ce profil avec Wayfern.",
     "noE2ePasswordSet": "Aucun mot de passe de chiffrement de bout en bout n'est défini. Définissez-en un avant de synchroniser des données chiffrées.",
@@ -3002,7 +3017,7 @@
     "extensionUrlInvalid": "Ce n’est pas un lien Chrome Web Store ou Firefox Add-ons, un ID d’extension ni un lien direct .crx, .zip ou .xpi.",
     "extensionDownloadFailed": "L'extension n'a pas pu être téléchargée. Vérifiez le lien et votre connexion.",
     "extensionNotAnExtension": "Ce téléchargement n'est pas une extension de navigateur.",
-    "extensionTooLarge": "Cette extension est trop volumineuse pour être importée.",
+    "extensionTooLarge": "Une fois décompressée, cette extension dépasse 512 Mo ou 20 000 fichiers, elle n'a donc pas été ajoutée.",
     "dataRootSameAsCurrent": "C'est déjà le répertoire de données.",
     "dataRootDestinationInsideSource": "Choisissez un dossier en dehors du répertoire de données actuel.",
     "dataRootBrowserRunning": "Fermez tous les navigateurs ouverts avant de déplacer le répertoire de données.",
@@ -3172,6 +3187,7 @@
     "syncCrossOsProfile": "Un profil d'un autre système d'exploitation ne synchronise que ses réglages.",
     "syncEphemeralProfile": "Un profil éphémère ne peut pas être synchronisé.",
     "syncTombstoneNotCleared": "Le serveur de synchronisation est injoignable : la synchronisation reste désactivée pour ce profil.",
+    "syncOtherCopyNotKept": "Ce profil a été modifié sur deux appareils et l’autre copie n’a pas pu être enregistrée ; rien n’a donc été remplacé. Vérifiez l’espace disque libre, puis relancez la synchronisation.",
     "syncNotEnabled": "La synchronisation est désactivée pour ce profil.",
     "proxyUpstreamUnreachable": "Impossible de se connecter au proxy.",
     "proxyUpstreamTimeout": "Le proxy ne répond pas.",
@@ -3328,7 +3344,31 @@
     "agentHookBusy": "Trop d’appels de webhook attendent cette routine.",
     "agentRoutineDisabled": "La routine est désactivée.",
     "agentActionCap": "La limite quotidienne d’actions est atteinte.",
-    "localStorageOperationFailed": "Échec de l’opération · {{detail}}"
+    "localStorageOperationFailed": "Échec de l’opération · {{detail}}",
+    "profileSettingsNotWritten": "Owl n'a pas pu enregistrer les réglages de ce profil, le navigateur n'a donc pas démarré. Libérez de l'espace disque et réessayez. ({{detail}})",
+    "exitLocationUnknown": "Owl n'a pas pu déterminer où sort le proxy ou le VPN de ce profil, le navigateur n'a donc pas démarré : les sites auraient vu un mauvais fuseau horaire. Vérifiez le proxy ou le VPN et réessayez.",
+    "engineVersionInvalid": "La version du moteur enregistrée dans ce profil n'est pas une version, le profil n'a donc pas été ouvert.",
+    "engineOlderThanProfile": "Ce profil a été utilisé pour la dernière fois avec {{engine}} {{used}}, et cet Owl a {{offered}}. Un moteur plus ancien peut endommager un profil, il n'a donc pas été ouvert. Mettez Owl à jour et réessayez.",
+    "engineDownloading": "{{engine}} {{version}} doit d'abord être téléchargé. Le téléchargement est en cours ; relancez le profil quand il sera terminé.",
+    "engineIncomplete": "{{engine}} {{version}} a été téléchargé, mais il y manque un fichier nécessaire à Owl, il n'a donc pas été installé. Mettez Owl à jour et réessayez.",
+    "updateSignatureInvalid": "La mise à jour téléchargée est endommagée ou n'est pas signée par le développeur d'Owl. Elle n'a pas été installée et votre version actuelle reste en place.",
+    "appUpdateNotFound": "Cette mise à jour n'est plus proposée. Recherchez à nouveau les mises à jour.",
+    "localBackupNoSpace": "Pas assez d'espace disque libre pour une sauvegarde.",
+    "profileRepairFailed": "Le profil n'a pas été réparé : {{detail}}",
+    "profileRepairNoCopy": "Aucune sauvegarde ne contient les réglages de ce profil.",
+    "profileSaveFailed": "Le profil n'a pas été enregistré : {{detail}}",
+    "profileCreateFailed": "Le profil n'a pas été créé : {{detail}}",
+    "cloudflareStorageFailed": "Impossible de lire ou d'enregistrer les données Cloudflare : {{detail}}",
+    "cloudflareAccountNotFound": "Ce compte Cloudflare n'existe plus.",
+    "cloudflareToolsMissing": "Node.js ou le script Cloudflare est introuvable sur cet ordinateur.",
+    "cloudflareKeyInvalid": "La clé ou le secret mailhub est incorrect.",
+    "cloudflareMailhubUnreachable": "Mailhub ne répond pas. Vérifiez la connexion et réessayez.",
+    "cloudflareRunning": "Un compte est déjà en cours de création. Attendez qu'il soit terminé.",
+    "cloudflareRunFailed": "Le compte n'a pas été créé : {{detail}}",
+    "dnsAllowlistUnreadable": "Le profil n'a pas été lancé : sa liste de domaines autorisés n'a pas pu être lue. Ouvrez les réglages DNS et enregistrez de nouveau la liste personnalisée.",
+    "workspaceDeployHostKeyUnknown": "Owl ne connaît pas encore le serveur {{host}}. Vérifiez sa clé et confirmez-la : {{fingerprint}}",
+    "workspaceDeployHostKeyChanged": "Le serveur {{host}} présente une autre clé qu'avant : {{fingerprint}}. Continuez seulement si le VPS a été réinstallé.",
+    "profileBulkLocked": "Ce profil est protégé des actions groupées"
   },
   "rail": {
     "profiles": "Profils",
@@ -5581,6 +5621,13 @@
         "server": "Serveur",
         "https": "HTTPS",
         "owner": "Propriétaire"
+      },
+      "hostKey": {
+        "title": "Est-ce bien votre serveur ?",
+        "description": "Owl ne s'est encore jamais connecté à {{host}}. Comparez cette clé avec celle qu'affiche votre hébergeur VPS. Votre mot de passe ou votre clé SSH n'est utilisé qu'après votre confirmation.",
+        "changedTitle": "La clé du serveur a changé",
+        "changedDescription": "{{host}} présentait auparavant une autre clé. C'est normal après une réinstallation du VPS. Sinon, quelqu'un s'est peut-être placé entre vous et le serveur : ne continuez pas.",
+        "confirm": "Oui, continuer"
       }
     },
     "servers": {
@@ -5903,7 +5950,11 @@
     "errorWith": "Échec de la synchronisation : {{error}}",
     "notifyTitle": "Échec de la synchronisation",
     "conflictToast": "Votre modification de {{name}} a été remplacée par une copie plus récente venant d'un autre appareil",
-    "conflictToastUnnamed": "Votre modification a été remplacée par une copie plus récente venant d'un autre appareil"
+    "conflictToastUnnamed": "Votre modification a été remplacée par une copie plus récente venant d'un autre appareil",
+    "twoCopiesKeptLocal": "{{name}} a été modifié sur deux appareils. La copie de cet ordinateur est conservée.",
+    "twoCopiesKeptRemote": "{{name}} a été modifié sur deux appareils. La copie du serveur est utilisée.",
+    "otherCopyComputer": "L’autre copie est enregistrée dans les réglages, sous « {{place}} ».",
+    "otherCopyServer": "L’autre copie est enregistrée dans les détails de ce profil, sous « {{place}} »."
   },
   "launchNotice": {
     "fingerprintEditsNotApplied": "{{name}} démarre sans ses modifications d'empreinte personnalisées",
@@ -6281,8 +6332,21 @@
     "blank": "Onglet vide",
     "pages": "Sites précis",
     "replace": "Remplacer",
-    "bookmarkHint": "Au démarrage, le dossier Owl utilisera une liste propre au profil au lieu de la liste héritée. Les profils protégés sont ignorés.",
+    "bookmarkHint": "Les changements s'appliquent au dossier Owl au prochain démarrage. Ces favoris s'ajoutent à ceux du groupe du profil. Les profils protégés sont ignorés.",
     "applied": "{{count}} sur {{total}} mis à jour",
-    "select": "Sélectionnez des profils"
+    "select": "Sélectionnez des profils",
+    "failed": "Aucune sauvegarde de {{name}} n'a été faite",
+    "notProtected": "Non protégée par le mot de passe : faite avant sa création",
+    "twin": "Le profil d'origine est toujours là. Les deux sont le même appareil avec les mêmes connexions : ne les utilisez pas en même temps.",
+    "unreadable": "Cette sauvegarde est illisible. Elle ne fait qu'occuper de la place."
+  },
+  "startupNotice": {
+    "title": "Demande votre attention",
+    "crashed": "Owl ne s'est pas fermé normalement la dernière fois. Si cela se reproduit, copiez les journaux et envoyez-les à l'équipe.",
+    "damagedFile": "{{name}} était endommagé et n'a pas pu être lu. Le fichier endommagé est conservé sous {{path}}.",
+    "damagedProfile": "Les réglages du profil {{name}} sont endommagés, il n'apparaît donc pas dans la liste. Ses données de navigation sont toujours sur cet ordinateur.",
+    "showFolder": "Afficher le dossier",
+    "repair": "Restaurer les réglages depuis une sauvegarde",
+    "repaired": "Réglages de {{name}} restaurés"
   }
 }

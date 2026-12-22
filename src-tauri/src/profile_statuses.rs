@@ -19,6 +19,9 @@ pub struct ProfileStatus {
   pub position: u64,
   #[serde(default)]
   pub updated_at: u64,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  pub extra: crate::unknown_fields::UnknownFields,
 }
 
 static STORE: ConfigStore<ProfileStatus> = ConfigStore::new("profile_statuses.json");
@@ -92,6 +95,7 @@ pub fn create(name: &str, color: &str) -> Result<ProfileStatus, String> {
       color,
       position: statuses.iter().map(|s| s.position + 1).max().unwrap_or(0),
       updated_at: crate::proxy_manager::now_secs(),
+      extra: Default::default(),
     };
     statuses.push(status.clone());
     Ok(status)
@@ -118,7 +122,7 @@ pub fn update(status_id: &str, name: &str, color: &str) -> Result<ProfileStatus,
     if status.name != name || status.color != color {
       status.name = name;
       status.color = color;
-      status.updated_at = crate::proxy_manager::now_secs();
+      status.updated_at = crate::proxy_manager::edit_stamp(status.updated_at);
     }
     Ok(status.clone())
   })?;
@@ -130,17 +134,17 @@ pub fn update(status_id: &str, name: &str, color: &str) -> Result<ProfileStatus,
 /// Deletes the status and takes it off every profile that had it.
 pub fn delete(status_id: &str) -> Result<(), String> {
   let removed = STORE.mutate(|statuses| {
-    let before = statuses.len();
+    let removed = statuses.iter().find(|s| s.id == status_id).cloned();
     statuses.retain(|s| s.id != status_id);
-    Ok(statuses.len() != before)
+    Ok(removed)
   })?;
-  if !removed {
+  let Some(removed) = removed else {
     return Err(code("PROFILE_STATUS_NOT_FOUND"));
-  }
+  };
   crate::profile::ProfileManager::instance()
     .clear_status_references(status_id)
     .map_err(|e| crate::wrap_backend_error(e, "Failed to clear the status from profiles"))?;
-  config_entities::deleted_locally::<ProfileStatus>(status_id);
+  config_entities::deleted_locally::<ProfileStatus>(status_id, removed.updated_at);
   crate::team_activity::record("status.delete", status_id, None, None);
   Ok(())
 }
@@ -170,11 +174,16 @@ pub fn delete_profile_status(status_id: String) -> Result<(), String> {
 }
 
 /// Give every listed profile one status, or none.
+/// Async: it writes one file per profile.
 #[tauri::command]
-pub fn set_profiles_status(
+pub async fn set_profiles_status(
   profile_ids: Vec<String>,
   status_id: Option<String>,
 ) -> Result<(), String> {
+  crate::profile::manager::edit_off_main_thread(move || assign(&profile_ids, status_id)).await
+}
+
+fn assign(profile_ids: &[String], status_id: Option<String>) -> Result<(), String> {
   let status_id = status_id.filter(|id| !id.is_empty());
   if let Some(id) = &status_id {
     if !exists(id) {
@@ -182,7 +191,7 @@ pub fn set_profiles_status(
     }
   }
   crate::profile::ProfileManager::instance()
-    .set_profiles_status(&profile_ids, status_id)
+    .set_profiles_status(profile_ids, status_id)
     .map_err(|e| crate::coded_failure("PROFILE_STATUS_SAVE_FAILED", e))
 }
 

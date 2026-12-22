@@ -1,7 +1,8 @@
 use super::client::SyncClient;
 use super::encryption;
 use super::manifest::{
-  compute_diff_with_bias, generate_manifest, get_cache_path, DiffBias, HashCache, SyncManifest,
+  compute_diff_with_bias, generate_manifest, get_cache_path, DiffBias, HashCache, ManifestDiff,
+  SyncManifest,
 };
 use super::types::*;
 use crate::events;
@@ -74,7 +75,7 @@ impl ProfileSyncOutcome {
   }
 }
 
-fn profile_sync_lock(profile_id: &str) -> Arc<TokioMutex<()>> {
+pub(crate) fn profile_sync_lock(profile_id: &str) -> Arc<TokioMutex<()>> {
   static LOCKS: std::sync::OnceLock<StdMutex<HashMap<String, Weak<TokioMutex<()>>>>> =
     std::sync::OnceLock::new();
   let mut locks = LOCKS
@@ -131,7 +132,11 @@ const SYNC_CONCURRENCY: usize = 32;
 /// Max retries for individual file uploads/downloads
 const MAX_FILE_RETRIES: u32 = 3;
 
-/// Critical file patterns — if any of these fail to upload/download, the sync is aborted.
+/// Why an upload stopped at a file that is not the one its manifest describes.
+const CHANGED_DURING_UPLOAD: &str = "changed during the upload";
+
+/// The files a copy cannot do without. A server that lists one of them and does
+/// not have it holds no usable copy; any other missing file is left out.
 const CRITICAL_FILE_PATTERNS: &[&str] = &[
   "Cookies",
   "Login Data",
@@ -170,7 +175,7 @@ const MAX_LISTED_FAILURES: usize = 10;
 /// were dropped and only the paths survived into the message. That left users
 /// staring at a list of filenames with nothing to act on. Carry the first
 /// cause through, and stop pasting hundreds of paths into a toast.
-fn critical_failure_message(action: &str, failures: &[(String, String)]) -> String {
+fn transfer_failure_message(action: &str, failures: &[(String, String)]) -> String {
   let listed: Vec<&str> = failures
     .iter()
     .take(MAX_LISTED_FAILURES)
@@ -185,10 +190,10 @@ fn critical_failure_message(action: &str, failures: &[(String, String)]) -> Stri
 
   match failures.first() {
     Some((_, cause)) => format!(
-      "Critical files failed to {action}: {files}. Cause: {cause}.{hint} Sync aborted to prevent data loss.",
+      "Files failed to {action}: {files}. Cause: {cause}.{hint} Sync aborted to prevent data loss.",
       hint = storage_endpoint_hint(cause)
     ),
-    None => format!("Critical files failed to {action}: {files}. Sync aborted to prevent data loss."),
+    None => format!("Files failed to {action}: {files}. Sync aborted to prevent data loss."),
   }
 }
 
@@ -233,14 +238,8 @@ fn storage_endpoint_hint(cause: &str) -> String {
 /// `profile_dir.join(path)` escapes the profile dir when `path` is absolute
 /// (`join` replaces the base) or contains `..`. Accept only plain relative paths
 /// built from normal components; reject absolute paths, `..`, and root/prefix.
-fn is_safe_manifest_path(path: &str) -> bool {
-  use std::path::{Component, Path};
-  let p = Path::new(path);
-  if path.is_empty() || p.is_absolute() {
-    return false;
-  }
-  p.components()
-    .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+pub(crate) fn is_safe_manifest_path(path: &str) -> bool {
+  crate::app_dirs::is_inside_path(path)
 }
 
 /// The profile whose sync manifest `key` is (`profiles/<id>/manifest.json`).
@@ -331,20 +330,29 @@ fn rfc3339_secs(value: &str) -> Option<u64> {
 }
 
 /// Whether a config entity's tombstone must stop this reconcile, given when the
-/// tombstone was written and the local entity's own last edit (0 once the local
-/// copy is gone).
+/// tombstone was written, the local entity's own last edit (0 once the local
+/// copy is gone) and when this device last synced it.
 ///
-/// A tombstone at least as new as the local edit wins. That keeps last-write-wins
-/// intact: an edit made strictly after the delete still uploads. A tombstone
-/// with no readable write time is treated as newer, because a skipped sync is
-/// retried and a resurrection is not self-correcting.
-fn tombstone_outranks_local(exists: bool, written_at: Option<u64>, local_updated_at: u64) -> bool {
-  if !exists {
-    return false;
+/// Only an edit the server has not seen can bring the entity back. A synced
+/// copy goes, whatever its edit time says: a device whose clock runs ahead
+/// stamps edits later than every tombstone. One that has not synced since it
+/// was shared here is wanted. For an unsent edit a tombstone at least as new
+/// wins, so an edit made strictly after the delete still uploads; one with no
+/// readable write time is treated as newer, because a skipped sync is retried
+/// and a resurrection is not self-correcting.
+fn tombstone_outranks_local(
+  exists: bool,
+  written_at: Option<u64>,
+  local_updated_at: u64,
+  last_sync: Option<u64>,
+) -> bool {
+  if !exists || local_updated_at == 0 {
+    return exists;
   }
-  match written_at {
-    Some(secs) => secs >= local_updated_at,
-    None => true,
+  match last_sync {
+    None => false,
+    Some(synced) if local_updated_at <= synced => true,
+    Some(_) => written_at.is_none_or(|secs| secs >= local_updated_at),
   }
 }
 
@@ -414,11 +422,13 @@ fn checkpoint_sqlite_wal_files(profile_dir: &Path) {
   }
 }
 
-/// A downloaded file in the resume state: its path and the content it was
-/// downloaded at. A later download of a newer copy of the same path must not
-/// count as done, or the older file stays (an old cookie jar logs the person
-/// out). Entries written by older versions, the bare path, never match.
-fn download_done_key(file: &super::manifest::ManifestFileEntry) -> String {
+/// An uploaded file in the resume state: its path and the content it was sent
+/// at. A file that changed since must not count as done, or the server keeps
+/// the older one under a manifest that promises the newer (an old cookie jar
+/// logs the person out). Entries written by older versions, the bare path,
+/// never match. Downloads need no record: the files waiting to go in say it
+/// (`incoming.rs`).
+fn transfer_done_key(file: &super::manifest::ManifestFileEntry) -> String {
   format!("{}\n{}", file.path, file.hash)
 }
 
@@ -427,8 +437,25 @@ fn download_done_key(file: &super::manifest::ManifestFileEntry) -> String {
 struct SyncResumeState {
   profile_id: String,
   direction: String,
+  /// What the upload was going to replace, and the key it was sealed with
+  /// (`upload_basis`). With either changed, the files it sent may not be what
+  /// the server holds.
+  #[serde(default)]
+  basis: String,
   started_at: String,
   completed_files: HashSet<String>,
+}
+
+/// The copy an upload replaces and the key it seals with. The key is a hash of
+/// the 256-bit derived one.
+fn upload_basis(remote: Option<&SyncManifest>, encryption_key: Option<&[u8; 32]>) -> String {
+  let replaced = remote
+    .map(super::manifest::files_digest)
+    .unwrap_or_default();
+  let sealed_with = encryption_key
+    .map(|key| blake3::hash(key).to_hex().to_string())
+    .unwrap_or_default();
+  format!("{replaced}:{sealed_with}")
 }
 
 impl SyncResumeState {
@@ -628,12 +655,13 @@ fn launch_after_pull(stopped: bool) -> Result<(), String> {
   }
 }
 
-/// Notes the copy both sides hold now, and ends a taken-over session's hold
+/// Notes the copy each side holds now, and ends a taken-over session's hold
 /// on the profile: its next sync goes by what changed again.
-fn note_synced(profile_id: &str, profile_dir: &Path, manifest: &SyncManifest) {
-  if let Err(e) = super::manifest::save_synced(profile_dir, manifest) {
+fn note_synced(profile_id: &str, profile_dir: &Path, local: &SyncManifest, remote: &SyncManifest) {
+  if let Err(e) = super::manifest::save_synced(profile_dir, local, remote) {
     log::warn!("Synced state not saved profile={profile_id} err=\"{e}\"");
   }
+  super::conflict_copy::forget_kept(profile_dir);
   super::lease::clear_taken_over(profile_id);
 }
 
@@ -684,6 +712,123 @@ pub async fn sync_needs_cloud_backup_plan() -> bool {
   crate::cloud_auth::CLOUD_AUTH.is_logged_in().await && !is_sync_configured()
 }
 
+/// A profile record from the server is used only when it is the one asked for
+/// and its version is a plain name: both become part of paths on this computer.
+fn check_same_profile(remote: &BrowserProfile, id: uuid::Uuid) -> SyncResult<()> {
+  if remote.id != id {
+    return Err(SyncError::InvalidData(format!(
+      "The record of profile {id} holds another profile"
+    )));
+  }
+  if !remote.version.is_empty() && !crate::app_dirs::is_plain_path_part(&remote.version) {
+    return Err(SyncError::InvalidData(format!(
+      "The record of profile {id} holds an invalid version"
+    )));
+  }
+  Ok(())
+}
+
+/// What the server's record may not take away from a profile here: a password
+/// sealing its files, and encryption of what is synced. Either is turned off
+/// by the person on this computer, never by a record that arrives. A new salt
+/// is no such loss: it comes with a password changed on another device, and
+/// the files that arrive open with nothing else.
+fn keep_protection(remote: &mut BrowserProfile, stored: &BrowserProfile) {
+  if stored.password_protected && !remote.password_protected {
+    remote.password_protected = true;
+    remote.encryption_salt = None;
+  }
+  if stored.sync_mode == SyncMode::Encrypted {
+    remote.sync_mode = SyncMode::Encrypted;
+  }
+  let salted = remote.password_protected || remote.sync_mode == SyncMode::Encrypted;
+  if salted
+    && remote
+      .encryption_salt
+      .as_deref()
+      .unwrap_or_default()
+      .is_empty()
+  {
+    remote.encryption_salt = stored.encryption_salt.clone();
+  }
+}
+
+/// What a download left in the profile's waiting folder.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Pulled {
+  /// Every file ready to go in, by manifest path.
+  pub(super) staged: Vec<String>,
+  /// Of those, the ones whose stored bytes are not what the manifest says. A
+  /// writer that stopped between its files and its manifest leaves such a
+  /// copy; reading it again brings the same bytes.
+  pub(super) differing: Vec<String>,
+  /// Files the manifest lists and the server does not have.
+  pub(super) absent: Vec<String>,
+}
+
+enum Fetched {
+  Whole,
+  Differs,
+  Absent,
+  Cancelled,
+  Failed(String),
+}
+
+/// One profile file on its way down.
+struct FileFetch {
+  client: SyncClient,
+  url: String,
+  file: super::manifest::ManifestFileEntry,
+  profile_dir: PathBuf,
+  enc_key: Option<[u8; 32]>,
+  cancel_flag: Arc<AtomicBool>,
+}
+
+impl FileFetch {
+  async fn run(&self) -> Fetched {
+    let path = &self.file.path;
+    let mut last_err = String::new();
+    for attempt in 1..=MAX_FILE_RETRIES {
+      if self.cancel_flag.load(Ordering::Relaxed) {
+        return Fetched::Cancelled;
+      }
+      let last = attempt == MAX_FILE_RETRIES;
+      match self.client.download_bytes(&self.url).await {
+        Ok(data) => {
+          let data = match &self.enc_key {
+            None => data,
+            Some(key) => match encryption::decrypt_bytes(key, &data) {
+              Ok(data) => data,
+              Err(e) => return Fetched::Failed(format!("not decrypted: {e}")),
+            },
+          };
+          // Read again in case the object was being replaced.
+          let differs = blake3::hash(&data).to_hex().as_str() != self.file.hash;
+          if !differs || last {
+            return match super::incoming::stage(&self.profile_dir, path, &data) {
+              Ok(()) if differs => Fetched::Differs,
+              Ok(()) => Fetched::Whole,
+              Err(e) => Fetched::Failed(format!("not written: {e}")),
+            };
+          }
+          last_err = "content differs from the manifest".to_string();
+        }
+        Err(SyncError::NetworkError(msg)) if msg.contains("failed with status: 404") => {
+          return Fetched::Absent;
+        }
+        Err(e) => last_err = e.to_string(),
+      }
+      if !last {
+        log::debug!(
+          "File transfer retry attempt={attempt} of={MAX_FILE_RETRIES} path={path} err=\"{last_err}\""
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500 * u64::from(attempt))).await;
+      }
+    }
+    Fetched::Failed(last_err)
+  }
+}
+
 #[derive(Clone)]
 pub struct SyncEngine {
   pub(super) client: SyncClient,
@@ -707,6 +852,10 @@ impl SyncEngine {
       || (self.read_only && local_updated_at != remote_updated_at)
   }
 
+  pub(super) fn is_read_only(&self) -> bool {
+    self.read_only
+  }
+
   /// Whether this engine must leave the remote copy of `what` alone.
   pub(super) fn skips_remote_write(&self, what: &str) -> bool {
     if self.read_only {
@@ -716,6 +865,15 @@ impl SyncEngine {
   }
 
   pub async fn create_from_settings(app_handle: &tauri::AppHandle) -> Result<Self, String> {
+    let run = super::client::RunHandle::current();
+    let engine = Self::from_settings(app_handle).await?;
+    Ok(Self {
+      client: engine.client.during(run),
+      ..engine
+    })
+  }
+
+  async fn from_settings(app_handle: &tauri::AppHandle) -> Result<Self, String> {
     // Cloud auth takes priority
     if crate::cloud_auth::CLOUD_AUTH.is_logged_in().await
       && !super::account_server::self_hosted_picked().await
@@ -908,7 +1066,12 @@ impl SyncEngine {
     kind: &str,
     id: &str,
     local_updated_at: u64,
+    last_sync: Option<u64>,
   ) -> SyncResult<bool> {
+    // Deleted here while the server was away: not to come back meanwhile.
+    if local_updated_at == 0 && super::owed_deletes::owes(kind, id) {
+      return Ok(true);
+    }
     let tombstone_key = format!("tombstones/{}/{}.json", kind, id);
     let stat = match self.client.stat(&tombstone_key).await {
       Ok(stat) => {
@@ -921,9 +1084,14 @@ impl SyncEngine {
       }
     };
     let written_at = stat.last_modified.as_deref().and_then(rfc3339_secs);
-    let blocked = tombstone_outranks_local(stat.exists, written_at, local_updated_at);
+    let blocked = tombstone_outranks_local(stat.exists, written_at, local_updated_at, last_sync);
     if blocked {
       log::debug!("Sync skipped, deleted remotely kind={kind} id={id}");
+    } else if stat.exists && !self.read_only {
+      // Edited or shared again after the delete: it is back, and the tombstone
+      // would keep every device without a copy from downloading it.
+      self.client.delete(&tombstone_key, None).await?;
+      log::info!("Tombstone cleared, edited after the delete kind={kind} id={id}");
     }
     Ok(blocked)
   }
@@ -1086,6 +1254,12 @@ impl SyncEngine {
       ))
     })?;
 
+    if let Err(e) = super::incoming::finish_interrupted(&profile_dir) {
+      return Err(SyncError::IoError(format!(
+        "Downloaded files not moved into the profile: {e}"
+      )));
+    }
+
     // Reading and hashing the whole profile directory blocks, so it runs off
     // the async workers.
     let local_manifest = {
@@ -1132,7 +1306,7 @@ impl SyncEngine {
 
     // Try to download remote manifest
     let remote_manifest_key = format!("{}profiles/{}/manifest.json", key_prefix, profile_id);
-    let remote_manifest = if reencrypt {
+    let mut remote_manifest = if reencrypt {
       // Compare against an empty manifest locally so every file is rewritten.
       // Deleting it remotely would let a device with the previous password
       // race this upload and recreate a manifest we can no longer decrypt.
@@ -1142,6 +1316,9 @@ impl SyncEngine {
         .download_manifest(&remote_manifest_key, encryption_key.as_ref())
         .await?
     };
+    if let Some(remote) = &mut remote_manifest {
+      super::manifest::drop_excluded(remote);
+    }
 
     let skipped = if pending_session.is_some() && remote_manifest.is_none() {
       Some("remote manifest is not available yet")
@@ -1160,17 +1337,28 @@ impl SyncEngine {
       return Ok(outcome);
     }
 
-    let bias = match (&remote_manifest, bias, &pending_session) {
+    let direction = match (&remote_manifest, bias, &pending_session) {
       (Some(remote), DiffBias::Auto, None) => {
         self
-          .direction_since_sync(profile, &profile_dir, &local_manifest, remote)
-          .await
+          .direction_since_sync(
+            profile,
+            &profile_dir,
+            &local_manifest,
+            remote,
+            encryption_key.as_ref(),
+            &key_prefix,
+            &cancel_flag,
+          )
+          .await?
       }
-      _ => bias,
+      _ => Some(bias),
     };
 
     // Compute diff
-    let diff = compute_diff_with_bias(&local_manifest, remote_manifest.as_ref(), bias);
+    let diff = match direction {
+      Some(bias) => compute_diff_with_bias(&local_manifest, remote_manifest.as_ref(), bias),
+      None => ManifestDiff::default(),
+    };
 
     if diff.is_empty() && !reencrypt && remote_manifest.is_some() && profile.last_sync.is_some() {
       log::debug!(
@@ -1181,7 +1369,12 @@ impl SyncEngine {
       if let Some(session_id) = &pending_session {
         crate::remote_handoff::clear_pending(&profile_id, session_id);
       }
-      note_synced(&profile_id, &profile_dir, &local_manifest);
+      note_synced(
+        &profile_id,
+        &profile_dir,
+        &local_manifest,
+        remote_manifest.as_ref().unwrap_or(&local_manifest),
+      );
       let _ = events::emit(
         "profile-sync-status",
         serde_json::json!({
@@ -1222,6 +1415,7 @@ impl SyncEngine {
     );
 
     // Perform uploads
+    let basis = upload_basis(remote_manifest.as_ref(), encryption_key.as_ref());
     if !diff.files_to_upload.is_empty() {
       self
         .upload_profile_files(
@@ -1230,6 +1424,7 @@ impl SyncEngine {
           &profile.name,
           &profile_dir,
           &diff.files_to_upload,
+          &basis,
           encryption_key.as_ref(),
           &key_prefix,
           &cancel_flag,
@@ -1242,16 +1437,12 @@ impl SyncEngine {
       return Err(SyncError::Cancelled);
     }
 
-    // Perform downloads
+    // Bring the files down beside the profile, then change the profile's
+    // folder in one go: an interruption leaves the copy it was.
+    let mut pulled = Pulled::default();
     if !diff.files_to_download.is_empty() {
-      if pending_session.is_some() {
-        // The diff already excludes files whose hashes match. A resume record
-        // from an older session must not skip a file that changed again.
-        SyncResumeState::delete(&profile_dir);
-      }
-      self
+      pulled = self
         .download_profile_files(
-          app_handle,
           &profile_id,
           &profile.name,
           &profile_dir,
@@ -1262,28 +1453,50 @@ impl SyncEngine {
         )
         .await?;
     }
-
-    if cancel_flag.load(Ordering::Relaxed) {
-      log::info!("Profile sync cancelled profile={profile_id} stage=download");
-      return Err(SyncError::Cancelled);
-    }
-
-    // Delete local files that don't exist remotely (when remote is newer)
-    for path in &diff.files_to_delete_local {
-      // The delete list comes from the remote-controlled manifest; guard against
-      // traversal/absolute paths so it can't delete files outside the profile.
-      if !is_safe_manifest_path(path) {
-        log::warn!("Unsafe manifest path, local delete skipped path={path:?}");
-        continue;
+    let sealed_by_pull = remote_manifest
+      .as_ref()
+      .filter(|remote| super::manifest::pull_seals(&local_manifest, remote, &diff));
+    let readable_left = match sealed_by_pull {
+      Some(remote) => {
+        let (dir, remote) = (profile_dir.clone(), remote.clone());
+        tokio::task::spawn_blocking(move || super::manifest::files_outside(&dir, &remote))
+          .await
+          .map_err(|e| SyncError::IoError(format!("File list task failed: {e}")))?
+          .map_err(|e| SyncError::IoError(format!("Profile files not listed: {e}")))?
       }
-      if pending_session.is_none() && super::manifest::is_key_material(path) {
-        continue;
+      None => Vec::new(),
+    };
+    // The sealed files hold the profile's keys as well.
+    let keeps_keys = pending_session.is_none() && sealed_by_pull.is_none();
+    let to_delete: Vec<String> = diff
+      .files_to_delete_local
+      .iter()
+      .filter(|path| {
+        // The delete list comes from the remote-controlled manifest too.
+        if !is_safe_manifest_path(path) {
+          log::warn!("Unsafe manifest path, local delete skipped path={path:?}");
+          return false;
+        }
+        !keeps_keys || !super::manifest::is_key_material(path)
+      })
+      .cloned()
+      .chain(readable_left)
+      .collect();
+    if !pulled.staged.is_empty() || !to_delete.is_empty() {
+      if crate::browser_runner::browser_is_running_for(&profile_id) {
+        log::info!("Profile sync stopped, browser started profile={profile_id}");
+        return Err(SyncError::Cancelled);
       }
-      let file_path = profile_dir.join(path);
-      if file_path.exists() {
-        let _ = fs::remove_file(&file_path);
-        log::debug!("Local file deleted path={path}");
-      }
+      let profile_dir = profile_dir.clone();
+      let staged = pulled.staged.clone();
+      tokio::task::spawn_blocking(move || {
+        super::incoming::apply(&profile_dir, &staged, &to_delete)
+      })
+      .await
+      .map_err(|e| SyncError::IoError(format!("Install task failed: {e}")))?
+      .map_err(|e| {
+        SyncError::IoError(format!("Downloaded files not moved into the profile: {e}"))
+      })?;
     }
 
     // The remote copy lacks a key file this device has. Deleting it would lose
@@ -1292,7 +1505,7 @@ impl SyncEngine {
       .files
       .iter()
       .filter(|f| {
-        pending_session.is_none()
+        keeps_keys
           && super::manifest::is_key_material(&f.path)
           && diff.files_to_delete_local.contains(&f.path)
       })
@@ -1310,6 +1523,7 @@ impl SyncEngine {
           &profile.name,
           &profile_dir,
           &kept_keys,
+          &basis,
           encryption_key.as_ref(),
           &key_prefix,
           &cancel_flag,
@@ -1317,12 +1531,10 @@ impl SyncEngine {
         .await?;
     }
 
-    // Delete remote files that don't exist locally (when local is newer)
-    for path in &diff.files_to_delete_remote {
-      let remote_key = format!("{}profiles/{}/files/{}", key_prefix, profile_id, path);
-      let _ = self.client.delete(&remote_key, None).await;
-      log::debug!("Remote file deleted path={path}");
-    }
+    let publishes = remote_manifest.is_none()
+      || !diff.files_to_upload.is_empty()
+      || !diff.files_to_delete_remote.is_empty()
+      || !kept_keys.is_empty();
 
     // If this sync changed the local profile directory (downloaded files and/or
     // deleted local files), the manifest generated at the START of the sync is
@@ -1331,8 +1543,7 @@ impl SyncEngine {
     // devices ping-pong re-uploads forever. Regenerate from the
     // actual on-disk files before uploading. When only uploads happened, the
     // on-disk state is unchanged and the original manifest is still accurate.
-    let key_files =
-      super::manifest::key_file_changes(&diff, &local_manifest, pending_session.is_none());
+    let key_files = super::manifest::key_file_changes(&diff, &local_manifest, keeps_keys);
     let local_changed =
       !diff.files_to_download.is_empty() || !diff.files_to_delete_local.is_empty();
     let final_manifest = if local_changed {
@@ -1366,12 +1577,13 @@ impl SyncEngine {
     if pending_session.is_some() {
       // Partial downloads must remain pending, including files outside the
       // critical-file list. Never publish an incomplete return as the new copy.
-      if !compute_diff_with_bias(&final_manifest, remote_manifest.as_ref(), bias).is_empty() {
+      let left = compute_diff_with_bias(&final_manifest, remote_manifest.as_ref(), bias);
+      if !super::manifest::pull_is_complete(&left, &pulled.differing) {
         return Err(SyncError::NetworkError(
           "Remote profile download is incomplete".to_string(),
         ));
       }
-    } else {
+    } else if publishes {
       self
         .upload_manifest(
           &profile_id,
@@ -1380,11 +1592,22 @@ impl SyncEngine {
           &key_prefix,
         )
         .await?;
+      // Only now does no manifest name these files, so an interruption before
+      // this point leaves none of them missing.
+      self
+        .delete_remote_files(&profile_id, &key_prefix, &diff.files_to_delete_remote)
+        .await;
     }
 
     // Sync completed successfully — clean up resume state
     SyncResumeState::delete(&profile_dir);
-    note_synced(&profile_id, &profile_dir, &final_manifest);
+    // A pull publishes nothing, so the server's manifest is still the one read
+    // at the start.
+    let remote_now = remote_manifest
+      .as_ref()
+      .filter(|_| !publishes)
+      .unwrap_or(&final_manifest);
+    note_synced(&profile_id, &profile_dir, &final_manifest, remote_now);
 
     // Sync associated proxy, group, and VPN
     if pending_session.is_none() {
@@ -1432,35 +1655,89 @@ impl SyncEngine {
   }
 
   /// Which way a sync goes when this device knows the copy both sides held
-  /// after the last sync: toward the side that changed since. When both
-  /// changed, the local copy is kept and goes up, and the remote copy is kept
-  /// in a restore point first. A profile whose lease another device took
-  /// over takes the remote copy.
+  /// after the last sync: toward the side that changed since, `None` when
+  /// neither did. When both changed, the local copy is kept and goes up, once
+  /// the remote copy is safe elsewhere (`conflict_copy.rs`). A profile whose
+  /// lease another device took over takes the remote copy.
+  #[allow(clippy::too_many_arguments)]
   async fn direction_since_sync(
     &self,
     profile: &BrowserProfile,
     profile_dir: &Path,
     local: &SyncManifest,
     remote: &SyncManifest,
-  ) -> DiffBias {
+    encryption_key: Option<&[u8; 32]>,
+    key_prefix: &str,
+    cancel_flag: &Arc<AtomicBool>,
+  ) -> SyncResult<Option<DiffBias>> {
+    use super::manifest::Changed;
     let profile_id = profile.id.to_string();
+    let changed = super::manifest::changed_since_sync(profile_dir, local, remote);
     if super::lease::was_taken_over(&profile_id) {
       log::info!("Profile sync takes the remote copy, lease was taken over profile={profile_id}");
-      return DiffBias::PreferRemote;
+      if changed != Changed::Neither
+        && changed != Changed::Remote
+        && !super::conflict_copy::is_kept(profile_dir, local)
+      {
+        let kept = super::conflict_copy::keep_local_copy(profile).await?;
+        super::conflict_copy::note_kept(profile_dir, local);
+        super::conflicts::note_profile_conflict(profile, "remote", kept);
+      }
+      return Ok(Some(DiffBias::PreferRemote));
     }
-    let changed = super::manifest::changed_since_sync(profile_dir, local, remote);
-    if changed == super::manifest::Changed::Both {
-      log::warn!(
-        "Profile changed on both sides since the last sync conflict=kept_local profile={profile_id} key_files={}",
-        super::manifest::differing_key_files(local, remote)
-      );
-      if !self.read_only {
-        if let Err(e) = self.create_restore_point(profile, "auto").await {
-          log::warn!("Restore point of the remote copy failed profile={profile_id} err=\"{e}\"");
+    match super::manifest::without_mixing(changed, local, remote) {
+      Changed::Unknown => Ok(Some(super::manifest::unrecorded_bias(
+        profile_dir,
+        local,
+        remote,
+      ))),
+      Changed::Neither => Ok(None),
+      Changed::Local => Ok(Some(DiffBias::PreferLocal)),
+      Changed::Remote => Ok(Some(DiffBias::PreferRemote)),
+      Changed::Both if super::conflict_copy::is_kept(profile_dir, remote) => {
+        Ok(Some(DiffBias::PreferLocal))
+      }
+      Changed::Both => {
+        let kept = self
+          .keep_remote_copy(
+            profile,
+            profile_dir,
+            local,
+            remote,
+            encryption_key,
+            key_prefix,
+            cancel_flag,
+          )
+          .await?;
+        log::warn!(
+          "Profile changed on both sides since the last sync conflict=kept_local profile={profile_id} other_copy={} key_files={}",
+          kept.as_str(),
+          super::manifest::differing_key_files(local, remote)
+        );
+        super::conflict_copy::note_kept(profile_dir, remote);
+        super::conflicts::note_profile_conflict(profile, "local", kept);
+        Ok(Some(DiffBias::PreferLocal))
+      }
+    }
+  }
+
+  /// Takes the files a published manifest no longer names off the server. One
+  /// that stays is never read again.
+  async fn delete_remote_files(&self, profile_id: &str, key_prefix: &str, paths: &[String]) {
+    let mut left = 0;
+    for path in paths {
+      let key = format!("{key_prefix}profiles/{profile_id}/files/{path}");
+      match self.client.delete(&key, None).await {
+        Ok(_) => log::debug!("Remote file deleted path={path}"),
+        Err(e) => {
+          left += 1;
+          log::debug!("Remote file not deleted path={path} err=\"{e}\"");
         }
       }
     }
-    changed.bias()
+    if left > 0 {
+      log::warn!("Dropped files left on the server profile={profile_id} files={left}");
+    }
   }
 
   pub(super) async fn download_manifest(
@@ -1538,7 +1815,11 @@ impl SyncEngine {
     Ok(())
   }
 
-  async fn download_profile_metadata(&self, key: &str) -> SyncResult<BrowserProfile> {
+  async fn download_profile_metadata(
+    &self,
+    key: &str,
+    id: uuid::Uuid,
+  ) -> SyncResult<BrowserProfile> {
     let stat = self.client.stat(key).await?;
     if !stat.exists {
       return Err(SyncError::InvalidData(
@@ -1552,6 +1833,8 @@ impl SyncEngine {
       .map_err(|e| SyncError::InvalidData(format!("Failed to unseal profile metadata: {e}")))?;
     let profile: BrowserProfile = serde_json::from_slice(&data)
       .map_err(|e| SyncError::SerializationError(format!("Failed to parse metadata: {e}")))?;
+    check_same_profile(&profile, id)?;
+    crate::engine_version::check_metadata(&profile).map_err(SyncError::InvalidData)?;
 
     Ok(profile)
   }
@@ -1589,7 +1872,9 @@ impl SyncEngine {
       return Ok(profile.clone());
     }
 
-    let mut remote = self.download_profile_metadata(&remote_key).await?;
+    let mut remote = self
+      .download_profile_metadata(&remote_key, profile.id)
+      .await?;
     let mut replaced = false;
     let stored = ProfileManager::instance()
       .update_stored(&profile.id, |stored| {
@@ -1601,6 +1886,7 @@ impl SyncEngine {
         remote.process_id = stored.process_id;
         remote.last_launch = stored.last_launch;
         remote.last_sync = stored.last_sync;
+        keep_protection(&mut remote, stored);
         *stored = std::mem::take(&mut remote);
         replaced = true;
         true
@@ -1623,6 +1909,26 @@ impl SyncEngine {
       );
     }
     Ok(stored)
+  }
+
+  /// Takes a newer edit of a cross-OS profile from the server. A profile the
+  /// server does not hold is left to its own sync.
+  async fn refresh_cross_os_metadata(&self, id: uuid::Uuid) -> SyncResult<()> {
+    let _sync_guard = profile_sync_lock(&id.to_string()).lock_owned().await;
+    let stored = ProfileManager::instance()
+      .list_profiles()
+      .map_err(|e| SyncError::IoError(format!("Failed to read profile: {e}")))?
+      .into_iter()
+      .find(|p| p.id == id && p.is_sync_enabled());
+    let Some(profile) = stored else {
+      return Ok(());
+    };
+    let key_prefix = Self::get_team_key_prefix(&profile).await;
+    let key = format!("{key_prefix}profiles/{id}/metadata.json");
+    if self.client.stat(&key).await?.exists {
+      self.reconcile_profile_metadata(&profile).await?;
+    }
+    Ok(())
   }
 
   /// Sync only metadata for profiles bound to another OS (tags, notes,
@@ -1689,6 +1995,7 @@ impl SyncEngine {
     profile_name: &str,
     profile_dir: &Path,
     files: &[super::manifest::ManifestFileEntry],
+    basis: &str,
     encryption_key: Option<&[u8; 32]>,
     key_prefix: &str,
     cancel_flag: &Arc<AtomicBool>,
@@ -1699,7 +2006,7 @@ impl SyncEngine {
 
     // Load resume state to skip already-uploaded files
     let mut resume_state = SyncResumeState::load(profile_dir)
-      .filter(|s| s.profile_id == profile_id && s.direction == "upload");
+      .filter(|s| s.profile_id == profile_id && s.direction == "upload" && s.basis == basis);
 
     let already_done: HashSet<String> = resume_state
       .as_ref()
@@ -1708,7 +2015,7 @@ impl SyncEngine {
 
     let files_to_process: Vec<_> = files
       .iter()
-      .filter(|f| !already_done.contains(&f.path))
+      .filter(|f| !already_done.contains(&transfer_done_key(f)))
       .collect();
     let skipped = files.len() - files_to_process.len();
 
@@ -1728,6 +2035,7 @@ impl SyncEngine {
       resume_state = Some(SyncResumeState {
         profile_id: profile_id.to_string(),
         direction: "upload".to_string(),
+        basis: basis.to_string(),
         started_at: Utc::now().to_rfc3339(),
         completed_files: HashSet::new(),
       });
@@ -1758,7 +2066,7 @@ impl SyncEngine {
     let total_bytes: u64 = files.iter().map(|f| f.size).sum();
     let already_bytes: u64 = files
       .iter()
-      .filter(|f| already_done.contains(&f.path))
+      .filter(|f| already_done.contains(&transfer_done_key(f)))
       .map(|f| f.size)
       .sum();
 
@@ -1784,8 +2092,9 @@ impl SyncEngine {
     let profile_id_owned = profile_id.to_string();
     let enc_key = encryption_key.copied();
 
-    type FileResult = Result<String, (String, String, bool)>;
+    type FileResult = Result<String, (String, String)>;
     let mut handles: Vec<tokio::task::JoinHandle<FileResult>> = Vec::new();
+    let mut failures: Vec<(String, String)> = Vec::new();
 
     // Counter for batching resume state saves
     let save_counter = Arc::new(AtomicU64::new(0));
@@ -1812,21 +2121,12 @@ impl SyncEngine {
         "{}profiles/{}/files/{}",
         key_prefix, profile_id_owned, file.path
       );
-      let url = url_map.get(&remote_key).cloned();
-      let critical = is_critical_file(&file.path);
-
-      if url.is_none() {
-        log::warn!("Presigned URL missing key={remote_key}");
-        if critical {
-          return Err(SyncError::NetworkError(format!(
-            "No presigned URL for critical file: {}",
-            file.path
-          )));
-        }
+      let Some((url, transfer)) = url_map.get(&remote_key).cloned() else {
+        failures.push((file.path.clone(), "No presigned URL".to_string()));
         continue;
-      }
-
-      let (url, transfer) = url.unwrap();
+      };
+      let done_key = transfer_done_key(file);
+      let expected_hash = file.hash.clone();
       let client = client.clone();
       let tracker = tracker.clone();
       let resume_state = resume_state.clone();
@@ -1841,21 +2141,21 @@ impl SyncEngine {
         let _permit = sem.acquire().await.unwrap();
 
         if cancel_flag_task.load(Ordering::Relaxed) {
-          return Err((relative_path, "cancelled".to_string(), false));
+          return Err((relative_path, "cancelled".to_string()));
         }
 
+        // The manifest that follows promises this content, so a file that is
+        // gone or changed since it was read for the manifest stops the upload;
+        // the next attempt starts from the folder as it is then.
         let data = match fs::read(&file_path) {
-          Ok(d) => d,
-          Err(e) if e.kind() == std::io::ErrorKind::NotFound && !critical => {
-            log::debug!("File gone before upload path={relative_path}");
-            tracker.record_success(0);
-            return Ok(relative_path);
+          Ok(data) if blake3::hash(&data).to_hex().as_str() == expected_hash => data,
+          Ok(_) => {
+            tracker.record_failure();
+            return Err((relative_path, CHANGED_DURING_UPLOAD.to_string()));
           }
           Err(e) => {
-            let msg = format!("Failed to read {}: {}", file_path.display(), e);
-            log::debug!("{msg}");
             tracker.record_failure();
-            return Err((relative_path, msg, critical));
+            return Err((relative_path, format!("not read: {e}")));
           }
         };
 
@@ -1863,10 +2163,8 @@ impl SyncEngine {
           match encryption::encrypt_bytes(key, &data) {
             Ok(encrypted) => encrypted,
             Err(e) => {
-              let msg = format!("Failed to encrypt {}: {}", file_path.display(), e);
-              log::debug!("{msg}");
               tracker.record_failure();
-              return Err((relative_path, msg, critical));
+              return Err((relative_path, format!("not encrypted: {e}")));
             }
           }
         } else {
@@ -1884,268 +2182,6 @@ impl SyncEngine {
               tracker.record_success(file_size);
 
               // Record in resume state, save periodically
-              {
-                let mut state = resume_state.lock().await;
-                state.completed_files.insert(relative_path.clone());
-                let count = save_counter.fetch_add(1, Ordering::Relaxed);
-                if count.is_multiple_of(50) {
-                  let _ = state.save(&profile_dir_clone);
-                }
-              }
-
-              return Ok(relative_path);
-            }
-            Err(e) => {
-              last_err = format!("{}", e);
-              if attempt < MAX_FILE_RETRIES - 1 {
-                log::debug!(
-                  "File transfer retry attempt={} of={MAX_FILE_RETRIES} path={relative_path} err=\"{last_err}\"",
-                  attempt + 1
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(500 * (attempt as u64 + 1)))
-                  .await;
-              }
-            }
-          }
-        }
-
-        let msg = format!(
-          "Failed to upload {} after {} retries: {}",
-          relative_path, MAX_FILE_RETRIES, last_err
-        );
-        log::debug!("{msg}");
-        tracker.record_failure();
-        Err((relative_path, msg, critical))
-      }));
-    }
-
-    // Collect results
-    let mut critical_failures = Vec::new();
-    let mut non_critical_failures = Vec::new();
-
-    for handle in handles {
-      match handle.await {
-        Ok(Ok(_)) => {}
-        Ok(Err((path, msg, true))) => critical_failures.push((path, msg)),
-        Ok(Err((path, msg, false))) => non_critical_failures.push((path, msg)),
-        Err(e) => {
-          log::warn!("Profile upload task panicked err=\"{e}\"");
-        }
-      }
-    }
-
-    // Final resume state save
-    {
-      let state = resume_state.lock().await;
-      let _ = state.save(&profile_dir);
-    }
-
-    tracker.emit_final();
-
-    if let Some((_, first)) = non_critical_failures.first() {
-      log::warn!(
-        "Profile upload skipped non-critical files profile={profile_id_owned} failed={} first_err=\"{first}\"",
-        non_critical_failures.len()
-      );
-    }
-
-    if !critical_failures.is_empty() {
-      return Err(SyncError::IoError(critical_failure_message(
-        "upload",
-        &critical_failures,
-      )));
-    }
-
-    Ok(())
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  async fn download_profile_files(
-    &self,
-    _app_handle: &tauri::AppHandle,
-    profile_id: &str,
-    profile_name: &str,
-    profile_dir: &Path,
-    files: &[super::manifest::ManifestFileEntry],
-    encryption_key: Option<&[u8; 32]>,
-    key_prefix: &str,
-    cancel_flag: &Arc<AtomicBool>,
-  ) -> SyncResult<()> {
-    if files.is_empty() {
-      return Ok(());
-    }
-
-    // Load resume state to skip already-downloaded files
-    let mut resume_state = SyncResumeState::load(profile_dir)
-      .filter(|s| s.profile_id == profile_id && s.direction == "download");
-
-    let already_done: HashSet<String> = resume_state
-      .as_ref()
-      .map(|s| s.completed_files.clone())
-      .unwrap_or_default();
-
-    let files_to_process: Vec<_> = files
-      .iter()
-      .filter(|f| !already_done.contains(&download_done_key(f)))
-      .collect();
-    let skipped = files.len() - files_to_process.len();
-
-    if skipped > 0 {
-      log::info!(
-        "Profile download resumed profile={profile_id} done={skipped} left={}",
-        files_to_process.len()
-      );
-    }
-
-    if files_to_process.is_empty() {
-      return Ok(());
-    }
-
-    // Initialize resume state if not resuming
-    if resume_state.is_none() {
-      resume_state = Some(SyncResumeState {
-        profile_id: profile_id.to_string(),
-        direction: "download".to_string(),
-        started_at: Utc::now().to_rfc3339(),
-        completed_files: HashSet::new(),
-      });
-    }
-    let resume_state = Arc::new(TokioMutex::new(resume_state.unwrap()));
-
-    // Get batch presigned URLs
-    let keys: Vec<String> = files_to_process
-      .iter()
-      .map(|f| format!("{}profiles/{}/files/{}", key_prefix, profile_id, f.path))
-      .collect();
-
-    let batch_response = self.client.presign_download_batch(keys).await?;
-
-    // Build URL map
-    let url_map: HashMap<String, String> = batch_response
-      .items
-      .into_iter()
-      .map(|item| (item.key, item.url))
-      .collect();
-
-    let total_bytes: u64 = files.iter().map(|f| f.size).sum();
-    let already_bytes: u64 = files
-      .iter()
-      .filter(|f| already_done.contains(&download_done_key(f)))
-      .map(|f| f.size)
-      .sum();
-
-    let tracker = Arc::new(SyncProgressTracker::new(
-      profile_id.to_string(),
-      profile_name.to_string(),
-      "downloading",
-      files.len() as u64,
-      total_bytes,
-    ));
-    tracker
-      .completed_files
-      .store(skipped as u64, Ordering::Relaxed);
-    tracker
-      .completed_bytes
-      .store(already_bytes, Ordering::Relaxed);
-    tracker.emit_final();
-
-    let semaphore = Arc::new(Semaphore::new(SYNC_CONCURRENCY));
-    let client = self.client.clone();
-    let profile_dir = profile_dir.to_path_buf();
-    let profile_id_owned = profile_id.to_string();
-    let enc_key = encryption_key.copied();
-
-    type FileResult = Result<String, (String, String, bool)>;
-    let mut handles: Vec<tokio::task::JoinHandle<FileResult>> = Vec::new();
-
-    let save_counter = Arc::new(AtomicU64::new(0));
-
-    for file in &files_to_process {
-      if cancel_flag.load(Ordering::Relaxed) {
-        log::debug!("Profile download cancelled profile={profile_id_owned}");
-        break;
-      }
-      // Reject paths that would escape the profile dir (path traversal /
-      // absolute path). On download the manifest is remote-controlled, so this
-      // is the load-bearing containment check; on upload it is defense-in-depth.
-      // Legitimate profile files are always plain relative paths, so a real file
-      // is never skipped.
-      if !is_safe_manifest_path(&file.path) {
-        log::warn!("Unsafe manifest path skipped path={:?}", file.path);
-        continue;
-      }
-      let sem = semaphore.clone();
-      let file_path = profile_dir.join(&file.path);
-      let relative_path = file.path.clone();
-      let done_key = download_done_key(file);
-      let file_size = file.size;
-      let remote_key = format!(
-        "{}profiles/{}/files/{}",
-        key_prefix, profile_id_owned, file.path
-      );
-      let url = url_map.get(&remote_key).cloned();
-      let critical = is_critical_file(&file.path);
-
-      if url.is_none() {
-        log::warn!("Presigned URL missing key={remote_key}");
-        if critical {
-          return Err(SyncError::NetworkError(format!(
-            "No presigned URL for critical file: {}",
-            file.path
-          )));
-        }
-        continue;
-      }
-
-      let url = url.unwrap();
-      let client = client.clone();
-      let tracker = tracker.clone();
-      let resume_state = resume_state.clone();
-      let save_counter = save_counter.clone();
-      let profile_dir_clone = profile_dir.clone();
-      let cancel_flag_task = cancel_flag.clone();
-
-      handles.push(tokio::spawn(async move {
-        let _permit = sem.acquire().await.unwrap();
-
-        if cancel_flag_task.load(Ordering::Relaxed) {
-          return Err((relative_path, "cancelled".to_string(), false));
-        }
-
-        // Retry loop for network downloads
-        let mut last_err = String::new();
-        for attempt in 0..MAX_FILE_RETRIES {
-          if cancel_flag_task.load(Ordering::Relaxed) {
-            return Err((relative_path, "cancelled".to_string(), false));
-          }
-          match client.download_bytes(&url).await {
-            Ok(data) => {
-              let write_data = if let Some(ref key) = enc_key {
-                match encryption::decrypt_bytes(key, &data) {
-                  Ok(decrypted) => decrypted,
-                  Err(e) => {
-                    let msg = format!("Failed to decrypt {}: {}", relative_path, e);
-                    log::debug!("{msg}");
-                    tracker.record_failure();
-                    return Err((relative_path, msg, critical));
-                  }
-                }
-              } else {
-                data
-              };
-
-              if let Some(parent) = file_path.parent() {
-                let _ = fs::create_dir_all(parent);
-              }
-              if let Err(e) = fs::write(&file_path, &write_data) {
-                let msg = format!("Failed to write {}: {}", file_path.display(), e);
-                log::debug!("{msg}");
-                tracker.record_failure();
-                return Err((relative_path, msg, critical));
-              }
-
-              tracker.record_success(file_size);
-
               {
                 let mut state = resume_state.lock().await;
                 state.completed_files.insert(done_key);
@@ -2171,27 +2207,16 @@ impl SyncEngine {
           }
         }
 
-        let msg = format!(
-          "Failed to download {} after {} retries: {}",
-          relative_path, MAX_FILE_RETRIES, last_err
-        );
-        log::debug!("{msg}");
         tracker.record_failure();
-        Err((relative_path, msg, critical))
+        Err((relative_path, last_err))
       }));
     }
-
-    let mut critical_failures = Vec::new();
-    let mut non_critical_failures = Vec::new();
 
     for handle in handles {
       match handle.await {
         Ok(Ok(_)) => {}
-        Ok(Err((path, msg, true))) => critical_failures.push((path, msg)),
-        Ok(Err((path, msg, false))) => non_critical_failures.push((path, msg)),
-        Err(e) => {
-          log::warn!("Profile download task panicked err=\"{e}\"");
-        }
+        Ok(Err(failure)) => failures.push(failure),
+        Err(e) => failures.push(("-".to_string(), format!("task ended early: {e}"))),
       }
     }
 
@@ -2203,21 +2228,192 @@ impl SyncEngine {
 
     tracker.emit_final();
 
-    if let Some((_, first)) = non_critical_failures.first() {
-      log::warn!(
-        "Profile download skipped non-critical files profile={profile_id_owned} failed={} first_err=\"{first}\"",
-        non_critical_failures.len()
+    if cancel_flag.load(Ordering::Relaxed) {
+      return Err(SyncError::Cancelled);
+    }
+    if failures.is_empty() {
+      return Ok(());
+    }
+    // A hash kept from before the change would stop every later attempt too.
+    let changed: Vec<&str> = failures
+      .iter()
+      .filter(|(_, cause)| cause == CHANGED_DURING_UPLOAD)
+      .map(|(path, _)| path.as_str())
+      .collect();
+    if !changed.is_empty() {
+      let cache_path = get_cache_path(&profile_dir);
+      let mut cache = HashCache::load(&cache_path);
+      for path in &changed {
+        cache.entries.remove(*path);
+      }
+      cache.save(&cache_path)?;
+    }
+    Err(SyncError::IoError(transfer_failure_message(
+      "upload", &failures,
+    )))
+  }
+
+  /// Brings `files` down into the profile's waiting folder (`incoming.rs`);
+  /// the caller puts them in. A file that cannot be fetched fails the whole
+  /// download, and what did come down waits for the next attempt.
+  #[allow(clippy::too_many_arguments)]
+  pub(super) async fn download_profile_files(
+    &self,
+    profile_id: &str,
+    profile_name: &str,
+    profile_dir: &Path,
+    files: &[super::manifest::ManifestFileEntry],
+    encryption_key: Option<&[u8; 32]>,
+    key_prefix: &str,
+    cancel_flag: &Arc<AtomicBool>,
+  ) -> SyncResult<Pulled> {
+    let mut pulled = Pulled::default();
+    if files.is_empty() {
+      return Ok(pulled);
+    }
+
+    // The manifest is remote-controlled, so a path that would leave the
+    // profile's folder is never fetched. Real profile files are always plain
+    // relative paths.
+    let (files, unsafe_files): (Vec<_>, Vec<_>) = files
+      .iter()
+      .cloned()
+      .partition(|file| is_safe_manifest_path(&file.path));
+    for file in &unsafe_files {
+      log::warn!("Unsafe manifest path skipped path={:?}", file.path);
+      pulled.absent.push(file.path.clone());
+    }
+
+    let (waiting, files_to_process) = {
+      let profile_dir = profile_dir.to_path_buf();
+      let files = files.clone();
+      tokio::task::spawn_blocking(move || {
+        files
+          .into_iter()
+          .partition::<Vec<_>, _>(|file| super::incoming::holds(&profile_dir, file))
+      })
+      .await
+      .map_err(|e| SyncError::IoError(format!("Download check failed: {e}")))?
+    };
+    if !waiting.is_empty() {
+      log::info!(
+        "Profile download resumed profile={profile_id} done={} left={}",
+        waiting.len(),
+        files_to_process.len()
       );
     }
 
-    if !critical_failures.is_empty() {
-      return Err(SyncError::IoError(critical_failure_message(
-        "download",
-        &critical_failures,
-      )));
+    let tracker = Arc::new(SyncProgressTracker::new(
+      profile_id.to_string(),
+      profile_name.to_string(),
+      "downloading",
+      files.len() as u64,
+      files.iter().map(|f| f.size).sum(),
+    ));
+    tracker
+      .completed_files
+      .store(waiting.len() as u64, Ordering::Relaxed);
+    tracker
+      .completed_bytes
+      .store(waiting.iter().map(|f| f.size).sum(), Ordering::Relaxed);
+    tracker.emit_final();
+    pulled.staged = waiting.into_iter().map(|file| file.path).collect();
+    if files_to_process.is_empty() {
+      return Ok(pulled);
     }
 
-    Ok(())
+    let keys: Vec<String> = files_to_process
+      .iter()
+      .map(|f| format!("{key_prefix}profiles/{profile_id}/files/{}", f.path))
+      .collect();
+    let url_map: HashMap<String, String> = self
+      .client
+      .presign_download_batch(keys)
+      .await?
+      .items
+      .into_iter()
+      .map(|item| (item.key, item.url))
+      .collect();
+
+    let semaphore = Arc::new(Semaphore::new(SYNC_CONCURRENCY));
+    let enc_key = encryption_key.copied();
+    let mut handles = Vec::new();
+    let mut failures: Vec<(String, String)> = Vec::new();
+    for file in files_to_process {
+      let remote_key = format!("{key_prefix}profiles/{profile_id}/files/{}", file.path);
+      let Some(url) = url_map.get(&remote_key).cloned() else {
+        failures.push((file.path, "No presigned URL".to_string()));
+        continue;
+      };
+      let path = file.path.clone();
+      let fetch = FileFetch {
+        client: self.client.clone(),
+        url,
+        file,
+        profile_dir: profile_dir.to_path_buf(),
+        enc_key,
+        cancel_flag: cancel_flag.clone(),
+      };
+      let sem = semaphore.clone();
+      let tracker = tracker.clone();
+      handles.push((
+        path,
+        tokio::spawn(async move {
+          let _permit = sem.acquire().await;
+          let size = fetch.file.size;
+          let fetched = fetch.run().await;
+          match &fetched {
+            Fetched::Whole | Fetched::Differs => tracker.record_success(size),
+            Fetched::Absent | Fetched::Failed(_) => tracker.record_failure(),
+            Fetched::Cancelled => {}
+          }
+          fetched
+        }),
+      ));
+    }
+
+    let mut cancelled = false;
+    for (path, handle) in handles {
+      match handle.await {
+        Ok(Fetched::Whole) => pulled.staged.push(path),
+        Ok(Fetched::Differs) => {
+          pulled.differing.push(path.clone());
+          pulled.staged.push(path);
+        }
+        Ok(Fetched::Absent) => pulled.absent.push(path),
+        Ok(Fetched::Cancelled) => cancelled = true,
+        Ok(Fetched::Failed(cause)) => failures.push((path, cause)),
+        Err(e) => failures.push((path, format!("task ended early: {e}"))),
+      }
+    }
+    tracker.emit_final();
+
+    if cancelled || cancel_flag.load(Ordering::Relaxed) {
+      log::info!("Profile download cancelled profile={profile_id}");
+      return Err(SyncError::Cancelled);
+    }
+    // A cookie jar or a key file the server lists and does not have is a copy
+    // that cannot be used.
+    failures.extend(
+      pulled
+        .absent
+        .iter()
+        .filter(|path| is_critical_file(path))
+        .map(|path| (path.clone(), "the server does not have it".to_string())),
+    );
+    if !failures.is_empty() {
+      return Err(SyncError::IoError(transfer_failure_message(
+        "download", &failures,
+      )));
+    }
+    if !pulled.absent.is_empty() || !pulled.differing.is_empty() {
+      log::warn!(
+        "Server copy differs from its manifest profile={profile_id} absent={} other_content={}",
+        pulled.absent.len(),
+        pulled.differing.len()
+      );
+    }
+    Ok(pulled)
   }
 
   async fn sync_proxy(
@@ -2231,7 +2427,12 @@ impl SyncEngine {
 
     let local_updated_at = local_proxy.as_ref().and_then(|p| p.updated_at).unwrap_or(0);
     if self
-      .tombstone_blocks("proxies", proxy_id, local_updated_at)
+      .tombstone_blocks(
+        "proxies",
+        proxy_id,
+        local_updated_at,
+        local_proxy.as_ref().and_then(|p| p.last_sync),
+      )
       .await?
     {
       return Ok(());
@@ -2263,6 +2464,7 @@ impl SyncEngine {
       (Some(proxy), false) => {
         // Only local exists - upload
         self.upload_proxy(&proxy).await?;
+        super::shared_here::note_first_upload("proxies", &proxy.id, proxy.last_sync);
       }
       (None, true) => {
         // Only remote exists - download
@@ -2294,15 +2496,7 @@ impl SyncEngine {
       .upload_config_json(&remote_key, &json, updated_proxy.updated_at.unwrap_or(0))
       .await?;
 
-    // Update local proxy with new last_sync (always write plaintext locally)
-    let proxy_manager = &crate::proxy_manager::PROXY_MANAGER;
-    let proxy_file = proxy_manager.get_proxy_file_path(&proxy.id);
-    fs::write(&proxy_file, &json).map_err(|e| {
-      SyncError::IoError(format!(
-        "Failed to update proxy file {}: {e}",
-        proxy_file.display()
-      ))
-    })?;
+    super::records::note_uploaded("proxies", &proxy.id, proxy.updated_at.unwrap_or(0));
 
     log::info!("Proxy uploaded proxy={}", proxy.id);
     crate::cookie_bot::report_profiles_using_proxy(&proxy.id);
@@ -2326,11 +2520,13 @@ impl SyncEngine {
 
     proxy.last_sync = Some(super::conflicts::synced_at(proxy.updated_at));
 
-    // The id names the file below, and the JSON came from the server.
-    if !crate::app_dirs::is_plain_path_part(&proxy.id) {
-      return Err(SyncError::InvalidData(
-        "Remote proxy has an unsafe id".to_string(),
-      ));
+    if !self.may_store(
+      "proxies",
+      proxy_id,
+      &proxy.id,
+      proxy.updated_at.unwrap_or(0),
+    )? {
+      return Ok(());
     }
 
     let proxy_manager = &crate::proxy_manager::PROXY_MANAGER;
@@ -2389,7 +2585,12 @@ impl SyncEngine {
 
     let local_updated_at = local_group.as_ref().and_then(|g| g.updated_at).unwrap_or(0);
     if self
-      .tombstone_blocks("groups", group_id, local_updated_at)
+      .tombstone_blocks(
+        "groups",
+        group_id,
+        local_updated_at,
+        local_group.as_ref().and_then(|g| g.last_sync),
+      )
       .await?
     {
       return Ok(());
@@ -2421,6 +2622,7 @@ impl SyncEngine {
       (Some(group), false) => {
         // Only local exists - upload
         self.upload_group(&group).await?;
+        super::shared_here::note_first_upload("groups", &group.id, group.last_sync);
       }
       (None, true) => {
         // Only remote exists - download
@@ -2452,13 +2654,7 @@ impl SyncEngine {
       .upload_config_json(&remote_key, &json, updated_group.updated_at.unwrap_or(0))
       .await?;
 
-    // Update local group with new last_sync
-    {
-      let group_manager = crate::group_manager::GROUP_MANAGER.lock().unwrap();
-      if let Err(e) = group_manager.update_group_internal(&updated_group) {
-        log::warn!("Group last_sync not saved group={} err=\"{e}\"", group.id);
-      }
-    }
+    super::records::note_uploaded("groups", &group.id, group.updated_at.unwrap_or(0));
 
     log::info!("Group uploaded group={}", group.id);
     Ok(())
@@ -2479,14 +2675,17 @@ impl SyncEngine {
     let mut group: crate::group_manager::ProfileGroup = serde_json::from_slice(&data)
       .map_err(|e| SyncError::SerializationError(format!("Failed to parse group JSON: {e}")))?;
 
+    if !self.may_store("groups", group_id, &group.id, group.updated_at.unwrap_or(0))? {
+      return Ok(());
+    }
     group.last_sync = Some(super::conflicts::synced_at(group.updated_at));
 
     // Save or update local group
     {
       let group_manager = crate::group_manager::GROUP_MANAGER.lock().unwrap();
-      if let Err(e) = group_manager.upsert_group_internal(&group) {
-        log::warn!("Downloaded group not saved group={group_id} err=\"{e}\"");
-      }
+      group_manager
+        .upsert_group_internal(&group)
+        .map_err(|e| SyncError::IoError(format!("Downloaded group not saved: {e}")))?;
     }
 
     // Emit event for UI update
@@ -2607,6 +2806,27 @@ impl SyncEngine {
     keys
   }
 
+  /// Delete `<folder>/<id>` and leave its tombstone.
+  pub(super) async fn delete_entity(&self, folder: &str, id: &str) -> SyncResult<()> {
+    match folder {
+      "proxies" => self.delete_proxy(id).await,
+      "groups" => self.delete_group(id).await,
+      "vpns" => self.delete_vpn(id).await,
+      "extensions" => self.delete_extension(id).await,
+      "extension_groups" => self.delete_extension_group(id).await,
+      other => match super::config_entities::ConfigKind::from_folder(other) {
+        Some(kind) => self.delete_config(kind, id).await,
+        None => Err(SyncError::InvalidData(format!("Unknown folder {other}"))),
+      },
+    }
+  }
+
+  /// Whether the server holds `key` with an edit later than `at`.
+  pub(super) async fn edited_since(&self, key: &str, at: u64) -> SyncResult<bool> {
+    let stat = self.client.stat(key).await?;
+    Ok(stat.exists && self.remote_updated_at(&stat, key).await > at)
+  }
+
   pub async fn delete_proxy(&self, proxy_id: &str) -> SyncResult<()> {
     if self.skips_remote_write(&format!("proxy={proxy_id}")) {
       return Ok(());
@@ -2647,7 +2867,12 @@ impl SyncEngine {
 
     let local_updated_at = local_vpn.as_ref().and_then(|v| v.updated_at).unwrap_or(0);
     if self
-      .tombstone_blocks("vpns", vpn_id, local_updated_at)
+      .tombstone_blocks(
+        "vpns",
+        vpn_id,
+        local_updated_at,
+        local_vpn.as_ref().and_then(|v| v.last_sync),
+      )
       .await?
     {
       return Ok(());
@@ -2678,6 +2903,7 @@ impl SyncEngine {
       }
       (Some(vpn), false) => {
         self.upload_vpn(&vpn).await?;
+        super::shared_here::note_first_upload("vpns", &vpn.id, vpn.last_sync);
       }
       (None, true) => {
         self.download_vpn(vpn_id, app_handle).await?;
@@ -2707,13 +2933,7 @@ impl SyncEngine {
       .upload_config_json(&remote_key, &json, updated_vpn.updated_at.unwrap_or(0))
       .await?;
 
-    // Update local VPN with new last_sync
-    {
-      let storage = crate::vpn::VPN_STORAGE.lock().unwrap();
-      if let Err(e) = storage.update_sync_fields(&vpn.id, vpn.sync_enabled, Some(now)) {
-        log::warn!("VPN last_sync not saved vpn={} err=\"{e}\"", vpn.id);
-      }
-    }
+    super::records::note_uploaded("vpns", &vpn.id, vpn.updated_at.unwrap_or(0));
 
     log::info!("VPN uploaded vpn={}", vpn.id);
     crate::cookie_bot::report_profiles_using_vpn(&vpn.id);
@@ -2741,15 +2961,18 @@ impl SyncEngine {
     crate::vpn::VpnStorage::ensure_single_peer(vpn.vpn_type, &vpn.config_data)
       .map_err(|e| SyncError::InvalidData(format!("Rejected synced VPN {vpn_id}: {e}")))?;
 
+    if !self.may_store("vpns", vpn_id, &vpn.id, vpn.updated_at.unwrap_or(0))? {
+      return Ok(());
+    }
     vpn.last_sync = Some(super::conflicts::synced_at(vpn.updated_at));
     vpn.sync_enabled = true;
 
     // Save via VPN storage (handles encryption)
     {
       let storage = crate::vpn::VPN_STORAGE.lock().unwrap();
-      if let Err(e) = storage.save_config(&vpn) {
-        log::warn!("Downloaded VPN not saved vpn={vpn_id} err=\"{e}\"");
-      }
+      storage
+        .save_config(&vpn)
+        .map_err(|e| SyncError::IoError(format!("Downloaded VPN not saved: {e}")))?;
     }
 
     // Emit event for UI update
@@ -2813,7 +3036,12 @@ impl SyncEngine {
 
     let local_updated_at = local_ext.as_ref().map_or(0, |e| e.updated_at);
     if self
-      .tombstone_blocks("extensions", ext_id, local_updated_at)
+      .tombstone_blocks(
+        "extensions",
+        ext_id,
+        local_updated_at,
+        local_ext.as_ref().and_then(|e| e.last_sync),
+      )
       .await?
     {
       return Ok(());
@@ -2849,6 +3077,7 @@ impl SyncEngine {
       }
       (Some(ext), false) => {
         self.upload_extension(&ext).await?;
+        super::shared_here::note_first_upload("extensions", &ext.id, ext.last_sync);
       }
       (None, true) => {
         self.download_extension(ext_id, app_handle).await?;
@@ -2884,16 +3113,7 @@ impl SyncEngine {
       .upload_config_json(&remote_key, &json, updated_ext.updated_at)
       .await?;
 
-    // Update local extension with new last_sync
-    {
-      let manager = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
-      if let Err(e) = manager.update_extension_internal(&updated_ext) {
-        log::warn!(
-          "Extension last_sync not saved extension={} err=\"{e}\"",
-          ext.id
-        );
-      }
-    }
+    super::records::note_uploaded("extensions", &ext.id, ext.updated_at);
 
     log::info!("Extension uploaded extension={}", ext.id);
     Ok(())
@@ -2979,23 +3199,32 @@ impl SyncEngine {
     ext.sync_enabled = true;
 
     // Both become path parts below, and the JSON came from the server.
-    if !crate::app_dirs::is_plain_path_part(&ext.id)
-      || !crate::app_dirs::is_plain_path_part(&ext.file_name)
-    {
+    if !crate::app_dirs::is_plain_path_part(&ext.file_name) {
       return Err(SyncError::InvalidData(
-        "Remote extension has an unsafe id or file name".to_string(),
+        "Remote extension has an unsafe file name".to_string(),
       ));
+    }
+    if !self.may_store("extensions", ext_id, &ext.id, ext.updated_at)? {
+      return Ok(());
     }
 
     // Download the extension file
     let file_remote_key = extension_file_key(&ext);
     let file_stat = self.client.stat(&file_remote_key).await?;
+    let mut file = None;
     if file_stat.exists {
       let file_presign = self.client.presign_download(&file_remote_key).await?;
       let file_raw = self.client.download_bytes(&file_presign.url).await?;
-      let file_data = encryption::maybe_unseal_after_download(&file_raw)
-        .map_err(|e| SyncError::InvalidData(format!("Failed to unseal extension file: {e}")))?;
-
+      file = Some(
+        encryption::maybe_unseal_after_download(&file_raw)
+          .map_err(|e| SyncError::InvalidData(format!("Failed to unseal extension file: {e}")))?,
+      );
+      // The file can take a while: the extension may be edited or gone by now.
+      if !self.may_store("extensions", ext_id, &ext.id, ext.updated_at)? {
+        return Ok(());
+      }
+    }
+    if let Some(file_data) = file {
       let manager = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
       let file_dir = manager.get_file_dir_public(&ext.id);
       drop(manager);
@@ -3018,9 +3247,9 @@ impl SyncEngine {
     // Save or update local extension
     {
       let manager = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
-      if let Err(e) = manager.upsert_extension_internal(&ext) {
-        log::warn!("Downloaded extension not saved extension={ext_id} err=\"{e}\"");
-      }
+      manager
+        .upsert_extension_internal(&ext)
+        .map_err(|e| SyncError::IoError(format!("Downloaded extension not saved: {e}")))?;
     }
 
     if let Some(_handle) = app_handle {
@@ -3074,7 +3303,12 @@ impl SyncEngine {
 
     let local_updated_at = local_group.as_ref().map_or(0, |g| g.updated_at);
     if self
-      .tombstone_blocks("extension_groups", group_id, local_updated_at)
+      .tombstone_blocks(
+        "extension_groups",
+        group_id,
+        local_updated_at,
+        local_group.as_ref().and_then(|g| g.last_sync),
+      )
       .await?
     {
       return Ok(());
@@ -3105,6 +3339,7 @@ impl SyncEngine {
       }
       (Some(group), false) => {
         self.upload_extension_group(&group).await?;
+        super::shared_here::note_first_upload("extension_groups", &group.id, group.last_sync);
       }
       (None, true) => {
         self.download_extension_group(group_id, app_handle).await?;
@@ -3138,16 +3373,7 @@ impl SyncEngine {
       .upload_config_json(&remote_key, &json, updated_group.updated_at)
       .await?;
 
-    // Update local group with new last_sync
-    {
-      let manager = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
-      if let Err(e) = manager.update_group_internal(&updated_group) {
-        log::warn!(
-          "Extension group last_sync not saved extension_group={} err=\"{e}\"",
-          group.id
-        );
-      }
-    }
+    super::records::note_uploaded("extension_groups", &group.id, group.updated_at);
 
     log::info!("Extension group uploaded extension_group={}", group.id);
     Ok(())
@@ -3170,15 +3396,18 @@ impl SyncEngine {
         SyncError::SerializationError(format!("Failed to parse extension group JSON: {e}"))
       })?;
 
+    if !self.may_store("extension_groups", group_id, &group.id, group.updated_at)? {
+      return Ok(());
+    }
     group.last_sync = Some(super::conflicts::synced_at(Some(group.updated_at)));
     group.sync_enabled = true;
 
     // Save or update local group
     {
       let manager = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
-      if let Err(e) = manager.upsert_group_internal(&group) {
-        log::warn!("Downloaded extension group not saved extension_group={group_id} err=\"{e}\"");
-      }
+      manager
+        .upsert_group_internal(&group)
+        .map_err(|e| SyncError::IoError(format!("Downloaded extension group not saved: {e}")))?;
     }
 
     if let Some(_handle) = app_handle {
@@ -3250,11 +3479,13 @@ impl SyncEngine {
   /// Download a profile from S3 if it exists remotely but not locally
   pub async fn download_profile_if_missing(
     &self,
-    app_handle: &tauri::AppHandle,
     profile_id: &str,
     key_prefix: &str,
   ) -> SyncResult<bool> {
     let started = Instant::now();
+    // Two passes can ask for the same new profile at once; the second one then
+    // finds it here.
+    let _sync_guard = profile_sync_lock(profile_id).lock_owned().await;
     let profile_manager = ProfileManager::instance();
     let profiles_dir = profile_manager.get_profiles_dir();
     let profile_dir = profiles_dir.join(profile_id);
@@ -3305,6 +3536,8 @@ impl SyncEngine {
     })?;
     let mut profile: BrowserProfile = serde_json::from_slice(&metadata_data)
       .map_err(|e| SyncError::SerializationError(format!("Failed to parse metadata: {e}")))?;
+    check_same_profile(&profile, profile_uuid)?;
+    crate::engine_version::check_metadata(&profile).map_err(SyncError::InvalidData)?;
 
     // A profile bound to another OS: save metadata only, skip manifest + file
     // downloads. A Wayfern profile from any OS downloads in full below.
@@ -3373,11 +3606,12 @@ impl SyncEngine {
     let manifest = self
       .download_manifest(&manifest_key, encryption_key.as_ref())
       .await?;
-    let Some(manifest) = manifest else {
+    let Some(mut manifest) = manifest else {
       return Err(SyncError::InvalidData(
         "Remote manifest not found".to_string(),
       ));
     };
+    super::manifest::drop_excluded(&mut manifest);
 
     // Ensure profile directory exists
     fs::create_dir_all(&profile_dir).map_err(|e| {
@@ -3387,24 +3621,48 @@ impl SyncEngine {
       ))
     })?;
 
-    // Download all files from manifest
+    // The profile appears here only once every file of it is here: a copy
+    // with a part of them would later pass for the newer one.
     let total_size: u64 = manifest.files.iter().map(|f| f.size).sum();
-    if !manifest.files.is_empty() {
-      let cancel_flag = register_sync_cancel(profile_id);
-      let _cancel_guard = SyncCancelGuard(profile_id.to_string());
-      self
-        .download_profile_files(
-          app_handle,
-          profile_id,
-          &profile.name,
-          &profile_dir,
-          &manifest.files,
-          encryption_key.as_ref(),
-          key_prefix,
-          &cancel_flag,
-        )
-        .await?;
-    }
+    let cancel_flag = register_sync_cancel(profile_id);
+    let _cancel_guard = SyncCancelGuard(profile_id.to_string());
+    let pulled = match self
+      .download_profile_files(
+        profile_id,
+        &profile.name,
+        &profile_dir,
+        &manifest.files,
+        encryption_key.as_ref(),
+        key_prefix,
+        &cancel_flag,
+      )
+      .await
+    {
+      Ok(pulled) => pulled,
+      Err(e) => {
+        if matches!(e, SyncError::Cancelled) {
+          super::incoming::discard(&profile_dir);
+        }
+        return Err(e);
+      }
+    };
+    let local_manifest = {
+      let (dir, id) = (profile_dir.clone(), profile_id.to_string());
+      tokio::task::spawn_blocking(move || {
+        super::incoming::apply(&dir, &pulled.staged, &[])?;
+        let cache_path = get_cache_path(&dir);
+        let mut cache = HashCache::default();
+        let built = generate_manifest(&id, &dir, &mut cache)
+          .and_then(|built| cache.save(&cache_path).map(|()| built))
+          .map_err(|e| std::io::Error::other(e.to_string()))?;
+        Ok::<_, std::io::Error>(built)
+      })
+      .await
+      .map_err(|e| SyncError::IoError(format!("Install task failed: {e}")))?
+      .map_err(|e| {
+        SyncError::IoError(format!("Downloaded files not moved into the profile: {e}"))
+      })?
+    };
 
     // Verify critical files after download
     let os_crypt_key_path = profile_dir.join("profile").join("os_crypt_key");
@@ -3437,6 +3695,7 @@ impl SyncEngine {
     profile_manager
       .save_profile(&profile)
       .map_err(|e| SyncError::IoError(format!("Failed to save downloaded profile: {e}")))?;
+    note_synced(profile_id, &profile_dir, &local_manifest, &manifest);
     crate::profile::origin::record_in(&profile_dir, crate::profile::origin::Origin::SyncedDown);
 
     let _ = events::emit("profiles-changed", ());
@@ -3519,7 +3778,18 @@ impl SyncEngine {
         continue;
       }
       match self.delete_profile(&profile_id).await {
-        Ok(()) => super::pending_deletes::forget(&profile_id),
+        Ok(()) => {
+          super::pending_deletes::forget(&profile_id);
+          // Not deleted here, only not shared any more.
+          let kept = ProfileManager::instance()
+            .list_profiles()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|p| p.id.to_string() == profile_id && !p.is_sync_enabled());
+          if let Some(profile) = kept {
+            super::withdraw::after_sharing(app_handle, &profile).await;
+          }
+        }
         Err(e) => log::warn!("Owed cloud delete failed again profile={profile_id} err=\"{e}\""),
       }
     }
@@ -3565,7 +3835,7 @@ impl SyncEngine {
       }
 
       match self
-        .download_profile_if_missing(app_handle, profile_id, key_prefix)
+        .download_profile_if_missing(profile_id, key_prefix)
         .await
       {
         Ok(true) => {
@@ -3627,67 +3897,22 @@ impl SyncEngine {
       }
     }
 
-    // Refresh metadata for local cross-OS profiles (propagate renames, tags, notes from originating device)
-    let profile_manager = ProfileManager::instance();
-    // Collect cross-OS profiles before async operations to avoid holding non-Send Result across await
-    let cross_os_profiles: Vec<(String, SyncMode, Option<String>)> = profile_manager
+    // Refresh metadata for local cross-OS profiles (propagate renames, tags,
+    // notes from the originating device). The newer edit wins, as in a sync:
+    // one made here and not sent yet stays.
+    let cross_os: Vec<uuid::Uuid> = ProfileManager::instance()
       .list_profiles()
       .unwrap_or_default()
       .iter()
       .filter(|p| !syncs_browser_files(p) && p.is_sync_enabled())
-      .map(|p| (p.id.to_string(), p.sync_mode, p.created_by_id.clone()))
+      .map(|p| p.id)
       .collect();
-
-    if !cross_os_profiles.is_empty() {
-      let team_prefix = if let Some(auth) = crate::cloud_auth::CLOUD_AUTH.get_user().await {
-        auth.user.team_id.map(|tid| format!("teams/{}/", tid))
-      } else {
-        None
-      };
-
-      for (pid, sync_mode, created_by_id) in &cross_os_profiles {
-        let kp = if created_by_id.is_some() {
-          team_prefix.as_deref().unwrap_or("")
-        } else {
-          ""
-        };
-        let metadata_key = format!("{}profiles/{}/metadata.json", kp, pid);
-        match self.client.stat(&metadata_key).await {
-          Ok(stat) if stat.exists => match self.client.presign_download(&metadata_key).await {
-            Ok(presign) => match self.client.download_bytes(&presign.url).await {
-              Ok(data) => {
-                // Unseal E2E metadata before parsing; keep the tolerant skip so a
-                // profile without a loaded password (or bad data) is left as-is.
-                if let Ok(mut remote_profile) = encryption::maybe_unseal_after_download(&data)
-                  .and_then(|d| {
-                    serde_json::from_slice::<BrowserProfile>(&d).map_err(|e| e.to_string())
-                  })
-                {
-                  remote_profile.sync_mode = *sync_mode;
-                  remote_profile.last_sync = Some(
-                    std::time::SystemTime::now()
-                      .duration_since(std::time::UNIX_EPOCH)
-                      .unwrap()
-                      .as_secs(),
-                  );
-                  if let Err(e) = profile_manager.save_profile(&remote_profile) {
-                    log::warn!("Cross-OS profile metadata not saved profile={pid} err=\"{e}\"");
-                  } else {
-                    log::debug!("Cross-OS profile metadata refreshed profile={pid}");
-                  }
-                }
-              }
-              Err(e) => {
-                log::warn!("Cross-OS profile metadata download failed profile={pid} err=\"{e}\"");
-              }
-            },
-            Err(e) => {
-              log::warn!("Cross-OS profile metadata presign failed profile={pid} err=\"{e}\"");
-            }
-          },
-          _ => {}
-        }
+    for id in &cross_os {
+      if let Err(e) = self.refresh_cross_os_metadata(*id).await {
+        log::warn!("Cross-OS profile metadata not refreshed profile={id} err=\"{e}\"");
       }
+    }
+    if !cross_os.is_empty() {
       let _ = events::emit("profiles-changed", ());
     }
 
@@ -3713,7 +3938,7 @@ impl SyncEngine {
           .any(|p| p.id == proxy_id);
         if !exists_locally {
           if self
-            .tombstone_blocks("proxies", proxy_id, 0)
+            .tombstone_blocks("proxies", proxy_id, 0, None)
             .await
             .unwrap_or(true)
           {
@@ -3744,7 +3969,7 @@ impl SyncEngine {
         };
         if !exists_locally {
           if self
-            .tombstone_blocks("groups", group_id, 0)
+            .tombstone_blocks("groups", group_id, 0, None)
             .await
             .unwrap_or(true)
           {
@@ -3771,7 +3996,7 @@ impl SyncEngine {
         };
         if !exists_locally {
           if self
-            .tombstone_blocks("vpns", vpn_id, 0)
+            .tombstone_blocks("vpns", vpn_id, 0, None)
             .await
             .unwrap_or(true)
           {
@@ -3805,7 +4030,7 @@ impl SyncEngine {
         };
         if !exists_locally {
           if self
-            .tombstone_blocks("extensions", ext_id, 0)
+            .tombstone_blocks("extensions", ext_id, 0, None)
             .await
             .unwrap_or(true)
           {
@@ -3837,7 +4062,7 @@ impl SyncEngine {
         };
         if !exists_locally {
           if self
-            .tombstone_blocks("extension_groups", group_id, 0)
+            .tombstone_blocks("extension_groups", group_id, 0, None)
             .await
             .unwrap_or(true)
           {
@@ -3894,7 +4119,8 @@ pub async fn enable_proxy_sync_if_needed(proxy_id: &str) -> Result<(), String> {
     .ok_or_else(|| format!("Proxy with ID '{proxy_id}' not found"))?;
 
   if !proxy.sync_enabled {
-    proxy_manager.set_stored_proxy_sync_state(proxy_id, true, proxy.last_sync)?;
+    super::owed_deletes::forget("proxies", proxy_id);
+    proxy_manager.share_stored_proxy(proxy_id)?;
     let _ = events::emit("stored-proxies-changed", ());
     log::info!("Sync auto-enabled proxy={proxy_id}");
   }
@@ -3924,9 +4150,10 @@ pub async fn enable_vpn_sync_if_needed(vpn_id: &str) -> Result<(), String> {
   };
 
   if !vpn.sync_enabled {
+    super::owed_deletes::forget("vpns", vpn_id);
     let storage = crate::vpn::VPN_STORAGE.lock().unwrap();
     storage
-      .update_sync_fields(vpn_id, true, None)
+      .share(vpn_id)
       .map_err(|e| format!("Failed to enable VPN sync: {e}"))?;
 
     let _ = events::emit("vpn-configs-changed", ());
@@ -3951,6 +4178,9 @@ pub async fn enable_group_sync_if_needed(group_id: &str) -> Result<(), String> {
   if !group.sync_enabled {
     let mut updated_group = group.clone();
     updated_group.sync_enabled = true;
+    updated_group.last_sync = None;
+    updated_group.updated_at = Some(crate::proxy_manager::edit_stamp(group.updated_at));
+    super::owed_deletes::forget("groups", group_id);
 
     {
       let group_manager = crate::group_manager::GROUP_MANAGER.lock().unwrap();
@@ -3986,6 +4216,9 @@ pub async fn enable_extension_group_sync_if_needed(extension_group_id: &str) -> 
         .map_err(|e| format!("Failed to load extension group: {e}"))?
     };
     updated_group.sync_enabled = true;
+    updated_group.last_sync = None;
+    updated_group.updated_at = crate::proxy_manager::edit_stamp(updated_group.updated_at);
+    super::owed_deletes::forget("extension_groups", extension_group_id);
     {
       let manager = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
       manager
@@ -4013,6 +4246,9 @@ pub async fn enable_extension_group_sync_if_needed(extension_group_id: &str) -> 
       let manager = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
       if let Ok(mut ext) = manager.get_extension(ext_id) {
         ext.sync_enabled = true;
+        ext.last_sync = None;
+        ext.updated_at = crate::proxy_manager::edit_stamp(ext.updated_at);
+        super::owed_deletes::forget("extensions", ext_id);
         if let Err(e) = manager.update_extension_internal(&ext) {
           log::warn!("Sync auto-enable failed extension={ext_id} err=\"{e}\"");
         } else {
@@ -4181,6 +4417,8 @@ async fn apply_profile_sync_mode(
   // freshly re-uploaded data, and a tombstone event handled between the save
   // and a later clear would erase the profile that was just switched on.
   if enabling {
+    // A delete still owed from the last time the sharing was turned off.
+    super::pending_deletes::forget(&profile_id);
     let cleared = match SyncEngine::create_from_settings(&app_handle).await {
       Ok(engine) => engine
         .delete_profile_tombstones(&profile)
@@ -4265,6 +4503,13 @@ async fn apply_profile_sync_mode(
           scheduler.queue_group_sync(group_id.clone()).await;
         }
       }
+      if let Some(ref status_id) = profile.status_id {
+        use super::config_entities::{rejoin, ConfigKind};
+        rejoin(ConfigKind::Status, std::slice::from_ref(status_id));
+        scheduler
+          .queue_config_sync(ConfigKind::Status, status_id.clone())
+          .await;
+      }
       if let Some(ref vpn_id) = profile.vpn_id {
         if let Err(e) = enable_vpn_sync_if_needed(vpn_id).await {
           log::warn!("Sync enable failed vpn={vpn_id} err=\"{e}\"");
@@ -4296,14 +4541,18 @@ async fn apply_profile_sync_mode(
     // user had just re-enabled.
     if old_mode != SyncMode::Disabled {
       match SyncEngine::create_from_settings(&app_handle).await {
-        Ok(engine) => {
-          if let Err(e) = engine.delete_profile(&profile_id).await {
+        Ok(engine) => match engine.delete_profile(&profile_id).await {
+          Ok(()) => super::withdraw::after_sharing(&app_handle, &profile).await,
+          Err(e) => {
+            // The server still has it, with the proxy it needs: both go when
+            // the delete lands.
+            super::pending_deletes::record(&profile_id, crate::proxy_manager::now_secs());
             log::warn!(
-              "Cloud profile delete failed profile={} err=\"{e}\"",
+              "Cloud profile delete failed, tried again when sync next starts profile={} err=\"{e}\"",
               Plain(&profile_id)
             );
           }
-        }
+        },
         Err(e) => {
           log::debug!("Cloud profile delete skipped: sync not configured err=\"{e}\"");
         }
@@ -5151,6 +5400,37 @@ mod tests {
   }
 
   #[test]
+  fn an_upload_goes_on_only_over_the_copy_and_with_the_key_it_began_with() {
+    let copy = |hash: &str| {
+      let mut manifest = super::SyncManifest::new("p".to_string(), Vec::new());
+      manifest.files = vec![super::super::manifest::ManifestFileEntry {
+        path: "profile/cookies.sqlite".to_string(),
+        size: 1,
+        mtime: 0,
+        hash: hash.to_string(),
+      }];
+      manifest
+    };
+    let (one, two) = (copy("1"), copy("2"));
+    let begun = super::upload_basis(Some(&one), None);
+    assert_eq!(begun, super::upload_basis(Some(&one), None));
+    // Another device published its copy in between.
+    assert_ne!(begun, super::upload_basis(Some(&two), None));
+    assert_ne!(begun, super::upload_basis(Some(&one), Some(&[1; 32])));
+    assert_ne!(
+      super::upload_basis(None, Some(&[1; 32])),
+      super::upload_basis(None, Some(&[2; 32]))
+    );
+
+    // A state written before it was recorded belongs to no copy.
+    let state: super::SyncResumeState = serde_json::from_str(
+      r#"{"profile_id":"p","direction":"upload","started_at":"","completed_files":[]}"#,
+    )
+    .unwrap();
+    assert_ne!(state.basis, super::upload_basis(None, None));
+  }
+
+  #[test]
   fn a_resumed_download_skips_a_file_only_at_the_same_content() {
     let entry = |hash: &str| super::super::manifest::ManifestFileEntry {
       path: "profile/Default/Network/Cookies".to_string(),
@@ -5158,10 +5438,10 @@ mod tests {
       mtime: 0,
       hash: hash.to_string(),
     };
-    let done = super::download_done_key(&entry("old"));
-    assert_eq!(done, super::download_done_key(&entry("old")));
-    assert_ne!(done, super::download_done_key(&entry("new")));
-    assert_ne!(super::download_done_key(&entry("old")), entry("old").path);
+    let done = super::transfer_done_key(&entry("old"));
+    assert_eq!(done, super::transfer_done_key(&entry("old")));
+    assert_ne!(done, super::transfer_done_key(&entry("new")));
+    assert_ne!(super::transfer_done_key(&entry("old")), entry("old").path);
   }
 
   use super::*;
@@ -5248,7 +5528,7 @@ mod tests {
       ("profile/Local State".to_string(), cause.to_string()),
     ];
 
-    let message = critical_failure_message("upload", &failures);
+    let message = transfer_failure_message("upload", &failures);
 
     assert!(
       message.contains("minio:9000"),
@@ -5286,7 +5566,7 @@ mod tests {
       .await
       .expect_err("a host that cannot resolve must not report a successful upload");
 
-    let message = critical_failure_message(
+    let message = transfer_failure_message(
       "upload",
       &[("profile/Default/Cookies".to_string(), error.to_string())],
     );
@@ -5315,7 +5595,7 @@ mod tests {
       "Upload failed with status 403 Forbidden: SignatureDoesNotMatch".to_string(),
     )];
 
-    let message = critical_failure_message("upload", &failures);
+    let message = transfer_failure_message("upload", &failures);
 
     assert!(message.contains("SignatureDoesNotMatch"), "{message}");
     assert!(
@@ -5325,7 +5605,7 @@ mod tests {
   }
 
   #[test]
-  fn test_critical_failure_message_carries_the_cause() {
+  fn test_transfer_failure_message_carries_the_cause() {
     // A self-hosted server that hands out unreachable presigned URLs fails
     // every file with the same connect error. Naming only the files told the
     // user nothing about why, which is what made this undiagnosable.
@@ -5337,7 +5617,7 @@ mod tests {
       ("Local State".to_string(), "same".to_string()),
     ];
 
-    let message = critical_failure_message("upload", &failures);
+    let message = transfer_failure_message("upload", &failures);
     assert!(message.contains("Default/Cookies"));
     assert!(message.contains("Local State"));
     assert!(message.contains("Cause: Failed to upload Default/Cookies"));
@@ -5345,12 +5625,12 @@ mod tests {
   }
 
   #[test]
-  fn test_critical_failure_message_collapses_long_lists() {
+  fn test_transfer_failure_message_collapses_long_lists() {
     let failures: Vec<(String, String)> = (0..25)
       .map(|i| (format!("file-{i}"), "connect error".to_string()))
       .collect();
 
-    let message = critical_failure_message("download", &failures);
+    let message = transfer_failure_message("download", &failures);
     assert!(message.contains("file-0"));
     assert!(message.contains(&format!("file-{}", MAX_LISTED_FAILURES - 1)));
     assert!(!message.contains(&format!("file-{MAX_LISTED_FAILURES}")));
@@ -5359,7 +5639,7 @@ mod tests {
   }
 
   #[test]
-  fn test_critical_failure_message_names_the_storage_endpoint_fix() {
+  fn test_transfer_failure_message_names_the_storage_endpoint_fix() {
     // A self-hosted server that signs presigned URLs against a container-only
     // host fails every transfer at connect while the server itself looks
     // healthy. Naming the file and the socket error is not enough to find the
@@ -5371,14 +5651,14 @@ mod tests {
         .to_string(),
     )];
 
-    let message = critical_failure_message("upload", &failures);
+    let message = transfer_failure_message("upload", &failures);
     assert!(message.contains("S3_PUBLIC_ENDPOINT"), "{message}");
     assert!(message.contains("could not be reached from this device"));
     assert!(message.contains("Sync aborted to prevent data loss."));
   }
 
   #[test]
-  fn test_critical_failure_message_omits_the_hint_for_non_transport_causes() {
+  fn test_transfer_failure_message_omits_the_hint_for_non_transport_causes() {
     // A rejected signature or a full disk is not a routing problem, and
     // pointing those users at S3_PUBLIC_ENDPOINT sends them the wrong way.
     for cause in [
@@ -5387,7 +5667,7 @@ mod tests {
       "No space left on device",
     ] {
       let failures = vec![("Default/Cookies".to_string(), cause.to_string())];
-      let message = critical_failure_message("upload", &failures);
+      let message = transfer_failure_message("upload", &failures);
       assert!(
         !message.contains("S3_PUBLIC_ENDPOINT"),
         "hint must not fire for: {cause}"
@@ -5398,23 +5678,34 @@ mod tests {
   #[test]
   fn test_tombstone_outranks_local() {
     // No tombstone: the reconcile runs as before.
-    assert!(!tombstone_outranks_local(false, Some(500), 100));
+    assert!(!tombstone_outranks_local(false, Some(500), 100, Some(0)));
 
     // The delete happened after the local edit, so it wins and the entity is
     // never re-uploaded. This is the resurrection loop's entry point.
-    assert!(tombstone_outranks_local(true, Some(500), 100));
+    assert!(tombstone_outranks_local(true, Some(500), 100, Some(0)));
 
     // Local copy already gone (updated_at 0): nothing may be downloaded back.
-    assert!(tombstone_outranks_local(true, Some(500), 0));
+    assert!(tombstone_outranks_local(true, Some(500), 0, None));
 
     // Same second resolves in favour of the delete.
-    assert!(tombstone_outranks_local(true, Some(500), 500));
+    assert!(tombstone_outranks_local(true, Some(500), 500, Some(0)));
 
     // A local edit made strictly after the delete still wins (last-write-wins).
-    assert!(!tombstone_outranks_local(true, Some(500), 501));
+    assert!(!tombstone_outranks_local(true, Some(500), 501, Some(0)));
 
     // An unreadable write time fails closed.
-    assert!(tombstone_outranks_local(true, None, 501));
+    assert!(tombstone_outranks_local(true, None, 501, Some(0)));
+
+    // Synced here: gone, though this device's clock put the edit later.
+    assert!(tombstone_outranks_local(
+      true,
+      Some(500),
+      4_100,
+      Some(4_100)
+    ));
+
+    // Shared from here since: back, though this device's clock runs behind.
+    assert!(!tombstone_outranks_local(true, Some(500), 100, None));
   }
 
   fn other_host_os() -> &'static str {
@@ -5704,6 +5995,112 @@ mod tests {
     assert_eq!(count, 1);
   }
 
+  /// What a download does with stored bytes its manifest does not describe.
+  mod stored_bytes {
+    use super::*;
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn store(server: &MockServer, profile_id: &str, served: &'static [u8]) {
+      let key = format!("profiles/{profile_id}/files/Default/Cookies");
+      Mock::given(method("POST"))
+        .and(path("/v1/objects/presign-download-batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+          "items": [{
+            "key": key,
+            "url": format!("{}/bucket/cookies", server.uri()),
+            "expiresAt": "2099-01-01T00:00:00Z",
+          }],
+        })))
+        .mount(server)
+        .await;
+      Mock::given(method("GET"))
+        .and(path("/bucket/cookies"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(served))
+        .mount(server)
+        .await;
+    }
+
+    fn entry(hash: String) -> crate::sync::manifest::ManifestFileEntry {
+      crate::sync::manifest::ManifestFileEntry {
+        path: "Default/Cookies".to_string(),
+        size: 6,
+        mtime: 0,
+        hash,
+      }
+    }
+
+    #[tokio::test]
+    async fn bytes_that_differ_from_the_manifest_are_kept_and_reported() {
+      let server = MockServer::start().await;
+      let dir = tempfile::TempDir::new().unwrap();
+      store(&server, "p1", b"stored").await;
+      let engine = SyncEngine::new(server.uri(), "token".to_string());
+      let wanted = blake3::hash(b"manifest").to_hex().to_string();
+
+      let pulled = engine
+        .download_profile_files(
+          "p1",
+          "p1",
+          dir.path(),
+          &[entry(wanted)],
+          None,
+          "",
+          &Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .unwrap();
+
+      assert_eq!(pulled.differing, vec!["Default/Cookies".to_string()]);
+      assert_eq!(pulled.staged, vec!["Default/Cookies".to_string()]);
+      assert!(
+        !dir.path().join("Default/Cookies").exists(),
+        "the profile is untouched until everything is here"
+      );
+      assert_eq!(
+        std::fs::read(crate::sync::incoming::staged_path(
+          dir.path(),
+          "Default/Cookies"
+        ))
+        .unwrap(),
+        b"stored"
+      );
+      let reads = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/bucket/cookies")
+        .count();
+      assert_eq!(reads, MAX_FILE_RETRIES as usize, "read again before kept");
+    }
+
+    #[tokio::test]
+    async fn bytes_the_manifest_describes_are_not_reported() {
+      let server = MockServer::start().await;
+      let dir = tempfile::TempDir::new().unwrap();
+      store(&server, "p1", b"stored").await;
+      let engine = SyncEngine::new(server.uri(), "token".to_string());
+
+      let pulled = engine
+        .download_profile_files(
+          "p1",
+          "p1",
+          dir.path(),
+          &[entry(blake3::hash(b"stored").to_hex().to_string())],
+          None,
+          "",
+          &Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .unwrap();
+
+      assert!(pulled.differing.is_empty());
+      assert_eq!(pulled.staged.len(), 1);
+    }
+  }
+
   /// A profile sync reads the profile, then waits on the network. These check
   /// what it writes back when the stored copy changed in that time.
   mod stored_copy {
@@ -5909,6 +6306,51 @@ mod tests {
 
       assert!(local.encryption_salt.is_some());
       assert!(local.updated_at > synced.updated_at);
+    }
+
+    #[test]
+    fn a_record_brings_a_new_salt_and_never_lifts_protection() {
+      let profile = |password_protected, sync_mode, salt: Option<&str>| BrowserProfile {
+        password_protected,
+        sync_mode,
+        encryption_salt: salt.map(str::to_string),
+        ..BrowserProfile::default()
+      };
+      let received = |mut remote: BrowserProfile, stored: &BrowserProfile| {
+        keep_protection(&mut remote, stored);
+        (
+          remote.password_protected,
+          remote.sync_mode,
+          remote.encryption_salt,
+        )
+      };
+      let old = Some("old".to_string());
+      let new = Some("new".to_string());
+      let sealed = profile(true, SyncMode::Regular, Some("old"));
+      let encrypted = profile(false, SyncMode::Encrypted, Some("old"));
+
+      let changed = profile(true, SyncMode::Regular, Some("new"));
+      assert_eq!(
+        received(changed.clone(), &sealed),
+        (true, SyncMode::Regular, new.clone())
+      );
+      let lifted = profile(false, SyncMode::Regular, None);
+      assert_eq!(
+        received(lifted.clone(), &sealed),
+        (true, SyncMode::Regular, old.clone())
+      );
+      assert_eq!(
+        received(lifted.clone(), &encrypted),
+        (false, SyncMode::Encrypted, old)
+      );
+      assert_eq!(
+        received(changed, &encrypted),
+        (true, SyncMode::Encrypted, new)
+      );
+      assert_eq!(
+        received(lifted.clone(), &lifted),
+        (false, SyncMode::Regular, None)
+      );
     }
 
     #[test]

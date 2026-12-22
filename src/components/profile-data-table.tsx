@@ -5692,6 +5692,9 @@ export function ProfilesDataTable({
       <ProxyGeneratorDialog
         isOpen={generatorProfileId !== null}
         single
+        browsers={profiles
+          .filter((profile) => profile.id === generatorProfileId)
+          .map((profile) => profile.browser)}
         onClose={() => {
           setGeneratorProfileId(null);
         }}
@@ -5739,6 +5742,9 @@ export function ProfilesDataTable({
         isOpen={bulkEditOpen}
         onClose={() => setBulkEditOpen(false)}
         profileIds={editableSelection.allowed}
+        browsers={allProfiles
+          .filter((profile) => editableSelection.allowed.includes(profile.id))
+          .map((profile) => profile.browser)}
         statuses={profileStatuses}
       />
       <ProfileStatusesDialog

@@ -2,23 +2,16 @@
 use std::path::Path;
 
 pub fn install(executable: &Path) {
-  let Some(resources) = super::resources_dir(executable) else {
-    return;
+  let with_hook = |cfg: &str| {
+    super::hook::upsert_block(
+      cfg,
+      "// Owl bookmarks begin",
+      "// Owl bookmarks end",
+      include_str!("bookmarks.js"),
+    )
   };
-  let cfg = resources.join("camoufox.cfg");
-  let Ok(text) = std::fs::read_to_string(&cfg) else {
-    return;
-  };
-  let updated = super::hook::upsert_block(
-    &text,
-    "// Owl bookmarks begin",
-    "// Owl bookmarks end",
-    include_str!("bookmarks.js"),
-  );
-  if let Err(e) = super::hook::ensure_autoconfig_pref(&resources)
-    .and_then(|_| super::write_if_changed(&cfg, &updated))
-  {
-    log::warn!("Could not install Firefox bookmark support: {e}");
+  if let Err(e) = super::hook::install(executable, with_hook) {
+    log::warn!("Camoufox bookmarks hook not installed err=\"{e}\"");
   }
 }
 

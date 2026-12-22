@@ -85,12 +85,16 @@ pub fn get_vpn_worker_config(id: &str) -> Option<VpnWorkerConfig> {
   }
 }
 
+/// Forget a worker, with the tunnel configuration written for it.
 pub fn delete_vpn_worker_config(id: &str) -> bool {
   let storage_dir = get_storage_dir();
   let file_path = storage_dir.join(format!("vpn_worker_{}.json", id));
 
   if !file_path.exists() {
     return false;
+  }
+  if let Some(config) = get_vpn_worker_config_from_path(&file_path) {
+    let _ = fs::remove_file(&config.config_file_path);
   }
 
   fs::remove_file(&file_path).is_ok()

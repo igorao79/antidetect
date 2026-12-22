@@ -68,6 +68,10 @@ export const commandCoverage = {
       "update_profile_dns_server",
       "update_profile_start_urls",
       "local_backups::local_profile_storage",
+      "startup_report::get_startup_report",
+      "startup_report::dismiss_startup_report",
+      "startup_report::show_damaged_profile_folder",
+      "startup_report::repair_damaged_profile",
       "bulk_update_profiles",
       "profile_statuses::list_profile_statuses",
       "profile_statuses::create_profile_status",
@@ -309,6 +313,8 @@ export const commandCoverage = {
     level: "integration",
     commands: [
       "start_api_server",
+      "local_api_access::get_local_api",
+      "local_api_access::set_local_api_access",
       "stop_api_server",
       "get_api_server_status",
       "check_integration_connection",
@@ -380,6 +386,7 @@ export const commandCoverage = {
     suite: "entities",
     level: "contract",
     commands: [
+      "cloudflare::cloudflare_available",
       "cloudflare::cloudflare_settings",
       "cloudflare::cloudflare_save_settings",
       "cloudflare::cloudflare_accounts",

@@ -469,7 +469,7 @@ impl XrayConfig {
             expected: "XTLS Vision only over RAW with TLS or REALITY",
           });
         }
-        Ok(())
+        self.validate_encryption(stream)
       }
       XrayOutbound::Vmess { id, stream, .. } => {
         validate_uuid(id)?;
@@ -477,7 +477,8 @@ impl XrayConfig {
       }
       XrayOutbound::Trojan { password, stream } => {
         validate_secret(password, "password")?;
-        stream.validate()
+        stream.validate()?;
+        self.validate_encryption(stream)
       }
       XrayOutbound::Hysteria2 {
         auth,
@@ -498,6 +499,46 @@ impl XrayConfig {
         }
         tls.validate()
       }
+    }
+  }
+
+  /// VLESS and Trojan carry no encryption of their own, so without TLS
+  /// everyone between this computer and the server reads the traffic.
+  /// Xray-core refuses to start on such a link unless the server is on the
+  /// local network; here the person learns why.
+  fn validate_encryption(&self, stream: &StreamSettings) -> XrayResult<()> {
+    if stream.security == Security::None && !is_local_server(&self.address) {
+      return Err(XrayError::Unencrypted);
+    }
+    Ok(())
+  }
+}
+
+/// Whether Xray-core takes a server address for one of the local network.
+fn is_local_server(address: &str) -> bool {
+  /// `common/geodata/consts.go` in Xray-core, with every name below them.
+  const LOCAL_NAMES: [&str; 9] = [
+    "lan",
+    "localdomain",
+    "example",
+    "invalid",
+    "localhost",
+    "test",
+    "local",
+    "home.arpa",
+    "internal",
+  ];
+  match address.parse::<IpAddr>() {
+    Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+    Ok(IpAddr::V6(ip)) => ip.is_unique_local() || ip.is_loopback() || ip.is_unicast_link_local(),
+    Err(_) => {
+      let name = address.trim_end_matches('.').to_ascii_lowercase();
+      !name.contains('.')
+        || LOCAL_NAMES.iter().any(|local| {
+          name
+            .strip_suffix(local)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        })
     }
   }
 }

@@ -27,6 +27,11 @@ static NOTED_TOMBSTONES: LazyLock<std::sync::Mutex<HashSet<String>>> =
   LazyLock::new(Default::default);
 
 fn log_sync_failure(kind: &str, id: &str, error: &super::types::SyncError) {
+  super::retries::failed(kind, id, Instant::now());
+  log_failure(kind, id, error);
+}
+
+fn log_failure(kind: &str, id: &str, error: &super::types::SyncError) {
   super::health::record_failure(error);
   let err = error.to_string();
   let repeated = FAILING
@@ -40,6 +45,16 @@ fn log_sync_failure(kind: &str, id: &str, error: &super::types::SyncError) {
   }
 }
 
+/// The engine could not be built this pass, so `waiting` of `kind` wait for a
+/// later one.
+fn engine_missing(reason: String, kind: &str, waiting: &[String]) {
+  let now = Instant::now();
+  for id in waiting {
+    super::retries::failed(kind, id, now);
+  }
+  engine_setup_failed(reason);
+}
+
 /// The engine could not be built this pass: logged as a streak, and counted
 /// against the pass for the header indicator.
 fn engine_setup_failed(reason: String) {
@@ -48,6 +63,7 @@ fn engine_setup_failed(reason: String) {
 }
 
 fn log_sync_success(kind: &str, id: &str) {
+  super::retries::settled(kind, id);
   let recovered = FAILING
     .lock()
     .map(|mut failing| failing.remove(&format!("{kind}={id}")).is_some())
@@ -137,6 +153,8 @@ pub struct SyncScheduler {
   pending_config_deletes: Arc<Mutex<HashSet<(ConfigKind, String)>>>,
   running_profiles: Arc<Mutex<HashSet<String>>>,
   in_flight_profiles: Arc<Mutex<HashSet<String>>>,
+  /// Profiles whose browser stopped and whose upload has not ended yet.
+  sessions_to_upload: Arc<Mutex<HashSet<String>>>,
   /// Wakes an idle loop so that `stop` ends it at once.
   wake: Arc<tokio::sync::Notify>,
 }
@@ -163,6 +181,7 @@ impl SyncScheduler {
       pending_config_deletes: Arc::new(Mutex::new(HashSet::new())),
       running_profiles: Arc::new(Mutex::new(HashSet::new())),
       in_flight_profiles: Arc::new(Mutex::new(HashSet::new())),
+      sessions_to_upload: Arc::new(Mutex::new(HashSet::new())),
       wake: Arc::new(tokio::sync::Notify::new()),
     }
   }
@@ -274,7 +293,43 @@ impl SyncScheduler {
           queued: true,
         },
       );
+      drop(pending);
+      self
+        .sessions_to_upload
+        .lock()
+        .await
+        .insert(profile_id.to_string());
       log::debug!("Profile pending sync released profile={profile_id}");
+    }
+  }
+
+  /// How many closed browsers' sessions have not reached the server yet.
+  pub async fn sessions_to_upload(&self) -> usize {
+    self.sessions_to_upload.lock().await.len()
+  }
+
+  /// Queues again what failed and is due for another try.
+  async fn queue_due_retries(&self, app_handle: &tauri::AppHandle) {
+    for (kind, id) in super::retries::take_due(Instant::now()) {
+      log::debug!("Sync tried again {kind}={id}");
+      match kind.as_str() {
+        "profile" => self.queue_profile_sync(id).await,
+        "proxy" => self.queue_proxy_sync(id).await,
+        "group" => self.queue_group_sync(id).await,
+        "vpn" => self.queue_vpn_sync(id).await,
+        "extension" => self.queue_extension_sync(id).await,
+        "extension_group" => self.queue_extension_group_sync(id).await,
+        super::owed_deletes::RETRY_KIND => match SyncEngine::create_from_settings(app_handle).await
+        {
+          Ok(engine) => super::owed_deletes::settle(&engine).await,
+          Err(e) => engine_missing(e, super::owed_deletes::RETRY_KIND, &[id]),
+        },
+        other => {
+          if let Some(kind) = ConfigKind::from_tombstone_type(other) {
+            self.queue_config_sync(kind, id).await;
+          }
+        }
+      }
     }
   }
 
@@ -555,6 +610,7 @@ impl SyncScheduler {
   }
 
   async fn process_pending(&self, app_handle: &tauri::AppHandle) {
+    self.queue_due_retries(app_handle).await;
     // A pass with nothing to do leaves the health state alone: the last
     // result, good or bad, still describes sync.
     let has_work = self.has_ready_work().await;
@@ -612,19 +668,24 @@ impl SyncScheduler {
         engine
       }
       Err(e) => {
+        for (kind, id) in &syncs {
+          super::retries::failed(kind.tombstone_type(), id, Instant::now());
+        }
+        self.pending_config_deletes.lock().await.extend(deletes);
         engine_setup_failed(e);
         return;
       }
     };
     for (kind, id) in deletes {
-      // Not retried, as for groups: the tombstone check at the next start
-      // keeps a copy that missed this from coming back on other devices only
-      // once the delete has reached the cloud.
-      if let Err(e) = engine.delete_config(kind, &id).await {
-        log::warn!(
-          "Remote {} delete failed id={id} err=\"{e}\"",
-          kind.tombstone_type()
-        );
+      match engine.delete_config(kind, &id).await {
+        Ok(()) => super::owed_deletes::forget(kind.folder(), &id),
+        Err(e) => {
+          super::retries::failed(super::owed_deletes::RETRY_KIND, "", Instant::now());
+          log::warn!(
+            "Remote {} delete failed, tried again later id={id} err=\"{e}\"",
+            kind.tombstone_type()
+          );
+        }
       }
     }
     for (kind, id) in syncs {
@@ -676,6 +737,8 @@ impl SyncScheduler {
     for profile_id in to_sync {
       let app = app_handle.clone();
       let in_flight = self.in_flight_profiles.clone();
+      let sessions = self.sessions_to_upload.clone();
+      let pending = self.pending_profiles.clone();
       let slots = slots.clone();
       sync_set.spawn(async move {
         let _slot = slots.acquire_owned().await;
@@ -694,6 +757,8 @@ impl SyncScheduler {
 
         let Some(profile) = profile_to_sync else {
           in_flight.lock().await.remove(&profile_id);
+          sessions.lock().await.remove(&profile_id);
+          super::retries::settled("profile", &profile_id);
           // Another member shared a profile this computer has not seen yet.
           if !profile_exists_locally(&profile_id) {
             fetch_new_remote_profiles(app.clone());
@@ -721,8 +786,18 @@ impl SyncScheduler {
           let mut inf = in_flight.lock().await;
           inf.remove(&profile_id);
         }
-        let uploaded = matches!(result, Ok(_) | Err(super::types::SyncError::NotConfigured));
-        super::lease::sync_finished(&profile_id, uploaded).await;
+        match &result {
+          Ok(_) | Err(super::types::SyncError::Cancelled) => {
+            super::retries::settled("profile", &profile_id);
+          }
+          Err(_) => super::retries::failed("profile", &profile_id, Instant::now()),
+        }
+        // A browser that ran and stopped during this pass left a newer session,
+        // queued again; that one has not gone up yet.
+        if !pending.lock().await.contains_key(&profile_id) {
+          sessions.lock().await.remove(&profile_id);
+        }
+        super::lease::sync_finished(&profile_id, result.is_ok()).await;
 
         match result {
           Ok(super::ProfileSyncOutcome::Completed) => {
@@ -747,7 +822,7 @@ impl SyncScheduler {
             ) {
               log::debug!("Profile sync ended profile={profile_id} err=\"{e}\"");
             } else {
-              log_sync_failure("profile", &profile_id, &e);
+              log_failure("profile", &profile_id, &e);
             }
             let _ = events::emit(
               "profile-sync-status",
@@ -825,7 +900,7 @@ impl SyncScheduler {
 
         // Check if all sync work is complete after proxies finish
       }
-      Err(e) => engine_setup_failed(e),
+      Err(e) => engine_missing(e, "proxy", &proxies_to_sync),
     }
   }
 
@@ -882,7 +957,7 @@ impl SyncScheduler {
 
         // Check if all sync work is complete after groups finish
       }
-      Err(e) => engine_setup_failed(e),
+      Err(e) => engine_missing(e, "group", &groups_to_sync),
     }
   }
 
@@ -934,7 +1009,7 @@ impl SyncScheduler {
           }
         }
       }
-      Err(e) => engine_setup_failed(e),
+      Err(e) => engine_missing(e, "vpn", &vpns_to_sync),
     }
   }
 
@@ -976,7 +1051,7 @@ impl SyncScheduler {
           }
         }
       }
-      Err(e) => engine_setup_failed(e),
+      Err(e) => engine_missing(e, "extension", &extensions_to_sync),
     }
   }
 
@@ -1018,7 +1093,7 @@ impl SyncScheduler {
           }
         }
       }
-      Err(e) => engine_setup_failed(e),
+      Err(e) => engine_missing(e, "extension_group", &groups_to_sync),
     }
   }
 

@@ -18,6 +18,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Set when Integrations -> API asks scripts for a token.
+const OWL_TOKEN = process.env.OWL_LOCAL_API_TOKEN || "";
 const OWL_BASE = (process.env.OWL_BASE || "http://127.0.0.1:58888").replace(
   /\/$/,
   "",
@@ -204,7 +206,10 @@ const proxygen = (method, pathName, options) =>
 async function owl(method, pathName, body) {
   const response = await fetch(`${OWL_BASE}${pathName}`, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(OWL_TOKEN ? { Authorization: `Bearer ${OWL_TOKEN}` } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();

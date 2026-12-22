@@ -98,6 +98,17 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
   Some(decode_entities(&tag[at..end]))
 }
 
+/// The text in front of the closing tag `end`, whatever the case it is written
+/// in. Looks no further than that tag: a file holds thousands of bookmarks.
+fn text_before(html: &str, end: &str) -> String {
+  html
+    .as_bytes()
+    .windows(end.len())
+    .position(|bytes| bytes.eq_ignore_ascii_case(end.as_bytes()))
+    .map(|at| decode_entities(&html[..at]))
+    .unwrap_or_default()
+}
+
 /// The HTML bookmarks file browsers export: `<H3>` names a folder, the `<DL>`
 /// after it holds its entries, `<A HREF>` is a bookmark.
 fn parse_html(html: &str) -> Vec<GroupBookmark> {
@@ -118,15 +129,8 @@ fn parse_html(html: &str) -> Vec<GroupBookmark> {
       .unwrap_or_default()
       .to_ascii_lowercase();
     let after = &rest[close + 1..];
-    let text_until = |end: &str| {
-      after
-        .to_ascii_lowercase()
-        .find(end)
-        .map(|i| decode_entities(&after[..i]))
-        .unwrap_or_default()
-    };
     match (tag.starts_with('/'), name.as_str()) {
-      (false, "h3") => pending_folder = Some(text_until("</h3>").trim().to_string()),
+      (false, "h3") => pending_folder = Some(text_before(after, "</h3>").trim().to_string()),
       (false, "dl") => {
         let folder = pending_folder.take().filter(|f| !f.is_empty());
         lists.push(folder.is_some());
@@ -141,7 +145,7 @@ fn parse_html(html: &str) -> Vec<GroupBookmark> {
       }
       (false, "a") => {
         if let Some(href) = attribute(tag, "href") {
-          push(&mut out, &text_until("</a>"), &href, &folders);
+          push(&mut out, &text_before(after, "</a>"), &href, &folders);
         }
       }
       _ => {}
@@ -238,6 +242,16 @@ mod tests {
         ("Top", "https://top.example", None),
       ]
     );
+  }
+
+  #[test]
+  fn a_long_export_is_read_entry_by_entry() {
+    let entries: String = (0..20_000)
+      .map(|n| format!("<DT><A HREF=\"https://site-{n}.example/\">Site {n}</A>\n"))
+      .collect();
+    let found = parse_bookmarks(&format!("<DL><p>\n{entries}</DL>")).unwrap();
+    assert_eq!(found.len(), MAX_BOOKMARKS);
+    assert_eq!(found[7].title, "Site 7");
   }
 
   #[test]

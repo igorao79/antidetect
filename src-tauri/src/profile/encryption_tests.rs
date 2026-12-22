@@ -236,8 +236,20 @@ fn test_rekey_changes_filenames_and_content() {
   let new_name = hmac_filename(&new, "x");
   assert_ne!(old_name, new_name);
 
-  rekey_profile_dir(&old, &new, &enc).unwrap();
+  let opens = |key: &[u8; 32]| {
+    let out = TempDir::new().unwrap();
+    decrypt_profile_dir(key, &enc, out.path()).unwrap();
+    std::fs::read(out.path().join("x")).unwrap() == b"data"
+  };
+  rekey_profile_dir(&old, &new, &enc).unwrap().undo();
+  assert!(!enc.join(&new_name).exists());
+  assert!(opens(&old));
 
+  // The app may die here, before or after the new salt is saved.
+  let rekeyed = rekey_profile_dir(&old, &new, &enc).unwrap();
+  assert!(opens(&old) && opens(&new));
+
+  rekeyed.finish(&enc).unwrap();
   assert!(!enc.join(&old_name).exists());
   assert!(enc.join(&new_name).exists());
   verify_key_against_dir(&new, &enc).unwrap();
@@ -249,6 +261,64 @@ fn test_rekey_changes_filenames_and_content() {
   let restored = work.path().join("restored");
   decrypt_profile_dir(&new, &enc, &restored).unwrap();
   assert_eq!(std::fs::read(restored.join("x")).unwrap(), b"data");
+}
+
+#[test]
+fn a_change_after_an_interrupted_one_still_leaves_a_key_that_opens() {
+  let (first, second, third) = (make_key(), make_key(), make_key());
+  let work = TempDir::new().unwrap();
+  let plain = work.path().join("plain");
+  let enc = work.path().join("enc");
+  std::fs::create_dir_all(&plain).unwrap();
+  std::fs::write(plain.join("x"), b"data").unwrap();
+  encrypt_profile_dir(&first, &plain, &enc, &[]).unwrap();
+  let opens = |key: &[u8; 32]| {
+    let out = TempDir::new().unwrap();
+    decrypt_profile_dir(key, &enc, out.path())
+      .is_ok_and(|_| std::fs::read(out.path().join("x")).is_ok_and(|text| text == b"data"))
+  };
+
+  // The second key's salt was saved, and the app died before `finish`.
+  let _ = rekey_profile_dir(&first, &second, &enc).unwrap();
+  // Sync may have brought only the marker of the second.
+  let current = enc.join(VERIFY_FILE_NAME);
+  let aside = work.path().join("current");
+  std::fs::rename(&current, &aside).unwrap();
+  assert!(verify_key_against_dir(&second, &enc).is_ok());
+  std::fs::rename(&aside, &current).unwrap();
+  // The next two were not: once the app died, once the save failed.
+  let _ = rekey_profile_dir(&second, &make_key(), &enc).unwrap();
+  assert!(opens(&second));
+  rekey_profile_dir(&second, &make_key(), &enc)
+    .unwrap()
+    .undo();
+  assert!(opens(&second));
+
+  rekey_profile_dir(&second, &third, &enc)
+    .unwrap()
+    .finish(&enc)
+    .unwrap();
+  assert!(opens(&third));
+  assert!(!opens(&second) && !opens(&first));
+}
+
+#[test]
+fn a_folder_without_sealed_files_is_told_from_a_wrong_password() {
+  let work = TempDir::new().unwrap();
+  let verdict = || verify_key_against_dir(&make_key(), work.path());
+  assert!(matches!(verdict(), Err(PasswordError::NoFiles)));
+  std::fs::write(work.path().join(".DS_Store"), "").unwrap();
+  assert!(matches!(verdict(), Err(PasswordError::NoFiles)));
+
+  // A folder of Chromium's, its name as long as a sealed file's.
+  let component = "ProbabilisticRevealTokenRegistry";
+  assert_eq!(component.len(), HMAC_FILENAME_LEN);
+  std::fs::create_dir(work.path().join(component)).unwrap();
+  assert!(matches!(verdict(), Err(PasswordError::NotSealed)));
+
+  // Sealed files whose marker is gone are not a browser's own.
+  std::fs::write(work.path().join(hmac_filename(&make_key(), "x")), "").unwrap();
+  assert_eq!(contents(work.path()), Contents::Sealed);
 }
 
 #[test]
@@ -399,4 +469,32 @@ fn a_seal_never_drops_or_blanks_the_key_files() {
     LOCAL_STATE
   );
   assert_eq!(restore_key_material(&key, &enc, &copy).unwrap(), 0);
+}
+
+#[test]
+fn a_sealed_file_is_only_written_inside_the_profile_folder() {
+  let root = TempDir::new().unwrap();
+  let (sealed, plain) = (root.path().join("sealed"), root.path().join("a/b/plain"));
+  std::fs::create_dir_all(&sealed).unwrap();
+  let key = make_key();
+  write_verifier(&key, &sealed, VERIFY_FILE_NAME).unwrap();
+  let absolute = root.path().join("absolute").to_string_lossy().into_owned();
+  for (relpath, content) in [
+    ("Default/Cookies", "kept"),
+    ("../../outside", "refused"),
+    (absolute.as_str(), "refused"),
+  ] {
+    let bytes = encrypt_profile_file(&key, relpath, content.as_bytes()).unwrap();
+    std::fs::write(sealed.join(hmac_filename(&key, relpath)), bytes).unwrap();
+  }
+
+  let opened = decrypt_profile_dir(&key, &sealed, &plain).unwrap();
+
+  assert_eq!(opened.unreadable, 2);
+  assert_eq!(
+    std::fs::read(plain.join("Default/Cookies")).unwrap(),
+    b"kept"
+  );
+  assert!(!root.path().join("a/outside").exists());
+  assert!(!root.path().join("absolute").exists());
 }

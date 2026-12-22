@@ -150,6 +150,7 @@ export function QuickProfileDialog({
       <ProxyGeneratorDialog
         isOpen={isGeneratorOpen}
         single
+        browsers={["camoufox"]}
         onClose={() => {
           setIsGeneratorOpen(false);
         }}

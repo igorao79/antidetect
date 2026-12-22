@@ -3,7 +3,10 @@ use crate::camoufox_manager::CamoufoxConfig;
 use crate::events;
 use crate::group_manager::GROUP_MANAGER;
 use crate::log_redaction::{Plain, ShortId};
+use crate::profile::edit::{checked_name, only_for, ProfileEdit};
 use crate::profile::manager::ProfileManager;
+use crate::profile::patch::ProfilePatch;
+use crate::profile::BrowserProfile;
 use crate::proxy_manager::PROXY_MANAGER;
 use crate::tag_manager::TAG_MANAGER;
 use axum::{
@@ -20,7 +23,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::Mutex;
 use tower_http::cors::CorsLayer;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -246,6 +249,44 @@ pub struct UpdateProfileRequest {
   pub launch_args: Option<Vec<String>>,
 }
 
+impl UpdateProfileRequest {
+  /// The request as one edit. An empty id, link or server clears its field.
+  fn into_edit(self) -> Result<ProfileEdit, (StatusCode, String)> {
+    let camoufox_config = self
+      .camoufox_config
+      .map(serde_json::from_value)
+      .transpose()
+      .map_err(|e| {
+        (
+          StatusCode::BAD_REQUEST,
+          format!("Invalid camoufox_config: {e}"),
+        )
+      })?;
+    Ok(ProfileEdit {
+      name: self.name,
+      version: self.version,
+      proxy_id: self.proxy_id,
+      vpn_id: self.vpn_id,
+      camoufox_config,
+      tags: self.tags,
+      launch_args: self.launch_args,
+      sync_mode: self.sync_mode,
+      patch: ProfilePatch {
+        status_id: self.status_id.map(Some),
+        group_id: self.group_id.map(Some),
+        extension_group_id: self.extension_group_id.map(Some),
+        dns_server: self.dns_server.map(Some),
+        proxy_bypass_rules: self.proxy_bypass_rules,
+        start_urls: self.start_urls,
+        launch_hook: self.launch_hook.map(Some),
+        clear_on_close: self.clear_on_close,
+        ..Default::default()
+      },
+      ..Default::default()
+    })
+  }
+}
+
 #[derive(Clone)]
 struct ApiServerState {
   app_handle: tauri::AppHandle,
@@ -280,6 +321,9 @@ struct BulkEditRequest {
 struct BulkEditResponse {
   /// How many of the profiles actually changed.
   changed: usize,
+  /// How many were left alone because they are locked against bulk actions.
+  /// A request that names one profile changes it whatever its lock.
+  skipped: usize,
 }
 
 /// A profile status: a named, colored label for where a profile's account
@@ -1081,7 +1125,6 @@ impl utoipa::Modify for SecurityAddon {
 
 pub struct ApiServer {
   port: Option<u16>,
-  shutdown_tx: Option<mpsc::Sender<()>>,
   task_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -1089,7 +1132,6 @@ impl ApiServer {
   fn new() -> Self {
     Self {
       port: None,
-      shutdown_tx: None,
       task_handle: None,
     }
   }
@@ -1106,32 +1148,11 @@ impl ApiServer {
     // Stop existing server if running
     self.stop().await.ok();
 
-    let (shutdown_tx, mut shutdown_rx) = mpsc::channel(1);
     let state = ApiServerState {
       app_handle: app_handle.clone(),
     };
 
-    // Try preferred port first, then random port
-    let listener = match TcpListener::bind(format!("127.0.0.1:{preferred_port}")).await {
-      Ok(listener) => listener,
-      Err(_) => {
-        // Port conflict, try random port
-        let random_port = rand::random::<u16>().saturating_add(10000);
-        match TcpListener::bind(format!("127.0.0.1:{random_port}")).await {
-          Ok(listener) => {
-            let _ = events::emit(
-              "api-port-conflict",
-              format!("API server using fallback port {random_port}"),
-            );
-            listener
-          }
-          Err(e) => {
-            return Err(crate::backend_error_with_detail("API_PORT_UNAVAILABLE", e));
-          }
-        }
-      }
-    };
-
+    let listener = listen(preferred_port).await?;
     let actual_port = listener
       .local_addr()
       .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?
@@ -1163,37 +1184,58 @@ impl ApiServer {
       // Outermost layer: logs failed requests with route, status and duration.
       // Never logs request bodies, query strings or auth headers.
       .layer(middleware::from_fn(request_logging_middleware))
-      .layer(CorsLayer::permissive())
+      .layer(api_cors())
       .with_state(state);
 
-    // Start server task
     let task_handle = tokio::spawn(async move {
-      let server = axum::serve(listener, app);
-      tokio::select! {
-        _ = server => {},
-        _ = shutdown_rx.recv() => {},
+      let app = crate::local_api_guard::no_sites(app);
+      if let Err(e) = crate::local_api_guard::serve(listener, app).await {
+        log::error!("API server stopped err=\"{e}\"");
       }
     });
 
     self.port = Some(actual_port);
-    self.shutdown_tx = Some(shutdown_tx);
     self.task_handle = Some(task_handle);
 
     Ok(actual_port)
   }
 
   async fn stop(&mut self) -> Result<(), String> {
-    if let Some(shutdown_tx) = self.shutdown_tx.take() {
-      let _ = shutdown_tx.send(()).await;
-    }
-
     if let Some(handle) = self.task_handle.take() {
       handle.abort();
+      // The port is free only once the task is gone.
+      let _ = handle.await;
     }
 
     self.port = None;
     Ok(())
   }
+}
+
+/// The port scripts are set up with, or a free one when another program has it.
+async fn listen(preferred_port: u16) -> Result<TcpListener, String> {
+  if let Ok(listener) = TcpListener::bind(("127.0.0.1", preferred_port)).await {
+    return Ok(listener);
+  }
+  let listener = TcpListener::bind(("127.0.0.1", 0))
+    .await
+    .map_err(|e| crate::backend_error_with_detail("API_PORT_UNAVAILABLE", e))?;
+  if let Ok(address) = listener.local_addr() {
+    let _ = events::emit(
+      "api-port-conflict",
+      format!("API server using fallback port {}", address.port()),
+    );
+  }
+  Ok(listener)
+}
+
+/// A page holding the API key may send what the API takes and nothing else.
+fn api_cors() -> CorsLayer {
+  use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+  CorsLayer::new()
+    .allow_origin(tower_http::cors::Any)
+    .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+    .allow_headers([AUTHORIZATION, CONTENT_TYPE])
 }
 
 /// The suites' way into the MCP tool engine, which the app otherwise serves
@@ -1593,7 +1635,17 @@ const LAUNCH_CONFLICT_CODES: [&str; 7] = [
   "PROFILE_LOCKED_ELSEWHERE",
 ];
 
-fn manager_error_response(err: impl std::fmt::Display) -> (StatusCode, String) {
+/// A proxy whose date has passed is moved to the trash by the next sweep, so
+/// such a date is a mistake, not a wish.
+fn checked_expiry(expires_at: u64) -> Result<(), String> {
+  if expires_at > crate::proxy_manager::now_secs() {
+    Ok(())
+  } else {
+    Err(crate::backend_error("PROXY_EXPIRY_PASSED"))
+  }
+}
+
+pub(crate) fn manager_error_response(err: impl std::fmt::Display) -> (StatusCode, String) {
   let msg = err.to_string();
 
   // Structured {"code": ...} errors from the shared managers classify exactly.
@@ -1612,7 +1664,10 @@ fn manager_error_response(err: impl std::fmt::Display) -> (StatusCode, String) {
         // pulled back yet. All of them are "try again later", not "your request
         // was malformed", and 400 would tell an automation client to give up.
         StatusCode::CONFLICT
-      } else if code == "INTERNAL_ERROR" {
+      } else if matches!(
+        code,
+        "INTERNAL_ERROR" | "PROXY_SAVE_FAILED" | "PROXY_DELETE_FAILED"
+      ) {
         StatusCode::INTERNAL_SERVER_ERROR
       } else if code == "PROFILE_LOCK_UNAVAILABLE" || code == "PROFILE_DATA_NOT_DOWNLOADED" {
         // The lock service, or the sync storage holding a profile's first
@@ -1876,7 +1931,7 @@ async fn create_profile(
           return Err((
             StatusCode::BAD_REQUEST,
             format!(
-              "No downloaded version of \"{}\" is available. Download the browser in Donut Browser first — this endpoint does not download browsers.",
+              "No downloaded version of \"{}\" is available. Download it in Owl first: this endpoint does not download browsers.",
               request.browser
             ),
           ));
@@ -1909,6 +1964,36 @@ async fn create_profile(
     None => None,
   };
 
+  let temporary = request.temporary.unwrap_or(false);
+  let ephemeral = temporary || request.ephemeral.unwrap_or(false);
+  if wayfern_config.is_some() {
+    only_for("wayfern", &request.browser, "wayfern_config").map_err(manager_error_response)?;
+  }
+  // Everything the request says is checked before the profile exists.
+  let mut edit = ProfileEdit {
+    name: Some(request.name.clone()),
+    proxy_id: request.proxy_id.clone(),
+    vpn_id: request.vpn_id.clone(),
+    camoufox_config,
+    tags: request.tags.clone(),
+    patch: ProfilePatch {
+      status_id: request.status_id.clone().map(Some),
+      group_id: request.group_id.clone().map(Some),
+      dns_server: request.dns_server.clone().map(Some),
+      start_urls: request.start_urls.clone(),
+      launch_hook: request.launch_hook.clone().map(Some),
+      ..Default::default()
+    },
+    ..Default::default()
+  }
+  .checked(&BrowserProfile {
+    browser: request.browser.clone(),
+    ephemeral,
+    ..Default::default()
+  })
+  .await
+  .map_err(manager_error_response)?;
+
   // Refuse a fingerprint OS the plan does not include.
   if !crate::cloud_auth::CLOUD_AUTH
     .is_fingerprint_os_allowed(wayfern_config.as_ref().and_then(|c| c.os.as_deref()))
@@ -1938,86 +2023,39 @@ async fn create_profile(
     });
   }
 
-  if let Some(status_id) = request.status_id.as_deref().filter(|id| !id.is_empty()) {
-    if !crate::profile_statuses::exists(status_id) {
-      return Err(manager_error_response(crate::backend_error(
-        "PROFILE_STATUS_NOT_FOUND",
-      )));
-    }
-  }
-  let start_urls = request
-    .start_urls
-    .clone()
-    .map(crate::profile::manager::checked_start_urls)
-    .transpose()
-    .map_err(manager_error_response)?;
-
-  // Create profile using the async create_profile_with_group method
+  let name = edit.name.take().unwrap_or_default();
   match profile_manager
     .create_profile_with_group(
       &state.app_handle,
-      &request.name,
+      &name,
       &request.browser,
       &version,
       request.release_type.as_deref().unwrap_or("stable"),
-      request.proxy_id.clone(),
-      request.vpn_id.clone(),
-      camoufox_config,
+      edit.proxy_id.take(),
+      edit.vpn_id.take(),
+      edit.camoufox_config.take(),
       wayfern_config,
-      request.group_id.clone(),
-      request.ephemeral.unwrap_or(false) || request.temporary.unwrap_or(false),
+      edit.patch.group_id.take().flatten(),
+      ephemeral,
       None,
-      request.dns_server.clone(),
-      request.launch_hook.clone(),
+      edit.patch.dns_server.take().flatten(),
+      edit.patch.launch_hook.take().flatten(),
     )
     .await
   {
-    Ok(mut profile) => {
-      if let Some(status_id) = request.status_id.clone().filter(|id| !id.is_empty()) {
-        if let Err(e) =
-          profile_manager.set_profiles_status(&[profile.id.to_string()], Some(status_id.clone()))
-        {
-          return Err(manager_error_response(e));
-        }
-        profile.status_id = Some(status_id);
-      }
-      if let Some(start_urls) = start_urls.filter(|urls| !urls.is_empty()) {
-        match profile_manager.update_profile_start_urls(&profile.id.to_string(), start_urls) {
-          Ok(updated) => profile = updated,
-          Err(e) => return Err(manager_error_response(e)),
-        }
-      }
-      if request.temporary.unwrap_or(false) {
-        match profile_manager.mark_profile_temporary(&profile.id.to_string()) {
-          Ok(updated) => profile = updated,
-          Err(e) => {
-            return Err((
+    Ok(profile) => {
+      if temporary {
+        profile_manager
+          .mark_profile_temporary(&profile.id.to_string())
+          .map_err(|e| {
+            (
               StatusCode::INTERNAL_SERVER_ERROR,
               format!("Profile created but could not be marked temporary: {e}"),
-            ))
-          }
-        }
+            )
+          })?;
       }
-      // Apply tags if provided
-      if let Some(tags) = &request.tags {
-        if profile_manager
-          .update_profile_tags(&state.app_handle, &profile.id.to_string(), tags.clone())
-          .is_err()
-        {
-          return Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Profile created but failed to apply tags.".to_string(),
-          ));
-        }
-        profile.tags = tags.clone();
-      }
-
-      // Update tag manager with new tags
-      if let Ok(profiles) = profile_manager.list_profiles() {
-        let _ = crate::tag_manager::TAG_MANAGER
-          .lock()
-          .map(|manager| manager.rebuild_from_profiles(&profiles));
-      }
+      // What creation takes no value for: tags, status and start pages.
+      let profile = edit.save(&profile.id).map_err(manager_error_response)?;
 
       Ok(Json(ApiProfileResponse {
         profile: ApiProfile::from(&profile),
@@ -2050,7 +2088,8 @@ async fn create_profile(
     (status = 400, description = "Bad request"),
     (status = 401, description = "Unauthorized"),
     (status = 402, description = "The plan does not include custom launch arguments"),
-    (status = 404, description = "Profile not found"),
+    (status = 404, description = "Profile, proxy, VPN, group, extension group or status not found"),
+    (status = 409, description = "The version, group or Camoufox config of a running profile"),
     (status = 500, description = "Internal server error")
   ),
   security(
@@ -2063,198 +2102,10 @@ async fn update_profile(
   State(state): State<ApiServerState>,
   Json(request): Json<UpdateProfileRequest>,
 ) -> Result<Json<ApiProfileResponse>, (StatusCode, String)> {
-  let profile_manager = ProfileManager::instance();
-
-  if request.proxy_id.as_deref().is_some_and(|s| !s.is_empty())
-    && request.vpn_id.as_deref().is_some_and(|s| !s.is_empty())
-  {
-    return Err((
-      StatusCode::BAD_REQUEST,
-      "Cannot set both proxy_id and vpn_id".to_string(),
-    ));
-  }
-  // Checked before any field changes, so a bad value leaves the profile as it was.
-  if let Some(dns_server) = &request.dns_server {
-    crate::profile_dns::normalize_dns_server(Some(dns_server.clone()))
-      .map_err(manager_error_response)?;
-  }
-  if let Some(status_id) = request.status_id.as_deref().filter(|id| !id.is_empty()) {
-    if !crate::profile_statuses::exists(status_id) {
-      return Err(manager_error_response(crate::backend_error(
-        "PROFILE_STATUS_NOT_FOUND",
-      )));
-    }
-  }
-  if let Some(start_urls) = &request.start_urls {
-    crate::profile::manager::checked_start_urls(start_urls.clone())
-      .map_err(manager_error_response)?;
-  }
-  if let Some(launch_args) = &request.launch_args {
-    crate::wayfern_manager::checked_launch_args(launch_args)
-      .await
-      .map_err(manager_error_response)?;
-  }
-
-  // Update profile fields
-  if let Some(new_name) = request.name {
-    if let Err(e) = profile_manager.rename_profile(&state.app_handle, &id, &new_name) {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(version) = request.version {
-    if let Err(e) = profile_manager.update_profile_version(&state.app_handle, &id, &version) {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(proxy_id) = request.proxy_id {
-    if let Err(e) = profile_manager
-      .update_profile_proxy(state.app_handle.clone(), &id, Some(proxy_id))
-      .await
-    {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(vpn_id) = request.vpn_id {
-    if let Err(e) = profile_manager
-      .update_profile_vpn(state.app_handle.clone(), &id, Some(vpn_id))
-      .await
-    {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(launch_hook) = request.launch_hook {
-    let normalized = if launch_hook.trim().is_empty() {
-      None
-    } else {
-      Some(launch_hook)
-    };
-
-    if let Err(e) = profile_manager.update_profile_launch_hook(&state.app_handle, &id, normalized) {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(camoufox_config) = request.camoufox_config {
-    let config: CamoufoxConfig = serde_json::from_value(camoufox_config).map_err(|e| {
-      (
-        StatusCode::BAD_REQUEST,
-        format!("Invalid camoufox_config: {e}"),
-      )
-    })?;
-    profile_manager
-      .update_camoufox_config(state.app_handle.clone(), &id, config)
-      .await
-      .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-  }
-
-  if let Some(group_id) = request.group_id {
-    if let Err(e) =
-      profile_manager.assign_profiles_to_group(&state.app_handle, vec![id.clone()], Some(group_id))
-    {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(tags) = request.tags {
-    if let Err(e) = profile_manager.update_profile_tags(&state.app_handle, &id, tags) {
-      return Err(manager_error_response(e));
-    }
-
-    // Update tag manager with new tags from all profiles
-    if let Ok(profiles) = profile_manager.list_profiles() {
-      let _ = crate::tag_manager::TAG_MANAGER
-        .lock()
-        .map(|manager| manager.rebuild_from_profiles(&profiles));
-    }
-  }
-
-  if let Some(extension_group_id) = request.extension_group_id {
-    let ext_group = if extension_group_id.is_empty() {
-      None
-    } else {
-      Some(extension_group_id)
-    };
-    // Assigning a group that does not exist, or one holding an extension this
-    // profile's browser cannot load, fails at launch instead of here unless it
-    // is checked now — which is what the Tauri and MCP paths already do.
-    if let Some(group_id) = ext_group.as_deref() {
-      let browser = {
-        let profiles = profile_manager
-          .list_profiles()
-          .map_err(manager_error_response)?;
-        profiles
-          .iter()
-          .find(|p| p.id.to_string() == id)
-          .map(|p| p.browser.clone())
-          .ok_or_else(|| {
-            (
-              StatusCode::NOT_FOUND,
-              format!("Profile with ID '{id}' not found"),
-            )
-          })?
-      };
-      with_extension_manager(|mgr| mgr.validate_group_compatibility(group_id, &browser))?;
-    }
-    if let Err(e) = profile_manager.update_profile_extension_group(&id, ext_group) {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(proxy_bypass_rules) = request.proxy_bypass_rules {
-    if let Err(e) =
-      profile_manager.update_profile_proxy_bypass_rules(&state.app_handle, &id, proxy_bypass_rules)
-    {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(sync_mode) = request.sync_mode {
-    if let Err(e) =
-      crate::sync::set_profile_sync_mode(state.app_handle.clone(), id.clone(), sync_mode).await
-    {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(clear_on_close) = request.clear_on_close {
-    if let Err(e) =
-      profile_manager.update_profile_clear_on_close(&state.app_handle, &id, clear_on_close)
-    {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(dns_server) = request.dns_server {
-    if let Err(e) = profile_manager.update_profile_dns_server(&id, Some(dns_server)) {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(start_urls) = request.start_urls {
-    if let Err(e) = profile_manager.update_profile_start_urls(&id, start_urls) {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(launch_args) = request.launch_args {
-    if let Err(e) = profile_manager
-      .update_profile_launch_args(&id, launch_args)
-      .await
-    {
-      return Err(manager_error_response(e));
-    }
-  }
-
-  if let Some(status_id) = request.status_id {
-    let status_id = Some(status_id).filter(|id| !id.is_empty());
-    if let Err(e) = profile_manager.set_profiles_status(std::slice::from_ref(&id), status_id) {
-      return Err(manager_error_response(e));
-    }
-  }
+  let edit = request.into_edit()?;
+  crate::profile::edit::apply(&state.app_handle, &id, edit)
+    .await
+    .map_err(manager_error_response)?;
 
   // Return updated profile
   get_profile(Path(id), State(state))
@@ -2387,8 +2238,9 @@ async fn create_group(
   State(state): State<ApiServerState>,
   Json(request): Json<CreateGroupRequest>,
 ) -> Result<Json<ApiGroupResponse>, (StatusCode, String)> {
+  let name = checked_name(&request.name).map_err(manager_error_response)?;
   match GROUP_MANAGER.lock() {
-    Ok(manager) => match manager.create_group(&state.app_handle, request.name) {
+    Ok(manager) => match manager.create_group(&state.app_handle, name) {
       Ok(group) => Ok(Json(ApiGroupResponse {
         id: group.id,
         name: group.name,
@@ -2427,8 +2279,9 @@ async fn update_group(
   State(state): State<ApiServerState>,
   Json(request): Json<UpdateGroupRequest>,
 ) -> Result<Json<ApiGroupResponse>, (StatusCode, String)> {
+  let name = checked_name(&request.name).map_err(manager_error_response)?;
   match GROUP_MANAGER.lock() {
-    Ok(manager) => match manager.update_group(&state.app_handle, id.clone(), request.name) {
+    Ok(manager) => match manager.update_group(&state.app_handle, id.clone(), name) {
       Ok(group) => Ok(Json(ApiGroupResponse {
         profile_count: group_profile_counts().get(&group.id).copied().unwrap_or(0),
         id: group.id,
@@ -2588,9 +2441,16 @@ async fn delete_status(Path(id): Path<String>) -> Result<StatusCode, (StatusCode
 async fn bulk_edit_profiles(
   Json(request): Json<BulkEditRequest>,
 ) -> Result<Json<BulkEditResponse>, (StatusCode, String)> {
+  let profiles = crate::profile::bulk_lock::split_stored(&request.profile_ids)
+    .map_err(manager_error_response)?;
   ProfileManager::instance()
-    .apply_patch(&request.profile_ids, request.patch)
-    .map(|changed| Json(BulkEditResponse { changed }))
+    .apply_patch(&profiles.allowed, request.patch)
+    .map(|changed| {
+      Json(BulkEditResponse {
+        changed,
+        skipped: profiles.skipped.len(),
+      })
+    })
     .map_err(manager_error_response)
 }
 
@@ -2824,11 +2684,11 @@ async fn create_proxy(
 ) -> Result<Json<ApiProxyResponse>, (StatusCode, String)> {
   let rotation_url = crate::proxy_rotation::checked_rotation_url(request.rotation_url)
     .map_err(manager_error_response)?;
-  let result = PROXY_MANAGER.create_stored_proxy(
-    &state.app_handle,
-    request.name.clone(),
-    request.proxy_settings,
-  );
+  let name = checked_name(&request.name).map_err(manager_error_response)?;
+  if let Some(expires_at) = request.expires_at {
+    checked_expiry(expires_at).map_err(manager_error_response)?;
+  }
+  let result = PROXY_MANAGER.create_stored_proxy(&state.app_handle, name, request.proxy_settings);
 
   let result = match request.expires_at {
     Some(expires_at) => {
@@ -2873,26 +2733,23 @@ async fn import_proxies_api(
       .import_proxies_json(&state.app_handle, &request.content)
       .map_err(manager_error_response)?,
     "txt" => {
-      use crate::proxy_manager::{ProxyManager, ProxyParseResult};
-
-      let parsed: Vec<_> = ProxyManager::parse_txt_proxies(&request.content)
-        .into_iter()
-        .filter_map(|r| match r {
-          ProxyParseResult::Parsed(p) => Some(p),
-          _ => None,
-        })
-        .collect();
-
+      let (parsed, problems) = crate::proxy_text::usable(&request.content);
       if parsed.is_empty() {
+        let detail = problems.first().map(|p| format!(". {p}"));
         return Err((
           StatusCode::BAD_REQUEST,
-          "No valid proxies found in content".to_string(),
+          format!(
+            "No valid proxies found in content{}",
+            detail.unwrap_or_default()
+          ),
         ));
       }
 
-      PROXY_MANAGER
+      let mut result = PROXY_MANAGER
         .import_proxies_from_parsed(&state.app_handle, parsed, request.name_prefix)
-        .map_err(manager_error_response)?
+        .map_err(manager_error_response)?;
+      result.errors.extend(problems);
+      result
     }
     other => {
       return Err((
@@ -2944,8 +2801,16 @@ async fn update_proxy(
     .map(|url| crate::proxy_rotation::checked_rotation_url(Some(url)))
     .transpose()
     .map_err(manager_error_response)?;
+  let name = request
+    .name
+    .map(|name| checked_name(&name))
+    .transpose()
+    .map_err(manager_error_response)?;
+  if let Some(expires_at) = request.expires_at.filter(|at| *at > 0) {
+    checked_expiry(expires_at).map_err(manager_error_response)?;
+  }
   let result =
-    PROXY_MANAGER.update_stored_proxy(&state.app_handle, &id, request.name, request.proxy_settings);
+    PROXY_MANAGER.update_stored_proxy(&state.app_handle, &id, name, request.proxy_settings);
   let result = match request.expires_at {
     Some(expires_at) => {
       result.and_then(|_| PROXY_MANAGER.set_expires_at(&id, (expires_at > 0).then_some(expires_at)))
@@ -5032,8 +4897,13 @@ async fn batch_run_profiles(
   let slots = Arc::new(tokio::sync::Semaphore::new(concurrency));
   let mut launches = tokio::task::JoinSet::new();
   let mut last_start: Option<tokio::time::Instant> = None;
+  let locked = crate::profile::bulk_lock::split(&profiles, &request.profile_ids).skipped;
 
   for (index, profile_id) in request.profile_ids.iter().enumerate() {
+    if locked.contains(profile_id) {
+      results[index] = Some(fail(profile_id, crate::profile::bulk_lock::SKIPPED));
+      continue;
+    }
     let Some(profile) = profiles.iter().find(|p| p.id.to_string() == *profile_id) else {
       results[index] = Some(fail(profile_id, "profile not found"));
       continue;
@@ -5195,8 +5065,18 @@ async fn batch_stop_profiles(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
   let browser_runner = crate::browser_runner::BrowserRunner::instance();
 
+  let locked = crate::profile::bulk_lock::split(&profiles, &request.profile_ids).skipped;
+
   let mut results = Vec::new();
   for profile_id in &request.profile_ids {
+    if locked.contains(profile_id) {
+      results.push(BatchStopResult {
+        profile_id: profile_id.clone(),
+        ok: false,
+        error: Some(crate::profile::bulk_lock::SKIPPED.to_string()),
+      });
+      continue;
+    }
     let Some(profile) = profiles.iter().find(|p| p.id.to_string() == *profile_id) else {
       results.push(BatchStopResult {
         profile_id: profile_id.clone(),
@@ -5366,7 +5246,7 @@ async fn export_storage_state(
     (status = 400, description = "Not a storageState, an origin that is not http(s), more than 10 MiB for one origin, or an ephemeral profile"),
     (status = 401, description = "Unauthorized"),
     (status = 404, description = "Profile not found"),
-    (status = 409, description = "The browser is running, the profile is password-protected, or a remote session owns it"),
+    (status = 409, description = "The browser is running, the profile is password-protected, a remote session owns it, or another device or team member has it open"),
     (status = 500, description = "Internal server error")
   ),
   security(
@@ -5399,7 +5279,7 @@ async fn import_storage_state(
     (status = 400, description = "Invalid cookie file or unsupported browser"),
     (status = 401, description = "Unauthorized"),
     (status = 404, description = "Profile not found"),
-    (status = 409, description = "Browser is running, the profile is password-protected, or a remote session owns it"),
+    (status = 409, description = "Browser is running, the profile is password-protected, a remote session owns it, or another device or team member has it open"),
     (status = 500, description = "Internal server error")
   ),
   security(
@@ -5428,29 +5308,18 @@ async fn import_profile_cookies(
   )
   .await
   {
-    Ok(result) => {
-      if let Some(scheduler) = crate::sync::get_global_scheduler() {
-        if let Some(profile) = profiles.iter().find(|p| p.id.to_string() == id) {
-          if profile.is_sync_enabled() {
-            let pid = id.clone();
-            tauri::async_runtime::spawn(async move {
-              scheduler.queue_profile_sync(pid).await;
-            });
-          }
-        }
-      }
-      Ok(Json(ImportCookiesResponse {
-        cookies_imported: result.cookies_imported,
-        cookies_replaced: result.cookies_replaced,
-        errors: result.errors,
-      }))
-    }
+    Ok(result) => Ok(Json(ImportCookiesResponse {
+      cookies_imported: result.cookies_imported,
+      cookies_replaced: result.cookies_replaced,
+      errors: result.errors,
+    })),
     Err(e) => {
       // The importer speaks in `{"code":…}` strings now; match those, and keep
       // the substring checks for the messages that are still plain text.
       if e.contains("COOKIE_IMPORT_BROWSER_RUNNING")
         || e.contains("COOKIE_IMPORT_PROFILE_PROTECTED")
         || e.contains("COOKIE_IMPORT_REMOTE_SESSION")
+        || LAUNCH_CONFLICT_CODES.iter().any(|code| e.contains(code))
       {
         Err(StatusCode::CONFLICT)
       } else if e.contains("COOKIE_IMPORT_NO_COOKIES")
@@ -6865,6 +6734,111 @@ mod tests {
       .iter()
       .any(|f| f == "name"));
     assert!(spec["paths"]["/v1/templates/{id}/profiles"]["post"]["responses"]["429"].is_object());
+  }
+
+  #[test]
+  fn openapi_documents_how_many_profiles_a_bulk_edit_skipped() {
+    let spec = serde_json::to_value(ApiDoc::openapi()).expect("spec serializes");
+    assert_eq!(
+      schema_required(&spec, "BulkEditResponse"),
+      ["changed", "skipped"]
+    );
+  }
+
+  #[tokio::test]
+  async fn cross_origin_preflights_get_only_the_methods_and_headers_the_api_takes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = axum::Router::new()
+      .route("/v1/profiles", axum::routing::get(|| async { "ok" }))
+      .layer(api_cors());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = reqwest::Client::new();
+    let preflight = |method: &'static str, headers: &'static str| {
+      client
+        .request(
+          reqwest::Method::OPTIONS,
+          format!("http://{address}/v1/profiles"),
+        )
+        .header("Origin", "https://example.com")
+        .header("Access-Control-Request-Method", method)
+        .header("Access-Control-Request-Headers", headers)
+        .send()
+    };
+    let allowed = |answer: &reqwest::Response, name: &str| {
+      answer
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+    };
+
+    let answer = preflight("DELETE", "authorization,content-type")
+      .await
+      .unwrap();
+    assert_eq!(allowed(&answer, "access-control-allow-origin"), "*");
+    assert_eq!(
+      allowed(&answer, "access-control-allow-methods"),
+      "get,post,put,delete"
+    );
+    assert_eq!(
+      allowed(&answer, "access-control-allow-headers"),
+      "authorization,content-type"
+    );
+    let other = preflight("TRACE", "x-custom").await.unwrap();
+    assert!(!allowed(&other, "access-control-allow-methods").contains("trace"));
+    assert!(!allowed(&other, "access-control-allow-headers").contains("x-custom"));
+    server.abort();
+  }
+
+  #[tokio::test]
+  async fn a_restarted_server_gets_its_port_back() {
+    let listener = listen(0).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut server = ApiServer::new();
+    server.port = Some(port);
+    server.task_handle = Some(tokio::spawn(async move {
+      let _ = crate::local_api_guard::serve(listener, axum::Router::new()).await;
+    }));
+    tokio::task::yield_now().await;
+
+    server.stop().await.unwrap();
+
+    let again = listen(port).await.unwrap();
+    assert_eq!(again.local_addr().unwrap().port(), port);
+  }
+
+  #[test]
+  fn a_proxy_that_could_not_be_stored_is_a_server_error() {
+    for code in ["PROXY_SAVE_FAILED", "PROXY_DELETE_FAILED"] {
+      let (status, _) = manager_error_response(crate::backend_error(code));
+      assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{code}");
+    }
+  }
+
+  #[test]
+  fn a_proxy_date_in_the_past_is_refused() {
+    let now = crate::proxy_manager::now_secs();
+    assert!(checked_expiry(now + 60).is_ok());
+    let (status, body) = manager_error_response(checked_expiry(now - 60).unwrap_err());
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("PROXY_EXPIRY_PASSED"), "{body}");
+  }
+
+  #[test]
+  fn an_update_keeps_what_it_leaves_out_and_clears_what_it_empties() {
+    let request: UpdateProfileRequest =
+      serde_json::from_value(serde_json::json!({ "name": "Shop", "group_id": "" })).unwrap();
+    let edit = request.into_edit().unwrap();
+    assert_eq!(edit.name.as_deref(), Some("Shop"));
+    assert_eq!(edit.patch.group_id, Some(Some(String::new())));
+    assert_eq!(edit.patch.status_id, None);
+    assert!(edit.tags.is_none() && edit.proxy_id.is_none());
+
+    let wrong: UpdateProfileRequest =
+      serde_json::from_value(serde_json::json!({ "camoufox_config": 5 })).unwrap();
+    assert_eq!(wrong.into_edit().err().unwrap().0, StatusCode::BAD_REQUEST);
   }
 
   #[test]

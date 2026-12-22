@@ -93,7 +93,7 @@ export function useAppUpdateNotifications() {
         });
 
         await invoke("download_and_prepare_app_update", {
-          updateInfo: appUpdateInfo,
+          version: appUpdateInfo.new_version,
         });
       } catch (error) {
         console.error("Failed to update app:", error);

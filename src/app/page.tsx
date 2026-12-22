@@ -73,6 +73,7 @@ import { type AppPage, pageDirection, RailNav } from "@/components/rail-nav";
 import { RailUpdateButton } from "@/components/rail-update-button";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { ShortcutsPage } from "@/components/shortcuts-page";
+import { StartupNotice } from "@/components/startup-notice";
 import { SyncAllDialog } from "@/components/sync-all-dialog";
 import { SyncConfigDialog } from "@/components/sync-config-dialog";
 import { SyncFollowerDialog } from "@/components/sync-follower-dialog";
@@ -95,6 +96,7 @@ import { useAgentInbox } from "@/hooks/use-agent-inbox";
 import { useAgentAvailability } from "@/hooks/use-agent-tasks";
 import { useAppUpdateNotifications } from "@/hooks/use-app-update-notifications";
 import { useCloudAuth } from "@/hooks/use-cloud-auth";
+import { useCloudflareAvailable } from "@/hooks/use-cloudflare-available";
 import { useCommercialTrial } from "@/hooks/use-commercial-trial";
 import { cookieBotScopeFor, useCookieBot } from "@/hooks/use-cookie-bot";
 import { useGroupEvents } from "@/hooks/use-group-events";
@@ -115,6 +117,7 @@ import { useProxyGeneratorReleaseNotices } from "@/hooks/use-proxy-generator-rel
 import { useProxyOutages } from "@/hooks/use-proxy-outages";
 import { useQuickProfile } from "@/hooks/use-quick-profile";
 import { useSiteStorageNotices } from "@/hooks/use-site-storage-notices";
+import { useStartupReport } from "@/hooks/use-startup-report";
 import { useSyncSessions } from "@/hooks/use-sync-session";
 import { useTips } from "@/hooks/use-tips";
 import { confirmLeave, hasUnsavedChanges } from "@/hooks/use-unsaved-changes";
@@ -292,7 +295,9 @@ export default function Home() {
   const proxyOutages = useProxyOutages(profiles, runningProfiles);
   useProxyGeneratorReleaseNotices();
   useProfileTaskReminders(profiles);
-  useProfileMaintenance(profiles, runningProfiles);
+  useProfileMaintenance(profiles);
+  const startupReport = useStartupReport();
+  const cloudflareAvailable = useCloudflareAvailable();
   useSiteStorageNotices(profiles);
 
   // First-run tour: one coach mark on the first profile's Launch button,
@@ -2041,7 +2046,10 @@ export default function Home() {
     [persistGateAcks, requestGateDecision, noteLaunchError, t],
   );
 
-  const quickProfile = useQuickProfile(launchProfile);
+  const quickProfile = useQuickProfile(
+    launchProfile,
+    startupReport.quickProfiles,
+  );
 
   const confirmLeaseTakeOver = useCallback(async () => {
     if (!leaseConflict) return;
@@ -2754,26 +2762,6 @@ export default function Home() {
     }
   }, [profiles, selectedProfiles, t]);
 
-  // A copy with the same settings and a new device, named by the backend.
-  const handleDuplicateProfile = useCallback(
-    async (profile: BrowserProfile) => {
-      try {
-        const copy = await invoke<BrowserProfile>("clone_profile", {
-          profileId: profile.id,
-          name: null,
-        });
-        showSuccessToast(t("profiles.duplicated", { name: copy.name }));
-      } catch (error) {
-        showErrorToast(
-          t("errors.cloneProfileFailed", {
-            error: translateBackendError(t, error),
-          }),
-        );
-      }
-    },
-    [t],
-  );
-
   const handleLockProfile = useCallback(
     async (profile: BrowserProfile) => {
       try {
@@ -3332,6 +3320,7 @@ export default function Home() {
             updateButton={<RailUpdateButton update={appUpdate} />}
             currentPage={currentPage}
             onNavigate={handleRailNavigate}
+            showCloudflare={cloudflareAvailable}
             onOpenAbout={() => {
               setAboutDialogOpen(true);
             }}
@@ -3345,6 +3334,11 @@ export default function Home() {
             }
           />
           <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+            <StartupNotice
+              report={startupReport.report}
+              onDismiss={startupReport.dismiss}
+              onChanged={startupReport.reload}
+            />
             <ProxyOutageBanner
               rows={proxyOutages}
               onOpen={(profileId) => {
@@ -3488,9 +3482,6 @@ export default function Home() {
                     onCreateProfileInGroup={openCreateProfile}
                     onMoveProfilesHere={handleMoveProfilesHere}
                     onBulkEnableSync={() => void handleBulkEnableSync()}
-                    onDuplicateProfile={(profile) =>
-                      void handleDuplicateProfile(profile)
-                    }
                     onLockProfile={(profile) => void handleLockProfile(profile)}
                     onRunRemote={
                       DONUT_CLOUD

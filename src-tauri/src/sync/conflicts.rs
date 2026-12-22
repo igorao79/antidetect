@@ -48,6 +48,26 @@ pub(super) fn note_download(
   }
 }
 
+/// Tell the app that a profile was changed on two devices: this device's copy
+/// went up, or the other one came down, and where the replaced one is kept.
+pub(super) fn note_profile_conflict(
+  profile: &crate::profile::BrowserProfile,
+  kept: &str,
+  other_copy: super::conflict_copy::KeptAt,
+) {
+  let payload = serde_json::json!({
+    "entity": "profile",
+    "id": profile.id.to_string(),
+    "name": profile.name,
+    "kept": kept,
+    "otherCopy": other_copy.as_str(),
+    "at": crate::proxy_manager::now_secs(),
+  });
+  if let Err(e) = crate::events::emit("sync-conflict", payload) {
+    log::warn!("Event emit failed event=sync-conflict err=\"{e}\"");
+  }
+}
+
 /// `last_sync` for a copy just downloaded: never behind the copy's own edit
 /// time. A clock ahead on the other device would otherwise leave
 /// `updated_at > last_sync`, and the next download would look like it

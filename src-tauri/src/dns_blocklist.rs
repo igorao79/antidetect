@@ -195,10 +195,12 @@ impl CustomDnsConfig {
   }
 
   pub fn load() -> Self {
-    match std::fs::read_to_string(Self::path()) {
-      Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-      Err(_) => Self::default(),
-    }
+    app_dirs::read_json(&Self::path())
+      .unwrap_or_else(|e| {
+        log::warn!("Custom DNS rules read failed err=\"{e}\"");
+        None
+      })
+      .unwrap_or_default()
   }
 
   pub fn save(&self) -> Result<(), String> {
@@ -207,7 +209,7 @@ impl CustomDnsConfig {
       std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| e.to_string())
+    app_dirs::write_owner_only(&path, json.as_bytes()).map_err(|e| e.to_string())
   }
 
   /// Serialize to a plain-text rule list (uBlock-ish): `! source:` comments for
@@ -724,7 +726,7 @@ async fn persist_custom_config(mut config: CustomDnsConfig) -> Result<CustomDnsC
     .iter()
     .filter_map(|d| normalize_domain(d))
     .collect();
-  config.updated_at = Some(crate::proxy_manager::now_secs());
+  config.updated_at = Some(crate::proxy_manager::edit_stamp(config.updated_at));
   config.dedup();
   config
     .save()
@@ -992,6 +994,8 @@ mod tests {
 
   #[test]
   fn test_cache_fresh_returns_false_when_missing() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_cache_dir(tmp.path().to_path_buf());
     assert!(!BlocklistManager::is_cache_fresh(BlocklistLevel::Light));
     assert!(!BlocklistManager::is_cache_fresh(BlocklistLevel::None));
   }

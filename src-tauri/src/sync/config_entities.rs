@@ -9,6 +9,8 @@
 //!
 //! They sync whenever sync is set up: they hold no secrets, they are what
 //! profiles refer to by id, and a team shares them through the owner's space.
+//! What belongs to another Owl server than the one in use is `local_only`
+//! until the app returns to that server (fork).
 
 use super::engine::SyncEngine;
 use super::types::{SyncError, SyncResult};
@@ -75,6 +77,9 @@ pub trait ConfigEntity: Serialize + DeserializeOwned + Clone + Send + Sync + 'st
 struct StoreFile<T> {
   #[serde(default = "Vec::new")]
   items: Vec<T>,
+  /// Ids that do not sync with the server in use.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  local_only: Vec<String>,
 }
 
 /// Every entity of one kind, in one JSON file in the data directory.
@@ -97,31 +102,70 @@ impl<T: ConfigEntity> ConfigStore<T> {
     crate::app_dirs::data_subdir().join(self.file_name)
   }
 
-  fn read(&self) -> Result<Vec<T>, String> {
+  fn read(&self) -> Result<StoreFile<T>, String> {
     let path = self.path();
     match std::fs::read_to_string(&path) {
       Ok(content) => serde_json::from_str::<StoreFile<T>>(&content)
-        .map(|file| file.items)
         .map_err(|e| format!("{} is unreadable: {e}", self.file_name)),
-      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(StoreFile {
+        items: Vec::new(),
+        local_only: Vec::new(),
+      }),
       Err(e) => Err(format!("{} is unreadable: {e}", self.file_name)),
     }
   }
 
-  fn write(&self, items: Vec<T>) -> Result<(), String> {
+  fn write(&self, file: StoreFile<T>) -> Result<(), String> {
     let path = self.path();
     if let Some(parent) = path.parent() {
       std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let json = serde_json::to_string_pretty(&StoreFile { items }).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     crate::app_dirs::write_owner_only(&path, json.as_bytes()).map_err(|e| e.to_string())
   }
 
   pub fn list(&self) -> Vec<T> {
     let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-    self.read().unwrap_or_else(|e| {
+    self.read().map(|file| file.items).unwrap_or_else(|e| {
       log::warn!("Config store read failed err=\"{e}\"");
       Vec::new()
+    })
+  }
+
+  /// Ids of what syncs with the server in use.
+  fn synced_ids(&self) -> Vec<String> {
+    let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(file) = self.read() else {
+      return Vec::new();
+    };
+    file
+      .items
+      .iter()
+      .map(|item| item.id().to_string())
+      .filter(|id| !file.local_only.contains(id))
+      .collect()
+  }
+
+  fn is_local_only(&self, id: &str) -> bool {
+    let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    self
+      .read()
+      .is_ok_and(|file| file.local_only.iter().any(|local| local == id))
+  }
+
+  /// Keep `ids` out of the sync, or let them back in.
+  fn set_local_only(&self, ids: &[String], local: bool) -> Result<(), String> {
+    let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    let file = self.read()?;
+    let others = file.local_only.into_iter().filter(|id| !ids.contains(id));
+    let local_only = if local {
+      others.chain(ids.iter().cloned()).collect()
+    } else {
+      others.collect()
+    };
+    self.write(StoreFile {
+      items: file.items,
+      local_only,
     })
   }
 
@@ -136,9 +180,9 @@ impl<T: ConfigEntity> ConfigStore<T> {
     change: impl FnOnce(&mut Vec<T>) -> Result<R, String>,
   ) -> Result<R, String> {
     let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-    let mut items = self.read()?;
-    let result = change(&mut items)?;
-    self.write(items)?;
+    let mut file = self.read()?;
+    let result = change(&mut file.items)?;
+    self.write(file)?;
     Ok(result)
   }
 
@@ -173,7 +217,7 @@ fn notify(kind: ConfigKind) {
 /// After a local create or edit: tell the UI, and queue the upload.
 pub fn changed_locally<T: ConfigEntity>(id: &str) {
   notify(T::KIND);
-  if !crate::sync::is_sync_configured() {
+  if !crate::sync::is_sync_configured() || T::store().is_local_only(id) {
     return;
   }
   if let Some(scheduler) = crate::sync::get_global_scheduler() {
@@ -184,12 +228,15 @@ pub fn changed_locally<T: ConfigEntity>(id: &str) {
   }
 }
 
-/// After a local delete: tell the UI, and queue the remote delete.
-pub fn deleted_locally<T: ConfigEntity>(id: &str) {
+/// After a local delete: tell the UI, and queue the remote delete. It is
+/// written down first, so quitting the app or losing the server does not bring
+/// the entity back. `edited_at` is the deleted copy's last edit.
+pub fn deleted_locally<T: ConfigEntity>(id: &str, edited_at: u64) {
   notify(T::KIND);
-  if !crate::sync::is_sync_configured() {
+  if !crate::sync::is_sync_configured() || T::store().is_local_only(id) {
     return;
   }
+  super::owed_deletes::record(T::KIND.folder(), id, Some(edited_at));
   if let Some(scheduler) = crate::sync::get_global_scheduler() {
     let id = id.to_string();
     tauri::async_runtime::spawn(async move {
@@ -198,13 +245,14 @@ pub fn deleted_locally<T: ConfigEntity>(id: &str) {
   }
 }
 
-/// Every local entity id of every kind, for the upload pass at sync start.
+/// Every local entity id of every kind that syncs with the server in use, for
+/// the upload pass at sync start.
 pub fn all_local_ids() -> Vec<(ConfigKind, String)> {
   fn ids<T: ConfigEntity>() -> Vec<(ConfigKind, String)> {
     T::store()
-      .list()
-      .iter()
-      .map(|item| (T::KIND, item.id().to_string()))
+      .synced_ids()
+      .into_iter()
+      .map(|id| (T::KIND, id))
       .collect()
   }
   let mut all = ids::<crate::profile_statuses::ProfileStatus>();
@@ -212,9 +260,46 @@ pub fn all_local_ids() -> Vec<(ConfigKind, String)> {
   all
 }
 
+/// The server in use is being left: what syncs with it stays on this computer
+/// only, until `rejoin`. Returns the ids.
+pub fn part(kind: ConfigKind) -> Vec<String> {
+  fn part_store<T: ConfigEntity>() -> Vec<String> {
+    let ids = T::store().synced_ids();
+    match T::store().set_local_only(&ids, true) {
+      Ok(()) => ids,
+      Err(e) => {
+        log::warn!("Could not park {} err=\"{e}\"", T::KIND.folder());
+        Vec::new()
+      }
+    }
+  }
+  match kind {
+    ConfigKind::Status => part_store::<crate::profile_statuses::ProfileStatus>(),
+    ConfigKind::Template => part_store::<crate::profile_templates::ProfileTemplate>(),
+  }
+}
+
+/// The app is back at the server `ids` belong to.
+pub fn rejoin(kind: ConfigKind, ids: &[String]) {
+  let result = match kind {
+    ConfigKind::Status => {
+      crate::profile_statuses::ProfileStatus::store().set_local_only(ids, false)
+    }
+    ConfigKind::Template => {
+      crate::profile_templates::ProfileTemplate::store().set_local_only(ids, false)
+    }
+  };
+  if let Err(e) = result {
+    log::warn!("Could not unpark {} err=\"{e}\"", kind.folder());
+  }
+}
+
 /// Apply a deletion another device made.
 pub fn apply_remote_delete(kind: ConfigKind, id: &str) {
   fn remove<T: ConfigEntity>(id: &str) {
+    if T::store().is_local_only(id) {
+      return;
+    }
     match T::store().remove(id) {
       Ok(true) => {
         log::info!(
@@ -263,10 +348,14 @@ pub async fn fetch_missing(engine: &SyncEngine) -> SyncResult<()> {
 impl SyncEngine {
   pub async fn sync_config<T: ConfigEntity>(&self, id: &str) -> SyncResult<()> {
     let kind = T::KIND;
+    if T::store().is_local_only(id) {
+      return Ok(());
+    }
     let local = T::store().get(id);
     let local_updated_at = local.as_ref().map_or(0, T::updated_at);
     if self
-      .tombstone_blocks(kind.folder(), id, local_updated_at)
+      // These kinds keep no time of their last sync: the edit time decides.
+      .tombstone_blocks(kind.folder(), id, local_updated_at, Some(0))
       .await?
     {
       // Deleted elsewhere after the last edit here. Uploading it again would
@@ -362,7 +451,12 @@ impl SyncEngine {
       else {
         continue;
       };
-      if local.contains(id) || self.tombstone_blocks(folder, id, 0).await.unwrap_or(true) {
+      if local.contains(id)
+        || self
+          .tombstone_blocks(folder, id, 0, None)
+          .await
+          .unwrap_or(true)
+      {
         continue;
       }
       if let Err(e) = self.download_config::<T>(id).await {
@@ -373,5 +467,32 @@ impl SyncEngine {
       }
     }
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn what_belongs_to_another_server_stays_out_of_the_sync_until_the_return() {
+    let dir = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    let of_a = crate::profile_statuses::create("Warming up", "#112233").unwrap();
+    assert_eq!(part(ConfigKind::Status), vec![of_a.id.clone()]);
+
+    let of_b = crate::profile_statuses::create("Banned", "#445566").unwrap();
+    assert_eq!(
+      all_local_ids(),
+      vec![(ConfigKind::Status, of_b.id.clone())],
+      "only what was made since belongs to the new server"
+    );
+    assert_eq!(crate::profile_statuses::list().len(), 2, "both still show");
+
+    apply_remote_delete(ConfigKind::Status, &of_a.id);
+    assert!(crate::profile_statuses::exists(&of_a.id));
+
+    rejoin(ConfigKind::Status, std::slice::from_ref(&of_a.id));
+    assert_eq!(all_local_ids().len(), 2);
   }
 }

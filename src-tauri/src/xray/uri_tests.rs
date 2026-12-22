@@ -113,8 +113,8 @@ fn real_world_links_parse_and_round_trip() {
       "vless://{ID}@104.16.1.1:443?encryption=none&security=tls&sni=cdn.example.com\
 &alpn=http%2F1.1&fp=chrome&type=ws&host=cdn.example.com&path=%2Fray%3Fed%3D2048#WS%20node"
     ),
-    // VLESS with no security at all, the "just isolation" case.
-    format!("vless://{ID}@node.example.com:8080?encryption=none&security=none&type=tcp#Plain"),
+    // VLESS with no security at all, to a server on the local network.
+    format!("vless://{ID}@192.168.1.20:8080?encryption=none&security=none&type=tcp#Plain"),
     // VLESS over gRPC and over XHTTP with REALITY.
     format!(
       "vless://{ID}@grpc.example.com:443?encryption=none&security=reality&type=grpc\
@@ -356,6 +356,14 @@ fn unsupported_setups_report_which_part_is_unsupported() {
     (good.replace("fp=chrome", "fp=unsafe"), "fingerprint"),
     (good.replace("&sni=a.com", ""), "sni"),
     (good.replace(&format!("&pbk={KEY}"), ""), "publicKey"),
+    (
+      format!("vless://{ID}@node.example.com:8080?type=ws&path=%2F"),
+      "unencrypted",
+    ),
+    (
+      "trojan://pw@203.0.113.7:80?security=none".to_string(),
+      "unencrypted",
+    ),
     (good.replace("vless://", "ss://"), "scheme"),
     (good.replace("vless://", "https://"), "scheme"),
     (format!("{good}&madeUpKey=1"), "parameter"),
@@ -393,6 +401,34 @@ fn unsupported_setups_report_which_part_is_unsupported() {
   for (link, expected) in cases {
     assert_eq!(reason(&link), expected, "{link}");
   }
+}
+
+#[test]
+fn an_unencrypted_link_is_taken_only_to_a_server_on_the_local_network() {
+  for local in [
+    "10.0.0.8",
+    "127.0.0.1",
+    "169.254.10.1",
+    "[fd00::8]",
+    "nas",
+    "nas.lan",
+    "proxy.home.arpa",
+  ] {
+    let link = format!("vless://{ID}@{local}:8080?security=none&type=tcp");
+    assert!(parse_share_link(&link).is_ok(), "{link}");
+  }
+  for public in [
+    "203.0.113.7",
+    "[2001:db8::8]",
+    "a.example.com",
+    "notlan.com",
+  ] {
+    let link = format!("vless://{ID}@{public}:8080?security=none&type=tcp");
+    assert_eq!(reason(&link), "unencrypted", "{link}");
+  }
+  // VMess encrypts by itself.
+  let vmess = format!("vmess://{ID}@a.example.com:8080?encryption=auto&type=tcp");
+  assert!(parse_share_link(&vmess).is_ok());
 }
 
 #[test]

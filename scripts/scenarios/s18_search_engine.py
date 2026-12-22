@@ -1,7 +1,8 @@
 """Address-bar search: a Camoufox profile searches with Google, not the loopback address.
 
 The build's own policy offers only an engine that sends searches to
-127.0.0.1; Owl rewrites the policy before every launch.
+127.0.0.1; Owl rewrites the policy before every launch. Start the dev app with
+MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1: the engines are read from the browser itself.
 """
 from scn import *
 wait_api()

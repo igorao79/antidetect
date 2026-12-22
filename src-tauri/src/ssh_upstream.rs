@@ -5,13 +5,8 @@
 //! does. SSH forwards TCP only, so UDP is refused by the callers and the
 //! browser falls back to proxied TCP.
 
-use http_body_util::{BodyExt, Full};
-use hyper::body::{Body, Bytes, Incoming};
-use hyper::{Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
 use russh::client::{self, KeyboardInteractiveAuthResponse};
 use std::collections::HashMap;
-use std::convert::Infallible;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -23,7 +18,6 @@ const DEFAULT_PORT: u16 = 22;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const CHANNEL_OPEN_TIMEOUT: Duration = Duration::from_secs(20);
-const HTTP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 /// How long a failed handshake answers for the connections queued behind it,
 /// so a dead server costs one timeout and not one per pending request.
@@ -160,7 +154,10 @@ async fn session(upstream: &Url) -> Result<Session, String> {
       Ok(session)
     }
     Err(reason) => {
-      log::warn!("{reason}");
+      log::warn!(
+        "SSH upstream session failed err=\"{}\"",
+        crate::log_redaction::text(&reason)
+      );
       sessions.insert(
         upstream.as_str().to_string(),
         Slot::Failed {
@@ -188,83 +185,6 @@ pub async fn connect(
   .map_err(|_| format!("SSH proxy timed out connecting to {host}:{port}"))?
   .map_err(|e| format!("SSH proxy could not connect to {host}:{port}: {e}"))?;
   Ok(channel.into_stream())
-}
-
-fn bad_gateway(reason: impl Into<String>) -> Response<Full<Bytes>> {
-  let mut response = Response::new(Full::new(Bytes::from(reason.into())));
-  *response.status_mut() = StatusCode::BAD_GATEWAY;
-  response
-}
-
-async fn exchange(
-  req: Request<Incoming>,
-  upstream: &Url,
-  host: &str,
-) -> Result<Response<Full<Bytes>>, String> {
-  let port = req.uri().port_u16().unwrap_or(80);
-  let stream = connect(upstream, host, port).await?;
-  let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-    .await
-    .map_err(|e| format!("HTTP handshake over SSH failed: {e}"))?;
-  tokio::spawn(connection);
-
-  // The browser sent a proxy request (absolute URI); the origin gets the path.
-  let (mut parts, body) = req.into_parts();
-  let authority = parts.uri.authority().map(|a| a.as_str().to_string());
-  let path = parts
-    .uri
-    .path_and_query()
-    .map(|pq| pq.as_str())
-    .unwrap_or("/");
-  parts.uri = path
-    .parse()
-    .map_err(|e| format!("Invalid request path: {e}"))?;
-  parts.headers.remove("proxy-connection");
-  parts.headers.remove("proxy-authorization");
-  if !parts.headers.contains_key(hyper::header::HOST) {
-    if let Some(value) = authority.and_then(|a| a.parse().ok()) {
-      parts.headers.insert(hyper::header::HOST, value);
-    }
-  }
-
-  let response = sender
-    .send_request(Request::from_parts(parts, body))
-    .await
-    .map_err(|e| format!("HTTP request over SSH failed: {e}"))?;
-  let (mut parts, body) = response.into_parts();
-  let body = body
-    .collect()
-    .await
-    .map_err(|e| format!("HTTP response over SSH was cut short: {e}"))?
-    .to_bytes();
-  // The body is handed on whole, so it is no longer chunked.
-  parts.headers.remove(hyper::header::TRANSFER_ENCODING);
-  Ok(Response::from_parts(parts, Full::new(body)))
-}
-
-/// Serve one plain-HTTP proxy request through the SSH session. HTTPS never
-/// comes here: it arrives as CONNECT and is tunnelled by [`connect`].
-pub async fn handle_http(
-  req: Request<Incoming>,
-  upstream: &Url,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-  let Some(host) = req.uri().host().map(str::to_string) else {
-    return Ok(bad_gateway("Request has no host"));
-  };
-  let sent = req.body().size_hint().lower();
-
-  let response =
-    match tokio::time::timeout(HTTP_EXCHANGE_TIMEOUT, exchange(req, upstream, &host)).await {
-      Ok(Ok(response)) => response,
-      Ok(Err(reason)) => return Ok(bad_gateway(reason)),
-      Err(_) => return Ok(bad_gateway("SSH proxy timed out")),
-    };
-
-  if let Some(tracker) = crate::traffic_stats::get_traffic_tracker() {
-    let received = response.body().size_hint().lower();
-    tracker.record_request(&host, sent, received);
-  }
-  Ok(response)
 }
 
 #[cfg(test)]

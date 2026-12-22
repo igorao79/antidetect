@@ -123,7 +123,7 @@ pub async fn keep_quick_profile(
     .rename_profile(&app_handle, &profile_id, &name)
     .map_err(|e| crate::coded_failure("INTERNAL_ERROR", e))?;
   profile.temporary = false;
-  profile.updated_at = Some(crate::proxy_manager::now_secs());
+  profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
   manager
     .save_profile(&profile)
     .map_err(|e| crate::wrap_backend_error(e, "Failed to save profile"))?;

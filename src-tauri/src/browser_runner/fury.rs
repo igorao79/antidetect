@@ -1,7 +1,7 @@
 //! Fury (anti-detect Chromium) launch, open-URL and stop paths of
 //! `BrowserRunner` (fork).
 
-use super::engine_common::{exit_ip, force_kill, process_is_gone, require_location_database};
+use super::engine_common::{force_kill, located_exit, process_is_gone, require_location_database};
 use super::{emit_launch_stage, BrowserRunner};
 use crate::fury::config::{self, ExitPlace};
 use crate::fury::process::{self, LaunchRequest};
@@ -14,34 +14,25 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// How long a browser gets to exit after `Browser.close` before it is killed.
 const GRACEFUL_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// Where this launch comes out: the address measured through the local proxy,
-/// placed with the location database. Unknown fields leave the timezone to
-/// this computer's and the language to the profile's choice.
-async fn exit_place(profile: &BrowserProfile, local_proxy_url: &str) -> ExitPlace {
-  let Some(ip) = exit_ip(profile, local_proxy_url).await else {
-    log::warn!(
-      "Fury exit not measured profile={}; timezone stays this computer's",
-      profile.id
-    );
-    return ExitPlace::default();
+/// Where this launch comes out, for the core's config. Empty only for a direct
+/// connection that could not be located, which is where this computer is.
+async fn exit_place(
+  profile: &BrowserProfile,
+  local_proxy_url: &str,
+) -> Result<ExitPlace, BoxError> {
+  let Some(exit) = located_exit(profile, local_proxy_url).await? else {
+    return Ok(ExitPlace::default());
   };
-  match crate::geolocation::get_geolocation(&ip) {
-    Ok(geo) => {
-      crate::proxy_reconnect::note_launch_exit(
-        Some(local_proxy_url),
-        crate::proxy_reconnect::LaunchExit::Follows(crate::proxy_reconnect::ExitPlace::of(&geo)),
-      );
-      ExitPlace {
-        timezone: Some(geo.timezone.clone()),
-        locale: Some(geo.locale.as_string()),
-        coordinates: Some((geo.latitude, geo.longitude)),
-      }
-    }
-    Err(e) => {
-      log::warn!("Fury exit not placed profile={} err=\"{e}\"", profile.id);
-      ExitPlace::default()
-    }
-  }
+  crate::proxy_reconnect::note_launch_exit(
+    Some(local_proxy_url),
+    crate::proxy_reconnect::LaunchExit::Follows(crate::proxy_reconnect::ExitPlace::of(&exit.place)),
+  );
+  Ok(ExitPlace {
+    timezone: Some(exit.place.timezone.clone()),
+    locale: Some(exit.place.locale.as_string()),
+    coordinates: Some((exit.place.latitude, exit.place.longitude)),
+    ip: Some(exit.ip),
+  })
 }
 
 /// The executable a launch runs: on macOS a per-profile clone of `Fury.app`
@@ -106,6 +97,9 @@ impl BrowserRunner {
 
     require_location_database(&app_handle).await?;
 
+    if super::launch_cancelled(&profile.id.to_string()) {
+      return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+    }
     emit_launch_stage(profile, "network", None);
     // SOCKS5 sends name lookups through the proxy too; QUIC, which it cannot
     // carry, is switched off in the core.
@@ -118,7 +112,7 @@ impl BrowserRunner {
     );
     // Measured for a direct connection too: a system-wide VPN moves the
     // address sites see without the profile knowing.
-    let place = exit_place(profile, &proxy_url).await;
+    let place = exit_place(profile, &proxy_url).await?;
     let launch = config::launch_config(&fury_config, &place, &version)
       .map_err(|e| -> BoxError { e.into() })?;
 
@@ -133,6 +127,7 @@ impl BrowserRunner {
     let profile_data_path =
       crate::ephemeral_dirs::get_effective_profile_path(&updated_profile, &profiles_dir);
     std::fs::create_dir_all(&profile_data_path)?;
+    crate::engine_version::check_profile_files("fury", &version.full, &profile_data_path)?;
     if let Some(bookmarks) = crate::group_bookmarks::bookmarks_for(profile) {
       if let Err(e) = crate::group_bookmarks::apply_managed_folder(&profile_data_path, &bookmarks) {
         log::warn!("Fury bookmarks not applied profile={} err={e}", profile.id);
@@ -140,6 +135,9 @@ impl BrowserRunner {
     }
     let profile_path = profile_data_path.to_string_lossy().to_string();
 
+    if super::launch_cancelled(&profile.id.to_string()) {
+      return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+    }
     emit_launch_stage(profile, "extensions", None);
     let mut extension_paths = Vec::new();
     if updated_profile.extension_group_id.is_some() {
@@ -161,6 +159,9 @@ impl BrowserRunner {
       }
     };
 
+    if super::launch_cancelled(&profile.id.to_string()) {
+      return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+    }
     emit_launch_stage(profile, "starting", None);
     let process = process::launch(LaunchRequest {
       executable: &executable,
@@ -184,7 +185,7 @@ impl BrowserRunner {
       return Err(error);
     }
 
-    self.record_launch(&mut updated_profile, process.pid)?;
+    self.record_launch(profile, &mut updated_profile, process.pid)?;
     Ok(updated_profile)
   }
 
@@ -195,7 +196,7 @@ impl BrowserRunner {
   ) -> Result<(), BoxError> {
     let profiles_dir = self.profile_manager.get_profiles_dir();
     let profile_path = crate::ephemeral_dirs::get_effective_profile_path(profile, &profiles_dir);
-    let running = process::find_by_profile(&profile_path.to_string_lossy())
+    let running = process::find_running(&profile_path.to_string_lossy(), profile.process_id)
       .ok_or_else(|| -> BoxError { crate::backend_error("PROFILE_NOT_RUNNING").into() })?;
     let port = running
       .cdp_port
@@ -221,7 +222,7 @@ impl BrowserRunner {
       log::warn!("Proxy worker not stopped profile={profile_id} err=\"{e}\"");
     }
 
-    if let Some(running) = process::find_by_profile(&profile_path) {
+    if let Some(running) = process::find_running(&profile_path, profile.process_id) {
       // Ask first: a browser that exits on its own has written its cookies.
       let mut exited = false;
       if let Some(port) = running.cdp_port {

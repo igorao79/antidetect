@@ -73,11 +73,70 @@ fn with_query(url: &str, pairs: &[(&str, &str)]) -> SyncResult<String> {
   Ok(url.into())
 }
 
+/// How long an idle connection is kept. Below the five seconds after which a
+/// Node server closes one: a request sent into that moment fails.
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// One stretch of syncing with one server. Leaving the server ends it: what
+/// still runs for it gets `Cancelled` at its next word to the server, so no
+/// late download lands beside what the next server brings.
+struct Run {
+  over: tokio::sync::watch::Sender<bool>,
+}
+
+impl Run {
+  fn new() -> std::sync::Arc<Self> {
+    std::sync::Arc::new(Self {
+      over: tokio::sync::watch::Sender::new(false),
+    })
+  }
+}
+
+static RUN: std::sync::LazyLock<std::sync::Mutex<std::sync::Arc<Run>>> =
+  std::sync::LazyLock::new(|| std::sync::Mutex::new(Run::new()));
+
+/// Ends the current run and waits until nothing works for it any more, for at
+/// most `limit`. `false` when something still did.
+pub(super) async fn end_run(limit: Duration) -> bool {
+  let ended = {
+    let mut current = RUN
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::mem::replace(&mut *current, Run::new())
+  };
+  ended.over.send_replace(true);
+  let started = std::time::Instant::now();
+  while std::sync::Arc::strong_count(&ended) > 1 {
+    if started.elapsed() > limit {
+      return false;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+  }
+  true
+}
+
+/// The current run, taken before the settings a client is built from are read:
+/// settings of a server being left then come with the run that ends with it.
+#[derive(Clone)]
+pub(super) struct RunHandle(std::sync::Arc<Run>);
+
+impl RunHandle {
+  pub(super) fn current() -> Self {
+    Self(
+      RUN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone(),
+    )
+  }
+}
+
 #[derive(Clone)]
 pub struct SyncClient {
   client: Client,
   base_url: String,
   token: String,
+  run: Option<RunHandle>,
 }
 
 impl SyncClient {
@@ -86,6 +145,7 @@ impl SyncClient {
       client: Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .build()
         // A builder failure here means the TLS backend did not start. The
         // default client cannot transfer either, so fall back and let the first
@@ -94,6 +154,37 @@ impl SyncClient {
         .unwrap_or_default(),
       base_url: base_url.trim_end_matches('/').to_string(),
       token,
+      run: None,
+    }
+  }
+
+  /// This client, answering only while `run` lasts.
+  pub(super) fn during(self, run: RunHandle) -> Self {
+    Self {
+      run: Some(run),
+      ..self
+    }
+  }
+
+  /// This client for a caller that outlives the run: a lease is given back to
+  /// the server it was taken from.
+  pub(super) fn beyond_runs(self) -> Self {
+    Self { run: None, ..self }
+  }
+
+  /// `work`, or `Cancelled` as soon as the run this client belongs to is over.
+  async fn while_running<T>(
+    &self,
+    work: impl std::future::Future<Output = SyncResult<T>>,
+  ) -> SyncResult<T> {
+    let Some(RunHandle(run)) = &self.run else {
+      return work.await;
+    };
+    let mut over = run.over.subscribe();
+    tokio::select! {
+      biased;
+      _ = over.wait_for(|over| *over) => Err(SyncError::Cancelled),
+      done = work => done,
     }
   }
 
@@ -102,27 +193,14 @@ impl SyncClient {
   }
 
   pub async fn stat(&self, key: &str) -> SyncResult<StatResponse> {
-    let response = self
-      .client
-      .post(self.url("stat"))
-      .header("Authorization", format!("Bearer {}", self.token))
-      .json(&StatRequest {
-        key: key.to_string(),
-      })
-      .send()
+    self
+      .post_json(
+        "stat",
+        &StatRequest {
+          key: key.to_string(),
+        },
+      )
       .await
-      .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-
-    if response.status().is_client_error() {
-      let status = response.status();
-      let body = response.text().await.unwrap_or_default();
-      return Err(SyncError::AuthError(format!("({status}) {body}")));
-    }
-
-    response
-      .json()
-      .await
-      .map_err(|e| SyncError::SerializationError(e.to_string()))
   }
 
   pub async fn presign_upload(
@@ -145,81 +223,42 @@ impl SyncClient {
     content_type: Option<&str>,
     metadata: Option<std::collections::HashMap<String, String>>,
   ) -> SyncResult<PresignUploadResponse> {
-    let response = self
-      .client
-      .post(self.url("presign-upload"))
-      .header("Authorization", format!("Bearer {}", self.token))
-      .json(&PresignUploadRequest {
-        key: key.to_string(),
-        content_type: content_type.map(|s| s.to_string()),
-        expires_in: Some(3600),
-        metadata,
-      })
-      .send()
+    self
+      .post_json(
+        "presign-upload",
+        &PresignUploadRequest {
+          key: key.to_string(),
+          content_type: content_type.map(|s| s.to_string()),
+          expires_in: Some(3600),
+          metadata,
+        },
+      )
       .await
-      .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-
-    if response.status().is_client_error() {
-      let status = response.status();
-      let body = response.text().await.unwrap_or_default();
-      return Err(SyncError::AuthError(format!("({status}) {body}")));
-    }
-
-    response
-      .json()
-      .await
-      .map_err(|e| SyncError::SerializationError(e.to_string()))
   }
 
   pub async fn presign_download(&self, key: &str) -> SyncResult<PresignDownloadResponse> {
-    let response = self
-      .client
-      .post(self.url("presign-download"))
-      .header("Authorization", format!("Bearer {}", self.token))
-      .json(&PresignDownloadRequest {
-        key: key.to_string(),
-        expires_in: Some(3600),
-      })
-      .send()
+    self
+      .post_json(
+        "presign-download",
+        &PresignDownloadRequest {
+          key: key.to_string(),
+          expires_in: Some(3600),
+        },
+      )
       .await
-      .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-
-    if response.status().is_client_error() {
-      let status = response.status();
-      let body = response.text().await.unwrap_or_default();
-      return Err(SyncError::AuthError(format!("({status}) {body}")));
-    }
-
-    response
-      .json()
-      .await
-      .map_err(|e| SyncError::SerializationError(e.to_string()))
   }
 
   pub async fn delete(&self, key: &str, tombstone_key: Option<&str>) -> SyncResult<DeleteResponse> {
-    let response = self
-      .client
-      .post(self.url("delete"))
-      .header("Authorization", format!("Bearer {}", self.token))
-      .json(&DeleteRequest {
-        key: key.to_string(),
-        tombstone_key: tombstone_key.map(|s| s.to_string()),
-        deleted_at: Some(chrono::Utc::now().to_rfc3339()),
-      })
-      .send()
+    self
+      .post_json(
+        "delete",
+        &DeleteRequest {
+          key: key.to_string(),
+          tombstone_key: tombstone_key.map(|s| s.to_string()),
+          deleted_at: Some(chrono::Utc::now().to_rfc3339()),
+        },
+      )
       .await
-      .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-
-    if response.status().is_client_error() {
-      let status = response.status();
-      let body = response.text().await.unwrap_or_default();
-      return Err(SyncError::AuthError(format!("({status}) {body}")));
-    }
-
-    response
-      .json()
-      .await
-      .map_err(|e| SyncError::SerializationError(e.to_string()))
   }
 
   pub async fn list(&self, prefix: &str) -> SyncResult<ListResponse> {
@@ -231,29 +270,16 @@ impl SyncClient {
     prefix: &str,
     continuation_token: Option<String>,
   ) -> SyncResult<ListResponse> {
-    let response = self
-      .client
-      .post(self.url("list"))
-      .header("Authorization", format!("Bearer {}", self.token))
-      .json(&ListRequest {
-        prefix: prefix.to_string(),
-        max_keys: Some(1000),
-        continuation_token,
-      })
-      .send()
+    self
+      .post_json(
+        "list",
+        &ListRequest {
+          prefix: prefix.to_string(),
+          max_keys: Some(1000),
+          continuation_token,
+        },
+      )
       .await
-      .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-
-    if response.status().is_client_error() {
-      let status = response.status();
-      let body = response.text().await.unwrap_or_default();
-      return Err(SyncError::AuthError(format!("({status}) {body}")));
-    }
-
-    response
-      .json()
-      .await
-      .map_err(|e| SyncError::SerializationError(e.to_string()))
   }
 
   /// List all objects under a prefix, paginating through all results
@@ -312,23 +338,27 @@ impl SyncClient {
       ),
       None => None,
     };
-    match transfer {
-      Some(transfer) if data.len() as u64 > transfer.part_size => {
-        self
-          .upload_in_parts(transfer, data, content_type, metadata)
-          .await
-      }
-      Some(transfer) => {
-        self
-          .put_once(&transfer.url, data, content_type, metadata)
-          .await
-      }
-      None => {
-        self
-          .put_once(presigned_url, data, content_type, metadata)
-          .await
-      }
-    }
+    self
+      .while_running(async {
+        match transfer {
+          Some(transfer) if data.len() as u64 > transfer.part_size => {
+            self
+              .upload_in_parts(transfer, data, content_type, metadata)
+              .await
+          }
+          Some(transfer) => {
+            self
+              .put_once(&transfer.url, data, content_type, metadata)
+              .await
+          }
+          None => {
+            self
+              .put_once(presigned_url, data, content_type, metadata)
+              .await
+          }
+        }
+      })
+      .await
   }
 
   fn with_upload_headers(
@@ -544,22 +574,24 @@ impl SyncClient {
       ),
       false => None,
     };
-    let response = self
-      .send_patiently(presigned_url, || self.client.get(presigned_url))
-      .await?;
-
-    if !response.status().is_success() {
-      return Err(SyncError::NetworkError(format!(
-        "Download failed with status: {}",
-        response.status()
-      )));
-    }
-
-    response
-      .bytes()
+    self
+      .while_running(async {
+        let response = self
+          .send_patiently(presigned_url, || self.client.get(presigned_url))
+          .await?;
+        if !response.status().is_success() {
+          return Err(SyncError::NetworkError(format!(
+            "Download failed with status: {}",
+            response.status()
+          )));
+        }
+        response
+          .bytes()
+          .await
+          .map(|b| b.to_vec())
+          .map_err(|e| SyncError::NetworkError(e.to_string()))
+      })
       .await
-      .map(|b| b.to_vec())
-      .map_err(|e| SyncError::NetworkError(e.to_string()))
   }
 
   pub async fn presign_upload_batch(
@@ -581,25 +613,8 @@ impl SyncClient {
         expires_in: Some(3600),
       };
 
-      let response = self
-        .client
-        .post(self.url("presign-upload-batch"))
-        .header("Authorization", format!("Bearer {}", self.token))
-        .json(&request)
-        .send()
-        .await
-        .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-
-      if response.status().is_client_error() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(SyncError::AuthError(format!("({status}) {body}")));
-      }
-
-      let batch_response: PresignUploadBatchResponse = response
-        .json()
-        .await
-        .map_err(|e| SyncError::SerializationError(e.to_string()))?;
+      let batch_response: PresignUploadBatchResponse =
+        self.post_json("presign-upload-batch", &request).await?;
 
       all_items.extend(batch_response.items);
     }
@@ -620,25 +635,8 @@ impl SyncClient {
         expires_in: Some(3600),
       };
 
-      let response = self
-        .client
-        .post(self.url("presign-download-batch"))
-        .header("Authorization", format!("Bearer {}", self.token))
-        .json(&request)
-        .send()
-        .await
-        .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-
-      if response.status().is_client_error() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(SyncError::AuthError(format!("({status}) {body}")));
-      }
-
-      let batch_response: PresignDownloadBatchResponse = response
-        .json()
-        .await
-        .map_err(|e| SyncError::SerializationError(e.to_string()))?;
+      let batch_response: PresignDownloadBatchResponse =
+        self.post_json("presign-download-batch", &request).await?;
 
       all_items.extend(batch_response.items);
     }
@@ -651,53 +649,60 @@ impl SyncClient {
     prefix: &str,
     tombstone_key: Option<&str>,
   ) -> SyncResult<DeletePrefixResponse> {
-    let response = self
-      .client
-      .post(self.url("delete-prefix"))
-      .header("Authorization", format!("Bearer {}", self.token))
-      .json(&DeletePrefixRequest {
-        prefix: prefix.to_string(),
-        tombstone_key: tombstone_key.map(|s| s.to_string()),
-        deleted_at: Some(chrono::Utc::now().to_rfc3339()),
-      })
-      .send()
+    self
+      .post_json(
+        "delete-prefix",
+        &DeletePrefixRequest {
+          prefix: prefix.to_string(),
+          tombstone_key: tombstone_key.map(|s| s.to_string()),
+          deleted_at: Some(chrono::Utc::now().to_rfc3339()),
+        },
+      )
       .await
-      .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-
-    if response.status().is_client_error() {
-      let status = response.status();
-      let body = response.text().await.unwrap_or_default();
-      return Err(SyncError::AuthError(format!("({status}) {body}")));
-    }
-
-    response
-      .json()
-      .await
-      .map_err(|e| SyncError::SerializationError(e.to_string()))
   }
 
+  /// One request to the server's object routes. All of them may be repeated:
+  /// a connection that broke before the answer is tried once more.
   async fn post_json<B: serde::Serialize, T: serde::de::DeserializeOwned>(
     &self,
     path: &str,
     body: &B,
   ) -> SyncResult<T> {
-    let response = self
-      .client
-      .post(self.url(path))
-      .header("Authorization", format!("Bearer {}", self.token))
-      .json(body)
-      .send()
+    self
+      .while_running(async {
+        let request = || {
+          self
+            .client
+            .post(self.url(path))
+            .header("Authorization", format!("Bearer {}", self.token))
+            .json(body)
+            .send()
+        };
+        let response = match request().await {
+          Err(e) if !e.is_connect() && !e.is_timeout() => request().await,
+          answer => answer,
+        }
+        .map_err(|e| SyncError::NetworkError(e.to_string()))?;
+
+        let status = response.status();
+        if status.is_success() {
+          return response
+            .json()
+            .await
+            .map_err(|e| SyncError::SerializationError(e.to_string()));
+        }
+        let body = response.text().await.unwrap_or_default();
+        if status.is_client_error() {
+          return Err(SyncError::AuthError(format!("({status}) {body}")));
+        }
+        // A web server in front answers with a page of its own.
+        let said = if body.starts_with('{') { &body } else { "" };
+        Err(SyncError::NetworkError(format!(
+          "Server answered with status: {} {said}",
+          status.as_u16()
+        )))
+      })
       .await
-      .map_err(|e| SyncError::NetworkError(e.to_string()))?;
-    let status = response.status();
-    if status.is_client_error() || status.is_server_error() {
-      let body = response.text().await.unwrap_or_default();
-      return Err(SyncError::AuthError(format!("({status}) {body}")));
-    }
-    response
-      .json()
-      .await
-      .map_err(|e| SyncError::SerializationError(e.to_string()))
   }
 
   /// A call to the server's profile lease routes (`/v1/locks/<route>`): the

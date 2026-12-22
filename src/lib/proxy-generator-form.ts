@@ -62,6 +62,19 @@ export const DEFAULT_FORM: GeneratorFormState = {
   protocol: "socks5",
 };
 
+/**
+ * The kind of proxy that suits the profiles it is made for. Camoufox sends its
+ * traffic over HTTP to the local worker, so an HTTP proxy saves the SOCKS
+ * handshake of every connection; Chromium engines carry UDP too, which only
+ * SOCKS5 takes. Profiles of both kinds, or none, get SOCKS5.
+ */
+export function protocolFor(browsers: readonly string[]): GeneratorProtocol {
+  return browsers.length > 0 &&
+    browsers.every((browser) => browser === "camoufox")
+    ? "http"
+    : "socks5";
+}
+
 /** The lifetime in minutes, `null` for none, `NaN` for an unreadable one. */
 export function ttlMinutesOf(ttl: TtlChoice): number | null {
   if (ttl.kind === "forever") return null;

@@ -104,6 +104,17 @@ fn windows_native_arch() -> Option<&'static str> {
   }
 }
 
+/// The version list of an engine Owl pins: the pinned one, or nothing on a
+/// machine it has no build for. `None` for an engine a server lists.
+fn pinned_versions(browser: &str) -> Option<Vec<String>> {
+  crate::engine_version::is_pinned(browser).then(|| {
+    crate::engine_version::pinned_version(browser)
+      .map(str::to_string)
+      .into_iter()
+      .collect()
+  })
+}
+
 impl BrowserVersionManager {
   fn new() -> Self {
     Self {
@@ -161,6 +172,9 @@ impl BrowserVersionManager {
 
   /// Get cached browser versions immediately (returns None if no cache exists)
   pub fn get_cached_browser_versions(&self, browser: &str) -> Option<Vec<String>> {
+    if let Some(versions) = pinned_versions(browser) {
+      return Some(versions);
+    }
     self
       .api_client
       .load_cached_versions(browser)
@@ -172,6 +186,17 @@ impl BrowserVersionManager {
     &self,
     browser: &str,
   ) -> Option<Vec<BrowserVersionInfo>> {
+    if let Some(versions) = pinned_versions(browser) {
+      return Some(
+        versions
+          .into_iter()
+          .map(|version| BrowserVersionInfo {
+            version,
+            date: String::new(),
+          })
+          .collect(),
+      );
+    }
     let cached_releases = self.api_client.load_cached_versions(browser)?;
 
     // Convert cached versions to detailed info (without dates since cache doesn't store them)
@@ -188,7 +213,7 @@ impl BrowserVersionManager {
 
   /// Check if cache should be updated (expired or doesn't exist)
   pub fn should_update_cache(&self, browser: &str) -> bool {
-    self.api_client.is_cache_expired(browser)
+    !crate::engine_version::is_pinned(browser) && self.api_client.is_cache_expired(browser)
   }
 
   /// Get the latest version of a browser (fresh cache first)
@@ -199,10 +224,9 @@ impl BrowserVersionManager {
     if !matches!(browser, "wayfern" | "camoufox" | "fury") {
       return Err(format!("Unsupported browser: {browser}").into());
     }
-    // Fury is pinned to the core its config crate was built for.
-    if browser == "fury" {
+    if crate::engine_version::is_pinned(browser) {
       return Ok(BrowserReleaseTypes {
-        stable: crate::api_client::ApiClient::fury_version().map(str::to_string),
+        stable: crate::engine_version::pinned_version(browser).map(str::to_string),
       });
     }
 
@@ -250,6 +274,16 @@ impl BrowserVersionManager {
     browser: &str,
     no_caching: bool,
   ) -> Result<BrowserVersionsResult, Box<dyn std::error::Error + Send + Sync>> {
+    // Versions an earlier Owl collected are not merged in: they can no longer
+    // be downloaded, or were never tried with this one.
+    if let Some(versions) = pinned_versions(browser) {
+      return Ok(BrowserVersionsResult {
+        new_versions_count: None,
+        total_versions_count: versions.len(),
+        versions,
+      });
+    }
+
     // Get existing cached versions to compare and merge
     let existing_versions = self
       .api_client
@@ -260,10 +294,6 @@ impl BrowserVersionManager {
     // Fetch fresh versions from API
     let fresh_versions = match browser {
       "wayfern" => self.fetch_wayfern_versions(true).await?,
-      "camoufox" => self.fetch_camoufox_versions().await?,
-      "fury" => crate::api_client::ApiClient::fury_version()
-        .map(|version| vec![version.to_string()])
-        .unwrap_or_default(),
       _ => return Err(format!("Unsupported browser: {browser}").into()),
     };
 
@@ -344,6 +374,10 @@ impl BrowserVersionManager {
     &self,
     browser: &str,
   ) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    if crate::engine_version::is_pinned(browser) {
+      return Ok(0);
+    }
+
     // Get existing cached versions
     let existing_versions = self
       .api_client
@@ -412,24 +446,12 @@ impl BrowserVersionManager {
         })
       }
       "camoufox" => {
-        // Camoufox assets: camoufox-{ff_version}-{release}-{os}.{arch}.zip on the
-        // GitHub release tagged `version`. The downloader resolves the exact
-        // asset URL from the release list.
-        let (os_name, arch_name) = match (os.as_str(), arch.as_str()) {
-          ("macos", "arm64") => ("mac", "arm64"),
-          ("macos", "x64") => ("mac", "x86_64"),
-          ("linux", "x64") => ("lin", "x86_64"),
-          ("linux", "arm64") => ("lin", "arm64"),
-          ("windows", "x64") => ("win", "x86_64"),
-          _ => {
-            return Err(
-              format!("Unsupported platform/architecture for Camoufox: {os}/{arch}").into(),
-            )
-          }
-        };
+        let archive = crate::api_client::ApiClient::camoufox_archive(version).ok_or_else(|| {
+          format!("Camoufox {version} is not the build this Owl offers for {os}/{arch}")
+        })?;
         Ok(DownloadInfo {
-          url: format!("https://github.com/daijro/camoufox/releases/tag/{version}"),
-          filename: format!("camoufox-{version}-{os_name}.{arch_name}.zip"),
+          url: archive.url,
+          filename: archive.filename,
           is_archive: true,
         })
       }
@@ -444,16 +466,6 @@ impl BrowserVersionManager {
       }
       _ => Err(format!("Unsupported browser: {browser}").into()),
     }
-  }
-
-  async fn fetch_camoufox_versions(
-    &self,
-  ) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
-    let releases = self
-      .api_client
-      .fetch_camoufox_releases_with_caching(true)
-      .await?;
-    Ok(releases.into_iter().map(|r| r.tag_name).collect())
   }
 
   async fn fetch_wayfern_versions(
@@ -536,6 +548,59 @@ mod tests {
   #[tokio::test]
   async fn test_browser_version_manager_creation() {
     let _ = BrowserVersionManager::instance();
+  }
+
+  /// The lists come from the app itself: no request, and no version an
+  /// earlier Owl cached.
+  #[tokio::test]
+  async fn a_pinned_engine_is_offered_in_its_pinned_version_only() {
+    let root = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_cache_dir(root.path().to_path_buf());
+    let service = BrowserVersionManager::instance();
+    for browser in ["camoufox", "fury"] {
+      let pinned: Vec<String> = crate::engine_version::pinned_version(browser)
+        .map(str::to_string)
+        .into_iter()
+        .collect();
+      let stale: Vec<BrowserRelease> = ["v135.0-beta.1", "v999.0-beta.1"]
+        .map(|version| BrowserRelease {
+          version: version.to_string(),
+          date: String::new(),
+        })
+        .to_vec();
+      service
+        .api_client
+        .save_cached_versions(browser, &stale)
+        .expect("cache");
+
+      assert_eq!(
+        service
+          .fetch_browser_versions(browser, false)
+          .await
+          .unwrap(),
+        pinned
+      );
+      assert_eq!(
+        service.get_cached_browser_versions(browser),
+        Some(pinned.clone())
+      );
+      assert_eq!(
+        service
+          .get_browser_release_types(browser)
+          .await
+          .unwrap()
+          .stable,
+        pinned.first().cloned()
+      );
+      assert!(!service.should_update_cache(browser));
+      assert_eq!(
+        service
+          .update_browser_versions_incrementally(browser)
+          .await
+          .unwrap(),
+        0
+      );
+    }
   }
 
   #[tokio::test]

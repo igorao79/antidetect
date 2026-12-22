@@ -95,6 +95,7 @@ pub fn resumed(profile_id: &str) {
 
 /// The profile's browser is no longer running.
 pub fn stopped(profile_id: &str) {
+  crate::local_backups::after_stop(profile_id);
   let at = now();
   update(|store| {
     store

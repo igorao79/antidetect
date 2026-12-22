@@ -177,25 +177,10 @@ pub fn ensure_profile_identity_hook(executable: &Path) {
   if !cfg!(target_os = "macos") {
     return;
   }
-  let Some(resources) = super::resources_dir(executable) else {
-    return;
-  };
-  let cfg_path = resources.join("camoufox.cfg");
-  let Ok(cfg) = std::fs::read_to_string(&cfg_path) else {
-    return;
-  };
-  let written = super::hook::ensure_autoconfig_pref(&resources)
-    .and_then(|prefs| Ok(super::write_if_changed(&cfg_path, &with_identity_hook(&cfg))? || prefs));
-  match written {
-    Ok(true) => log::info!(
-      "Camoufox in {} now carries the Owl profile identity",
-      resources.display()
-    ),
+  match super::hook::install(executable, with_identity_hook) {
+    Ok(true) => log::info!("Camoufox now carries the Owl profile identity"),
     Ok(false) => {}
-    Err(e) => log::warn!(
-      "Could not add the Owl profile identity to Camoufox in {}: {e}",
-      resources.display()
-    ),
+    Err(e) => log::warn!("Camoufox profile identity hook not installed err=\"{e}\""),
   }
 }
 

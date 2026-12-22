@@ -5,7 +5,8 @@
 //!
 //! The sync engine syncs whatever has sync turned on to the active server, so
 //! a switch parks what belongs to the server being left: every profile, proxy,
-//! group, VPN, extension and extension group with sync on has it turned off
+//! group, VPN, extension and extension group with sync on, and every template
+//! and status, has it turned off
 //! locally (no `updated_at` bump, nothing sent anywhere) and is listed in that
 //! server's entry, and switching back turns it on again. Leaving a server for
 //! good does the same and forgets the list, so its profiles stay on this
@@ -39,6 +40,30 @@ pub struct Parked {
   pub extensions: Vec<String>,
   #[serde(default)]
   pub extension_groups: Vec<String>,
+  #[serde(default)]
+  pub templates: Vec<String>,
+  #[serde(default)]
+  pub statuses: Vec<String>,
+}
+
+impl Parked {
+  /// Whether anything is in both.
+  fn shares_with(&self, other: &Parked) -> bool {
+    fn common(a: &[String], b: &[String]) -> bool {
+      a.iter().any(|id| b.contains(id))
+    }
+    self
+      .profiles
+      .iter()
+      .any(|(id, _)| other.profiles.iter().any(|(theirs, _)| theirs == id))
+      || common(&self.proxies, &other.proxies)
+      || common(&self.groups, &other.groups)
+      || common(&self.vpns, &other.vpns)
+      || common(&self.extensions, &other.extensions)
+      || common(&self.extension_groups, &other.extension_groups)
+      || common(&self.templates, &other.templates)
+      || common(&self.statuses, &other.statuses)
+  }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,11 +98,33 @@ fn token_path(server: &str) -> PathBuf {
     .join(format!("{name}.token"))
 }
 
-fn read_saved() -> Vec<SavedServer> {
-  std::fs::read_to_string(saved_path())
-    .ok()
-    .and_then(|text| serde_json::from_str(&text).ok())
-    .unwrap_or_default()
+/// The joined servers. A list that is there but cannot be read is an error:
+/// taken for an empty one, the next write would lose every other server and
+/// what is parked for it.
+fn read_saved() -> Result<Vec<SavedServer>, String> {
+  let path = saved_path();
+  let text = match std::fs::read_to_string(&path) {
+    Ok(text) => text,
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+    Err(e) => {
+      log::error!("The list of Owl servers cannot be read err=\"{e}\"");
+      return Err(crate::backend_error_with_detail("INTERNAL_ERROR", e));
+    }
+  };
+  match serde_json::from_str(&text) {
+    Ok(saved) => Ok(saved),
+    Err(e) => {
+      // Kept beside it, and the list starts again from the server in use.
+      let aside = path.with_extension(format!("corrupt-{}.json", crate::proxy_manager::now_secs()));
+      log::error!(
+        "The list of Owl servers is damaged, set aside file={} err=\"{e}\"",
+        aside.display()
+      );
+      std::fs::rename(&path, &aside)
+        .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?;
+      Ok(Vec::new())
+    }
+  }
 }
 
 fn write_saved(saved: &[SavedServer]) -> Result<(), String> {
@@ -86,9 +133,24 @@ fn write_saved(saved: &[SavedServer]) -> Result<(), String> {
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
   }
   let text = serde_json::to_string_pretty(saved).map_err(|e| e.to_string())?;
-  let tmp = path.with_extension("json.tmp");
-  std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-  std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+  crate::app_dirs::write_owner_only(&path, text.as_bytes()).map_err(|e| e.to_string())
+}
+
+fn set_parked(server: &str, parked: Parked) -> Result<(), String> {
+  let saved: Vec<SavedServer> = read_saved()?
+    .into_iter()
+    .map(|entry| {
+      if entry.info.server == server {
+        SavedServer {
+          parked: parked.clone(),
+          ..entry
+        }
+      } else {
+        entry
+      }
+    })
+    .collect();
+  write_saved(&saved)
 }
 
 /// Keep the active server, and its token, in the list. Called after a join
@@ -106,7 +168,7 @@ pub async fn remember_active(app_handle: &tauri::AppHandle) -> Result<(), String
   {
     crate::vault::seal(&token_path(&info.server), TOKEN_MAGIC, &token)?;
   }
-  let mut saved = read_saved();
+  let mut saved = read_saved()?;
   match saved.iter_mut().find(|s| s.info.server == info.server) {
     Some(entry) => entry.info = info,
     None => saved.push(SavedServer {
@@ -131,9 +193,75 @@ pub(crate) fn refuse_while_shared_profiles_run() -> Result<(), String> {
   Ok(())
 }
 
+/// Everything that syncs now.
+fn synced_now() -> Parked {
+  use crate::sync::config_entities::{all_local_ids, ConfigKind};
+  let ids = |kind| {
+    all_local_ids()
+      .into_iter()
+      .filter(|(k, _)| *k == kind)
+      .map(|(_, id)| id)
+      .collect()
+  };
+  Parked {
+    profiles: ProfileManager::instance()
+      .list_profiles()
+      .unwrap_or_default()
+      .into_iter()
+      .filter(|p| p.is_sync_enabled())
+      .map(|p| (p.id.to_string(), p.sync_mode))
+      .collect(),
+    proxies: crate::proxy_manager::PROXY_MANAGER
+      .get_stored_proxies()
+      .into_iter()
+      .filter(|p| p.sync_enabled && !p.is_cloud_managed)
+      .map(|p| p.id)
+      .collect(),
+    groups: crate::group_manager::GROUP_MANAGER
+      .lock()
+      .map(|manager| manager.get_all_groups().unwrap_or_default())
+      .unwrap_or_default()
+      .into_iter()
+      .filter(|g| g.sync_enabled)
+      .map(|g| g.id)
+      .collect(),
+    vpns: crate::vpn::VPN_STORAGE
+      .lock()
+      .map(|storage| storage.list_configs().unwrap_or_default())
+      .unwrap_or_default()
+      .into_iter()
+      .filter(|v| v.sync_enabled)
+      .map(|v| v.id)
+      .collect(),
+    extensions: crate::extension_manager::EXTENSION_MANAGER
+      .lock()
+      .map(|manager| manager.list_extensions().unwrap_or_default())
+      .unwrap_or_default()
+      .into_iter()
+      .filter(|e| e.sync_enabled)
+      .map(|e| e.id)
+      .collect(),
+    extension_groups: crate::extension_manager::EXTENSION_MANAGER
+      .lock()
+      .map(|manager| manager.list_groups().unwrap_or_default())
+      .unwrap_or_default()
+      .into_iter()
+      .filter(|g| g.sync_enabled)
+      .map(|g| g.id)
+      .collect(),
+    templates: ids(ConfigKind::Template),
+    statuses: ids(ConfigKind::Status),
+  }
+}
+
 /// Turn sync off locally for everything that has it on, and say what that was.
 fn park_all() -> Parked {
-  let mut parked = Parked::default();
+  use crate::sync::config_entities::{part, ConfigKind};
+  let mut parked = Parked {
+    templates: part(ConfigKind::Template),
+    statuses: part(ConfigKind::Status),
+    ..Parked::default()
+  };
 
   let profiles = ProfileManager::instance();
   for mut profile in profiles.list_profiles().unwrap_or_default() {
@@ -207,6 +335,10 @@ fn park_all() -> Parked {
 /// Turn sync back on for what a server's entry parked. Anything deleted
 /// meanwhile is skipped.
 fn unpark(parked: &Parked) {
+  use crate::sync::config_entities::{rejoin, ConfigKind};
+  rejoin(ConfigKind::Template, &parked.templates);
+  rejoin(ConfigKind::Status, &parked.statuses);
+
   let profiles = ProfileManager::instance();
   let local = profiles.list_profiles().unwrap_or_default();
   for (id, mode) in &parked.profiles {
@@ -258,6 +390,30 @@ fn unpark(parked: &Parked) {
   }
 }
 
+/// A switch the app was closed or killed in the middle of leaves entities
+/// syncing with no server set, and the next server joined would get what
+/// belongs to another. Called at startup, before anything syncs.
+pub fn finish_interrupted_switch() {
+  if crate::workspace::current().is_some() || crate::sync::is_sync_configured() {
+    return;
+  }
+  let saved = match read_saved() {
+    Ok(saved) => saved,
+    Err(e) => {
+      log::warn!("Interrupted server switch not checked err=\"{e}\"");
+      return;
+    }
+  };
+  let left_syncing = synced_now();
+  let belongs_to_a_server = saved
+    .iter()
+    .any(|server| server.parked.shares_with(&left_syncing));
+  if belongs_to_a_server {
+    park_all();
+    log::info!("Server switch cut short, its entities are parked again");
+  }
+}
+
 fn emit_entity_changes() {
   for event in [
     "profiles-changed",
@@ -265,6 +421,8 @@ fn emit_entity_changes() {
     "groups-changed",
     "vpn-configs-changed",
     "extensions-changed",
+    "profile-templates-changed",
+    "profile-statuses-changed",
   ] {
     let _ = crate::events::emit(event, ());
   }
@@ -279,17 +437,27 @@ pub async fn deactivate(app_handle: &tauri::AppHandle, forget: bool) -> Result<(
   };
   refuse_while_shared_profiles_run()?;
   remember_active(app_handle).await?;
+  // Written down before anything is parked: an app killed in between knows
+  // what to turn on again when it returns to this server.
+  set_parked(&info.server, synced_now())?;
+  let token = crate::workspace::member_token(app_handle).await;
   crate::workspace::disconnect(app_handle).await?;
 
+  // Read again: what the last transfers brought belongs to this server too.
   let parked = park_all();
-  let mut saved = read_saved();
   if forget {
-    saved.retain(|s| s.info.server != info.server);
+    let saved: Vec<SavedServer> = read_saved()?
+      .into_iter()
+      .filter(|s| s.info.server != info.server)
+      .collect();
+    write_saved(&saved)?;
     let _ = std::fs::remove_file(token_path(&info.server));
-  } else if let Some(entry) = saved.iter_mut().find(|s| s.info.server == info.server) {
-    entry.parked = parked;
+    if let Some(token) = token {
+      crate::workspace::end_membership(info, token);
+    }
+  } else {
+    set_parked(&info.server, parked)?;
   }
-  write_saved(&saved)?;
   emit_entity_changes();
   Ok(())
 }
@@ -301,7 +469,7 @@ pub async fn list_saved_workspaces(
   remember_active(&app_handle).await?;
   let active = crate::workspace::current().map(|i| i.server);
   Ok(
-    read_saved()
+    read_saved()?
       .into_iter()
       .map(|s| SavedWorkspace {
         active: active.as_deref() == Some(s.info.server.as_str()),
@@ -322,7 +490,7 @@ pub async fn switch_workspace(
   if crate::workspace::current().is_some_and(|i| i.server == server) {
     return crate::workspace::current().ok_or_else(|| error("WORKSPACE_NOT_JOINED"));
   }
-  let target = read_saved()
+  let target = read_saved()?
     .into_iter()
     .find(|s| s.info.server == server)
     .ok_or_else(|| error("WORKSPACE_SAVED_NOT_FOUND"))?;
@@ -331,14 +499,17 @@ pub async fn switch_workspace(
 
   deactivate(&app_handle, false).await?;
   unpark(&target.parked);
-  let mut saved = read_saved();
-  if let Some(entry) = saved.iter_mut().find(|s| s.info.server == server) {
-    entry.parked = Parked::default();
-  }
-  write_saved(&saved)?;
   emit_entity_changes();
 
-  crate::workspace::activate(&app_handle, target.info.clone(), &token).await?;
+  if let Err(e) = crate::workspace::activate(&app_handle, target.info.clone(), &token).await {
+    // Without the server its records stay parked, or the next one joined would
+    // get them. The list kept for this server turns them on again.
+    park_all();
+    emit_entity_changes();
+    return Err(e);
+  }
+  // Only now: a switch cut short before this is undone at the next start.
+  set_parked(&server, Parked::default())?;
   log::info!("Switched to the Owl server {}", target.info.name);
   Ok(target.info)
 }
@@ -350,10 +521,15 @@ pub async fn forget_saved_workspace(server: String) -> Result<(), String> {
   if crate::workspace::current().is_some_and(|i| i.server == server) {
     return Err(error("WORKSPACE_SAVED_IS_ACTIVE"));
   }
-  let mut saved = read_saved();
-  saved.retain(|s| s.info.server != server);
+  let (forgotten, saved): (Vec<SavedServer>, Vec<SavedServer>) = read_saved()?
+    .into_iter()
+    .partition(|s| s.info.server == server);
   write_saved(&saved)?;
+  let token = crate::vault::open(&token_path(&server), TOKEN_MAGIC);
   let _ = std::fs::remove_file(token_path(&server));
+  if let (Some(entry), Ok(Some(token))) = (forgotten.into_iter().next(), token) {
+    crate::workspace::end_membership(entry.info, token);
+  }
   let _ = crate::events::emit("workspace-changed", ());
   Ok(())
 }
@@ -382,5 +558,58 @@ mod tests {
     };
     let round: Parked = serde_json::from_str(&serde_json::to_string(&parked).unwrap()).unwrap();
     assert_eq!(round, parked);
+  }
+
+  fn saved_server(server: &str) -> SavedServer {
+    serde_json::from_value(serde_json::json!({
+      "info": { "server": server, "name": server,
+        "member": { "id": "m1", "name": "Ivan", "role": "owner" } }
+    }))
+    .unwrap()
+  }
+
+  #[test]
+  fn what_is_parked_for_one_server_leaves_the_others_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    write_saved(&[saved_server("https://a"), saved_server("https://b")]).unwrap();
+    let parked = Parked {
+      templates: vec!["t1".into()],
+      ..Parked::default()
+    };
+    set_parked("https://b", parked.clone()).unwrap();
+    let saved = read_saved().unwrap();
+    assert_eq!(saved[0].parked, Parked::default());
+    assert_eq!(saved[1].parked, parked);
+  }
+
+  #[test]
+  fn a_damaged_list_is_set_aside_and_not_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    std::fs::create_dir_all(saved_path().parent().unwrap()).unwrap();
+    std::fs::write(saved_path(), "[{\"info\": cut").unwrap();
+    assert!(read_saved().unwrap().is_empty());
+    let aside: Vec<_> = std::fs::read_dir(saved_path().parent().unwrap())
+      .unwrap()
+      .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+      .filter(|name| name.contains("corrupt"))
+      .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+  }
+
+  #[test]
+  fn a_cut_switch_is_known_by_what_still_syncs() {
+    let parked = Parked {
+      proxies: vec!["p".into()],
+      ..Parked::default()
+    };
+    let syncing = Parked {
+      proxies: vec!["other".into(), "p".into()],
+      ..Parked::default()
+    };
+    assert!(parked.shares_with(&syncing));
+    assert!(!parked.shares_with(&Parked::default()));
+    assert!(!Parked::default().shares_with(&syncing));
   }
 }

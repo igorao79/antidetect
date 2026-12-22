@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-mod camoufox;
+pub mod camoufox;
 pub mod fury;
 use crate::log_streak::Streak;
 

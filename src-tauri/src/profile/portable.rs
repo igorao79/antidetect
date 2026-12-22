@@ -388,7 +388,10 @@ pub fn imported_profile(
     "updated_at".to_string(),
     serde_json::json!(crate::proxy_manager::now_secs()),
   );
-  serde_json::from_value(value).map_err(|e| import_err(format!("its profile is unusable: {e}")))
+  let profile: BrowserProfile = serde_json::from_value(value)
+    .map_err(|e| import_err(format!("its profile is unusable: {e}")))?;
+  crate::engine_version::check_metadata(&profile)?;
+  Ok(profile)
 }
 
 /// Extract the archive's `data/` into `data_dir`.

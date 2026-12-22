@@ -1,7 +1,8 @@
 // usage: node search-engine.mjs <ws_endpoint>
 // Prints the address bar's default search engine, where it sends a search, and
-// the engines listed. Reads the browser's parent process, which Owl launches
-// Camoufox with `--remote-allow-system-access` for.
+// the engines listed. Reads the browser's parent process, which Camoufox allows
+// only when it is started with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`: set it for
+// the dev app, whose environment the browsers inherit.
 const [endpoint] = process.argv.slice(2);
 // The browser opens its BiDi port a moment after the start call returns.
 let ws;

@@ -2,7 +2,7 @@ use clap::{Arg, Command};
 use donutbrowser_lib::proxy_runner::{
   start_proxy_process_with_profile, stop_all_proxy_processes, stop_proxy_process,
 };
-use donutbrowser_lib::proxy_server::{redacted_upstream, run_proxy_server};
+use donutbrowser_lib::proxy_server::{redacted_upstream, run_proxy_server, worker_exit_code};
 use donutbrowser_lib::proxy_storage::{build_proxy_url, get_proxy_config};
 use std::process;
 
@@ -551,7 +551,7 @@ async fn main() {
           "Worker exiting kind=proxy id={id} pid={} reason=error err=\"{e}\"",
           process::id()
         );
-        process::exit(1);
+        process::exit(worker_exit_code(e.as_ref()));
       }
       // This should never be reached - run_proxy_server has an infinite loop
       log::error!(

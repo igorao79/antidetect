@@ -2,19 +2,25 @@
 //!
 //! One run: a proxy from the proxy generator, a mailbox from mailhub, a
 //! Camoufox profile driven over WebDriver BiDi by `scripts/cloudflare-signup`,
-//! then the account (email, password, API key and token) is kept in one JSON
-//! file of the app's data directory. The pipeline itself lives in that script;
-//! this module owns its settings, its process and the account list.
+//! then the account (email, password, API key and token) is kept in one file of
+//! the app's data directory, sealed with the vault key. The pipeline itself
+//! lives in that script, which a release does not carry: the page is offered
+//! only where the script is found (`cloudflare_available`). This module owns
+//! its settings, its process and the account list.
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::AppHandle;
 
-const ACCOUNTS_FILE: &str = "cloudflare_accounts.json";
+const ACCOUNTS_FILE: &str = "cloudflare_accounts.dat";
+const ACCOUNTS_MAGIC: &[u8; 6] = b"OWLCFA";
+/// The unsealed list of builds up to 0.34.7, taken over on the first read.
+const PLAIN_ACCOUNTS_FILE: &str = "cloudflare_accounts.json";
+const REPORT_PREFIX: &str = "report-";
 const SETTINGS_FILE: &str = "cloudflare_settings.json";
 const SECRET_FILE: &str = "cloudflare_mailhub_secret";
 const SECRET_MAGIC: &[u8; 6] = b"OWLCFH";
@@ -45,6 +51,12 @@ fn data_dir() -> PathBuf {
 fn ensure_dir() -> Result<PathBuf, String> {
   let dir = data_dir();
   std::fs::create_dir_all(&dir).map_err(|e| detail("CLOUDFLARE_IO_FAILED", e))?;
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+      .map_err(|e| detail("CLOUDFLARE_IO_FAILED", e))?;
+  }
   Ok(dir)
 }
 
@@ -98,6 +110,26 @@ pub struct Account {
   pub finished_at: Option<u64>,
 }
 
+impl Account {
+  /// Take over what a report holds and this account does not know yet.
+  fn keep_from(&mut self, report: &Report) {
+    let fill = |own: &mut Option<String>, reported: &Option<String>| {
+      if own.is_none() {
+        own.clone_from(reported);
+      }
+    };
+    if self.email.is_empty() {
+      self.email = report.email.clone().unwrap_or_default();
+    }
+    if self.password.is_empty() {
+      self.password = report.password.clone().unwrap_or_default();
+    }
+    fill(&mut self.api_key, &report.api_key);
+    fill(&mut self.api_token, &report.api_token);
+    fill(&mut self.account_id, &report.account_id);
+  }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct AccountFile {
   #[serde(default)]
@@ -118,7 +150,8 @@ fn write_settings(settings: &Settings) -> Result<(), String> {
   let dir = ensure_dir()?;
   let text =
     serde_json::to_string_pretty(settings).map_err(|e| detail("CLOUDFLARE_SETTINGS_FAILED", e))?;
-  std::fs::write(dir.join(SETTINGS_FILE), text).map_err(|e| detail("CLOUDFLARE_SETTINGS_FAILED", e))
+  crate::app_dirs::write_owner_only(&dir.join(SETTINGS_FILE), text.as_bytes())
+    .map_err(|e| detail("CLOUDFLARE_SETTINGS_FAILED", e))
 }
 
 fn read_secret() -> Result<Option<String>, String> {
@@ -130,25 +163,97 @@ fn write_secret(secret: &str) -> Result<(), String> {
   crate::vault::seal(&data_dir().join(SECRET_FILE), SECRET_MAGIC, secret)
 }
 
+/// The stored accounts. What an earlier build left unsealed, its list and the
+/// reports of its runs, is taken over first and then removed.
 fn read_accounts() -> Result<Vec<Account>, String> {
+  let failed = |e: String| detail("CLOUDFLARE_ACCOUNTS_FAILED", e);
   let path = data_dir().join(ACCOUNTS_FILE);
-  let text = match std::fs::read_to_string(&path) {
-    Ok(text) => text,
-    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-    Err(e) => return Err(detail("CLOUDFLARE_ACCOUNTS_FAILED", e)),
+  let mut accounts = match crate::vault::open(&path, ACCOUNTS_MAGIC).map_err(failed)? {
+    Some(text) => {
+      serde_json::from_str::<AccountFile>(&text)
+        .map_err(|e| failed(e.to_string()))?
+        .accounts
+    }
+    // Not an empty list: the next write would replace what is there.
+    None if path.exists() => return Err(failed("the file is damaged".to_string())),
+    None => Vec::new(),
   };
-  serde_json::from_str::<AccountFile>(&text)
-    .map(|file| file.accounts)
-    .map_err(|e| detail("CLOUDFLARE_ACCOUNTS_FAILED", e))
+
+  let plain = data_dir().join(PLAIN_ACCOUNTS_FILE);
+  let unsealed = match std::fs::read_to_string(&plain) {
+    Ok(text) => {
+      serde_json::from_str::<AccountFile>(&text)
+        .map_err(|e| failed(e.to_string()))?
+        .accounts
+    }
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+    Err(e) => return Err(failed(e.to_string())),
+  };
+  accounts.extend(
+    unsealed
+      .into_iter()
+      .filter(|account| !accounts.iter().any(|known| known.id == account.id))
+      .collect::<Vec<_>>(),
+  );
+  let reports = if RUNNING.load(Ordering::SeqCst) {
+    Vec::new()
+  } else {
+    report_files(None)
+  };
+  for (id, path) in &reports {
+    let account = accounts.iter_mut().find(|account| account.id == *id);
+    if let (Some(account), Some(report)) = (account, read_report(path)) {
+      account.keep_from(&report);
+    }
+  }
+  if plain.exists() || !reports.is_empty() {
+    write_accounts(&accounts)?;
+    let left = reports.into_iter().map(|(_, path)| path).chain([plain]);
+    for path in left {
+      remove_unsealed(&path);
+    }
+  }
+  Ok(accounts)
 }
 
 fn write_accounts(accounts: &[Account]) -> Result<(), String> {
   let dir = ensure_dir()?;
-  let text = serde_json::to_string_pretty(&AccountFile {
+  let text = serde_json::to_string(&AccountFile {
     accounts: accounts.to_vec(),
   })
   .map_err(|e| detail("CLOUDFLARE_ACCOUNTS_FAILED", e))?;
-  std::fs::write(dir.join(ACCOUNTS_FILE), text).map_err(|e| detail("CLOUDFLARE_ACCOUNTS_FAILED", e))
+  crate::vault::seal(&dir.join(ACCOUNTS_FILE), ACCOUNTS_MAGIC, &text)
+    .map_err(|e| detail("CLOUDFLARE_ACCOUNTS_FAILED", e))
+}
+
+fn remove_unsealed(path: &Path) {
+  match std::fs::remove_file(path) {
+    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+      log::warn!("Unsealed Cloudflare file not removed err=\"{e}\"")
+    }
+    _ => {}
+  }
+}
+
+/// The reports of finished or interrupted runs as `(account id, path)`, of one
+/// account or of all.
+fn report_files(account_id: Option<&str>) -> Vec<(String, PathBuf)> {
+  std::fs::read_dir(data_dir())
+    .into_iter()
+    .flatten()
+    .flatten()
+    .filter_map(|entry| {
+      let name = entry.file_name().into_string().ok()?;
+      let run = name.strip_prefix(REPORT_PREFIX)?.strip_suffix(".json")?;
+      let (id, _attempt) = run.rsplit_once("-a")?;
+      Some((id.to_string(), entry.path()))
+    })
+    .filter(|(id, _)| account_id.is_none_or(|wanted| wanted == id))
+    .collect()
+}
+
+fn read_report(path: &Path) -> Option<Report> {
+  serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 fn update_account(id: &str, edit: impl FnOnce(&mut Account)) -> Result<Account, String> {
@@ -196,10 +301,11 @@ fn node_binary() -> Result<PathBuf, String> {
   Ok(PathBuf::from(path))
 }
 
-/// The pipeline script. Kept next to the repository in development; the
-/// settings field overrides it for an installed build.
+/// The pipeline script. A development build finds it in the repository; an
+/// installed one where a person put the `cloudflare-signup` folder (or a link
+/// to it), in this module's data folder.
 fn script_path(settings: &Settings) -> Result<PathBuf, String> {
-  let mut candidates: Vec<PathBuf> = Vec::new();
+  let mut candidates = vec![data_dir().join("cloudflare-signup/signup.mjs")];
   if let Some(path) = settings
     .script_path
     .as_deref()
@@ -211,16 +317,9 @@ fn script_path(settings: &Settings) -> Result<PathBuf, String> {
   if let Ok(path) = std::env::var("OWL_CF_SCRIPT") {
     candidates.push(PathBuf::from(path));
   }
-  if let Ok(cwd) = std::env::current_dir() {
-    candidates.push(cwd.join("scripts/cloudflare-signup/signup.mjs"));
-    if let Some(parent) = cwd.parent() {
-      candidates.push(parent.join("scripts/cloudflare-signup/signup.mjs"));
-    }
-  }
-  if let Ok(home) = std::env::var("HOME") {
-    candidates.push(
-      PathBuf::from(home).join("Desktop/projects/antidetect/scripts/cloudflare-signup/signup.mjs"),
-    );
+  #[cfg(debug_assertions)]
+  if let Some(repository) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+    candidates.push(repository.join("scripts/cloudflare-signup/signup.mjs"));
   }
   candidates
     .into_iter()
@@ -310,6 +409,12 @@ async fn verify_mailhub_pair(key: &str, secret: &str) -> Result<(), String> {
   }
 }
 
+/// Whether this machine has the script the page needs.
+#[tauri::command]
+pub fn cloudflare_available() -> bool {
+  read_settings().is_ok_and(|settings| script_path(&settings).is_ok())
+}
+
 #[tauri::command]
 pub fn cloudflare_settings() -> Result<SettingsView, String> {
   let settings = read_settings()?;
@@ -340,9 +445,13 @@ pub async fn cloudflare_save_settings(
   settings.proxy_uuid = proxy_uuid
     .map(|v| v.trim().to_string())
     .filter(|v| !v.is_empty());
-  settings.script_path = script_path
-    .map(|v| v.trim().to_string())
-    .filter(|v| !v.is_empty());
+  // The window chooses no program to run in an installed build; a path set
+  // before stays.
+  if cfg!(debug_assertions) {
+    settings.script_path = script_path
+      .map(|v| v.trim().to_string())
+      .filter(|v| !v.is_empty());
+  }
   settings.country = country
     .map(|v| v.trim().to_lowercase())
     .filter(|v| !v.is_empty());
@@ -379,6 +488,9 @@ pub async fn cloudflare_save_settings(
 
 #[tauri::command]
 pub fn cloudflare_accounts() -> Result<Vec<Account>, String> {
+  let _guard = LOCK
+    .lock()
+    .map_err(|e| detail("CLOUDFLARE_ACCOUNTS_FAILED", e))?;
   read_accounts()
 }
 
@@ -389,7 +501,11 @@ pub fn cloudflare_delete_account(id: String) -> Result<(), String> {
     .map_err(|e| detail("CLOUDFLARE_ACCOUNTS_FAILED", e))?;
   let mut accounts = read_accounts()?;
   accounts.retain(|account| account.id != id);
-  write_accounts(&accounts)
+  write_accounts(&accounts)?;
+  for (_, report) in report_files(Some(&id)) {
+    remove_unsealed(&report);
+  }
+  Ok(())
 }
 
 /// Runs one generation. The proxy comes from the generator unless the settings
@@ -513,7 +629,11 @@ async fn generate_inner(app: &AppHandle) -> Result<Account, String> {
     }
     let proxy = proxy_id.clone().unwrap_or_default();
 
-    let report_path = dir.join(format!("report-{id}-a{attempt}.json"));
+    let report_path = dir.join(format!("{REPORT_PREFIX}{id}-a{attempt}.json"));
+    // Made here, so what the script writes into it is the owner's from the
+    // first byte.
+    crate::app_dirs::write_owner_only(&report_path, b"")
+      .map_err(|e| detail("CLOUDFLARE_IO_FAILED", e))?;
     let mut args: Vec<String> = vec![
       script.to_string_lossy().to_string(),
       "--proxy-uuid".to_string(),
@@ -545,6 +665,10 @@ async fn generate_inner(app: &AppHandle) -> Result<Account, String> {
       .env("MAILHUB_KEY", settings.mailhub_key.trim())
       .env("MAILHUB_SECRET", secret.trim())
       .env("OWL_BASE", owl_base())
+      .env(
+        crate::local_api_access::TOKEN_ENV,
+        crate::local_api_access::token_for_own_scripts().unwrap_or_default(),
+      )
       .env("PATH", std::env::var("PATH").unwrap_or_default())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
@@ -573,9 +697,11 @@ async fn generate_inner(app: &AppHandle) -> Result<Account, String> {
     lines.extend(err_thread.join().unwrap_or_default());
     let _ = child.wait();
 
-    let report: Option<Report> = std::fs::read_to_string(&report_path)
-      .ok()
-      .and_then(|text| serde_json::from_str(&text).ok());
+    let report = read_report(&report_path);
+    if let Some(report) = &report {
+      update_account(&id, |account| account.keep_from(report))?;
+    }
+    remove_unsealed(&report_path);
     last_tail = lines.iter().rev().take(12).rev().cloned().collect();
 
     match report {
@@ -656,4 +782,94 @@ async fn generate_inner(app: &AppHandle) -> Result<Account, String> {
     serde_json::json!({ "id": id, "status": final_status, "line": "finished" }),
   );
   Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn unsealed_account(id: &str, email: &str) -> serde_json::Value {
+    serde_json::json!({
+      "id": id, "email": email, "password": if email.is_empty() { "" } else { "pw-kept" },
+      "status": "token", "createdAt": 1
+    })
+  }
+
+  fn stored_text(dir: &Path) -> String {
+    std::fs::read_dir(dir)
+      .unwrap()
+      .flatten()
+      .map(|entry| String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).into_owned())
+      .collect()
+  }
+
+  #[test]
+  fn an_unsealed_list_and_its_reports_are_taken_over_and_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(root.path().to_path_buf());
+    let dir = ensure_dir().unwrap();
+    std::fs::write(
+      dir.join(PLAIN_ACCOUNTS_FILE),
+      serde_json::json!({ "accounts": [
+        unsealed_account("done", "a@example.com"), unsealed_account("cut-short", "")
+      ] })
+      .to_string(),
+    )
+    .unwrap();
+    // The app closed before this run's report became an account.
+    std::fs::write(
+      dir.join("report-cut-short-a2.json"),
+      r#"{"email":"b@example.com","password":"pw-report","outcome":"created"}"#,
+    )
+    .unwrap();
+
+    let accounts = cloudflare_accounts().unwrap();
+    assert_eq!(accounts[0].password, "pw-kept");
+    assert_eq!(accounts[1].email, "b@example.com");
+    assert_eq!(accounts[1].password, "pw-report");
+    let on_disk = stored_text(&dir);
+    assert!(!on_disk.contains("pw-kept") && !on_disk.contains("pw-report"));
+    assert!(!dir.join(PLAIN_ACCOUNTS_FILE).exists());
+    assert_eq!(report_files(None), Vec::new());
+    assert_eq!(cloudflare_accounts().unwrap().len(), 2);
+  }
+
+  #[test]
+  fn deleting_an_account_removes_its_reports_only() {
+    let root = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(root.path().to_path_buf());
+    let dir = ensure_dir().unwrap();
+    for name in [
+      "report-one-a1.json",
+      "report-one-a2.json",
+      "report-two-a1.json",
+    ] {
+      std::fs::write(dir.join(name), "{}").unwrap();
+    }
+    let of_one = report_files(Some("one"));
+    assert_eq!(of_one.len(), 2);
+    assert_eq!(report_files(None).len(), 3);
+  }
+
+  #[test]
+  fn a_damaged_list_is_an_error_and_not_an_empty_one() {
+    let root = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(root.path().to_path_buf());
+    let dir = ensure_dir().unwrap();
+    std::fs::write(dir.join(ACCOUNTS_FILE), b"OWLCFA").unwrap();
+    assert!(read_accounts()
+      .unwrap_err()
+      .contains("CLOUDFLARE_ACCOUNTS_FAILED"));
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn only_the_owner_can_open_the_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(root.path().to_path_buf());
+    let dir = ensure_dir().unwrap();
+    let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+  }
 }

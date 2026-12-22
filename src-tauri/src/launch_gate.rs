@@ -20,10 +20,9 @@
 //! reachable at all) and before the local proxy starts or the browser spawns.
 //! `get_profile_pre_launch_checks` is the cheap half the UI calls first, so a
 //! profile whose exit is already known blocks without starting a single
-//! worker. Its one network use is a route check, skipped when a recent result
-//! exists: four seconds for the proxy or VPN server to answer, then at most
-//! ten for a request through a proxy. A configured route is also asked to
-//! answer just now (`check_route_now`), so a proxy that is configured but dead
+//! worker. It uses no network: a recent answer of the route is reported, and
+//! the launch itself asks the route (fork: `browser_runner/launch_route.rs`,
+//! with `check_route_now` behind it), so a proxy that is configured but dead
 //! stops the launch instead of opening a browser with no traffic.
 
 use serde::{Deserialize, Serialize};
@@ -473,7 +472,7 @@ async fn gate_exit(
 }
 
 /// Everything the UI needs to decide whether to stop a launch. Starts no
-/// worker; the only network use is the bounded route check.
+/// worker and uses no network.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PreLaunchChecks {
   pub vpn_extensions: Vec<DetectedVpnExtension>,
@@ -496,7 +495,7 @@ pub struct PreLaunchChecks {
   /// Present only when a cached mismatch is already blocking, so "launch
   /// anyway" can proceed without a second round trip.
   pub consent_token: Option<String>,
-  /// The profile's proxy or VPN did not answer a check just now. A warning
+  /// The profile's proxy or VPN did not answer its last recent check. A warning
   /// the user can launch past, never a block.
   pub route_unreachable: Option<crate::proxy_manager::RouteUnreachable>,
   /// No proxy or VPN, and the person asked to be asked before such a launch.
@@ -571,12 +570,11 @@ pub async fn get_profile_pre_launch_checks(profile_id: String) -> Result<PreLaun
     Vec::new()
   };
 
-  // Bounded and shared per route, so a bulk launch checks each proxy once.
-  let route_unreachable = crate::proxy_manager::check_route_before_launch(
+  // Asking the route here and again in the launch made a person wait twice.
+  let route_unreachable = crate::proxy_manager::last_route_failure(
     profile.proxy_id.as_deref(),
     profile.vpn_id.as_deref(),
-  )
-  .await;
+  );
 
   Ok(PreLaunchChecks {
     vpn_extensions,

@@ -8,12 +8,13 @@
 
 use crate::events;
 use crate::profile::encryption::{
-  cache_key, decrypt_profile_dir, drop_cached_key, encrypt_profile_dir, fresh_salt, get_cached_key,
-  has_cached_key, has_changes, reencrypt_changed_files, rekey_profile_dir, restore_key_material,
-  sealed_stamp, unlock as unlock_dir, verify_key_against_dir, Baseline, FileStamp, PasswordError,
-  BASELINE_FILE_NAME, SEALED_EXCLUDE_PATTERNS,
+  cache_key, contents, decrypt_profile_dir, drop_cached_key, encrypt_profile_dir, fresh_salt,
+  get_cached_key, has_cached_key, has_changes, is_marked, reencrypt_changed_files,
+  rekey_profile_dir, restore_key_material, sealed_stamp, unlock as unlock_dir,
+  verify_key_against_dir, Baseline, Contents, FileStamp, PasswordError, BASELINE_FILE_NAME,
+  SEALED_EXCLUDE_PATTERNS,
 };
-use crate::profile::ProfileManager;
+use crate::profile::{sealed_swap, BrowserProfile, ProfileManager};
 use crate::sync::encryption::derive_profile_key;
 use serde_json::json;
 use std::collections::HashMap;
@@ -246,6 +247,75 @@ fn load_profile(profile_id: &uuid::Uuid) -> Result<crate::profile::BrowserProfil
     .ok_or_else(|| err_code("PROFILE_NOT_FOUND"))
 }
 
+/// Saves the salt of a profile's password, or that it has none. An edit like
+/// any other: another device needs the salt along with the files it opens.
+fn store_salt(id: &uuid::Uuid, salt: Option<String>) -> Result<BrowserProfile, String> {
+  ProfileManager::instance()
+    .update_stored(id, |stored| {
+      stored.password_protected = salt.is_some();
+      // Encrypted sync derives its key from the same salt.
+      if salt.is_some() || stored.sync_mode != crate::profile::types::SyncMode::Encrypted {
+        stored.encryption_salt = salt;
+      }
+      stored.updated_at = Some(crate::proxy_manager::edit_stamp(stored.updated_at));
+      true
+    })
+    .map_err(err_internal)
+}
+
+/// What to say about a password that did not open the profile.
+fn refused(id: uuid::Uuid, error: PasswordError) -> String {
+  if matches!(error, PasswordError::WrongPassword) {
+    record_failed_attempt(id);
+  }
+  key_error(error)
+}
+
+fn key_error(error: PasswordError) -> String {
+  match error {
+    PasswordError::WrongPassword => err_code("INCORRECT_PASSWORD"),
+    PasswordError::NotSealed => err_code("PROFILE_NOT_SEALED"),
+    PasswordError::NoFiles => err_code("PROFILE_STILL_SYNCING"),
+    other => err_internal(other),
+  }
+}
+
+/// Refuses a profile whose files are sealed while its record knows of no
+/// password: one set on another device arrived ahead of its salt. A browser, or
+/// another password, would make a second profile inside the sealed one.
+pub fn refuse_unknown_seal(profile: &BrowserProfile) -> Result<(), String> {
+  if !profile.password_protected && is_marked(&profile_data_dir(profile)) {
+    return Err(err_code("PROFILE_STILL_SYNCING"));
+  }
+  Ok(())
+}
+
+/// Puts right what a password being set or removed left when the app died in
+/// the middle. Runs at startup, before any profile opens.
+pub fn settle_interrupted() {
+  let manager = ProfileManager::instance();
+  let profiles = manager.list_profiles().unwrap_or_else(|e| {
+    log::error!("Profiles not checked for interrupted password changes err=\"{e}\"");
+    Vec::new()
+  });
+  for listed in profiles {
+    let (id, dir) = (listed.id, profile_data_dir(&listed));
+    if !sealed_swap::left_behind(&dir) {
+      continue;
+    }
+    let lock = copy_lock(&id);
+    let _copy = lock
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Read again: a password command may have finished before the lock came.
+    let settled = load_profile(&id)
+      .and_then(|profile| sealed_swap::settle(&profile, &dir).map_err(err_internal));
+    if let Err(e) = settled {
+      log::error!("Interrupted password change not settled profile={id} err=\"{e}\"");
+    }
+  }
+}
+
 /// Key derivation, encryption and the copy lock run on the blocking pool, so a
 /// command never stalls the async runtime that serves the window.
 async fn blocking<T: Send + 'static>(
@@ -282,7 +352,11 @@ pub async fn set_profile_password(profile_id: String, password: String) -> Resul
 }
 
 fn set_password_blocking(id: uuid::Uuid, password: &str) -> Result<(), String> {
-  let mut profile = load_profile(&id)?;
+  let lock = copy_lock(&id);
+  let _copy = lock
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let profile = load_profile(&id)?;
 
   if profile.password_protected {
     return Err(err_code("PROFILE_ALREADY_PROTECTED"));
@@ -305,6 +379,14 @@ fn set_password_blocking(id: uuid::Uuid, password: &str) -> Result<(), String> {
   }
 
   let plaintext_dir = profile_data_dir(&profile);
+  sealed_swap::settle(&profile, &plaintext_dir).map_err(err_internal)?;
+  refuse_unknown_seal(&profile)?;
+  if contents(&plaintext_dir) == Contents::Nothing {
+    // Only its record is here; the files on its own computer would stay open.
+    if let Some(refusal) = crate::browser_runner::local_os_refusal(&profile) {
+      return Err(refusal);
+    }
+  }
   // An empty/missing profile dir is fine — we just produce an encrypted dir
   // that contains only the verifier file. This lets callers attach a password
   // immediately on creation, before the browser has run.
@@ -316,35 +398,21 @@ fn set_password_blocking(id: uuid::Uuid, password: &str) -> Result<(), String> {
   let key = derive_profile_key(password, &salt).map_err(err_internal)?;
 
   // Encrypt into a sibling staging dir, then atomically swap.
-  let staging = plaintext_dir.with_extension("encrypting");
-  if staging.exists() {
-    let _ = std::fs::remove_dir_all(&staging);
-  }
+  let staging = sealed_swap::staging(&plaintext_dir, true);
   encrypt_profile_dir(&key, &plaintext_dir, &staging, SEALED_EXCLUDE_PATTERNS)
     .map_err(err_internal)?;
 
-  // Move plaintext aside, swap in encrypted, then delete plaintext.
-  let backup = plaintext_dir.with_extension("plaintext-backup");
-  if backup.exists() {
-    let _ = std::fs::remove_dir_all(&backup);
-  }
-  std::fs::rename(&plaintext_dir, &backup).map_err(err_internal)?;
-  if let Err(e) = std::fs::rename(&staging, &plaintext_dir) {
-    let _ = std::fs::rename(&backup, &plaintext_dir);
-    return Err(err_internal(e));
-  }
-  if let Err(e) = std::fs::remove_dir_all(&backup) {
-    log::warn!(
-      "Plaintext backup removal failed path=\"{}\" err=\"{e}\"",
-      backup.display()
-    );
-  }
-
-  profile.password_protected = true;
-  profile.encryption_salt = Some(salt);
-  ProfileManager::instance()
-    .save_profile(&profile)
-    .map_err(err_internal)?;
+  // The readable files go only once the salt is saved: without it nothing
+  // opens the sealed ones.
+  let swapped = sealed_swap::swap(&plaintext_dir, false).map_err(err_internal)?;
+  let profile = match store_salt(&id, Some(salt)) {
+    Ok(stored) => stored,
+    Err(e) => {
+      swapped.undo();
+      return Err(e);
+    }
+  };
+  swapped.keep();
 
   cache_key(id, key);
   crate::sync::queue_profile_sync_if_eligible(&profile);
@@ -383,11 +451,7 @@ pub async fn verify_profile_password(profile_id: String, password: String) -> Re
         clear_failed_attempts(&id);
         Ok(())
       }
-      Err(crate::profile::encryption::PasswordError::WrongPassword) => {
-        record_failed_attempt(id);
-        Err(err_code("INCORRECT_PASSWORD"))
-      }
-      Err(other) => Err(err_internal(other)),
+      Err(e) => Err(refused(id, e)),
     }
   })
   .await
@@ -418,11 +482,7 @@ pub async fn unlock_profile(profile_id: String, password: String) -> Result<(), 
         clear_failed_attempts(&id);
         Ok(())
       }
-      Err(crate::profile::encryption::PasswordError::WrongPassword) => {
-        record_failed_attempt(id);
-        Err(err_code("INCORRECT_PASSWORD"))
-      }
-      Err(other) => Err(err_internal(other)),
+      Err(e) => Err(refused(id, e)),
     }
   })
   .await
@@ -496,7 +556,7 @@ pub async fn change_profile_password(
 
 fn change_password_blocking(
   id: uuid::Uuid,
-  mut profile: crate::profile::BrowserProfile,
+  profile: BrowserProfile,
   old_password: &str,
   new_password: &str,
 ) -> Result<(), String> {
@@ -511,19 +571,13 @@ fn change_password_blocking(
   let old_key = derive_profile_key(old_password, old_salt).map_err(err_internal)?;
   let dir = profile_data_dir(&profile);
   if let Err(e) = verify_key_against_dir(&old_key, &dir) {
-    return match e {
-      crate::profile::encryption::PasswordError::WrongPassword => {
-        record_failed_attempt(id);
-        Err(err_code("INCORRECT_PASSWORD"))
-      }
-      other => Err(err_internal(other)),
-    };
+    return Err(refused(id, e));
   }
   clear_failed_attempts(&id);
 
   let new_salt = fresh_salt();
   let new_key = derive_profile_key(new_password, &new_salt).map_err(err_internal)?;
-  {
+  let profile = {
     let lock = copy_lock(&id);
     let _copy = lock
       .lock()
@@ -531,16 +585,26 @@ fn change_password_blocking(
     // A copy with changes the old key has not sealed yet would otherwise keep
     // them out of the sealed profile for good.
     seal_copy(&id, &dir, Some(&old_key), true).map_err(seal_error)?;
-    let damaged = rekey_profile_dir(&old_key, &new_key, &dir).map_err(err_internal)?;
-    if damaged > 0 {
-      log::error!("Damaged sealed files dropped on password change profile={id} count={damaged}");
+    let rekeyed = rekey_profile_dir(&old_key, &new_key, &dir).map_err(err_internal)?;
+    if rekeyed.damaged > 0 {
+      log::error!(
+        "Damaged sealed files dropped on password change profile={id} count={}",
+        rekeyed.damaged
+      );
     }
-  }
-
-  profile.encryption_salt = Some(new_salt);
-  ProfileManager::instance()
-    .save_profile(&profile)
-    .map_err(err_internal)?;
+    // From this write on the new password opens the profile, before it the old.
+    let stored = match store_salt(&id, Some(new_salt)) {
+      Ok(stored) => stored,
+      Err(e) => {
+        rekeyed.undo();
+        return Err(e);
+      }
+    };
+    if let Err(e) = rekeyed.finish(&dir) {
+      log::warn!("Files of the earlier password left profile={id} err=\"{e}\"");
+    }
+    stored
+  };
 
   drop_cached_key(&id);
   cache_key(id, new_key);
@@ -572,11 +636,26 @@ pub async fn remove_profile_password(profile_id: String, password: String) -> Re
 
 fn remove_password_blocking(
   id: uuid::Uuid,
-  mut profile: crate::profile::BrowserProfile,
+  profile: BrowserProfile,
   password: &str,
 ) -> Result<(), String> {
   if let Err(secs) = check_lockout(&id) {
     return Err(err_with("LOCKED_OUT", &[("seconds", secs.to_string())]));
+  }
+
+  let encrypted_dir = profile_data_dir(&profile);
+  let lock = copy_lock(&id);
+  let _copy = lock
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  sealed_swap::settle(&profile, &encrypted_dir).map_err(err_internal)?;
+  if contents(&encrypted_dir) == Contents::Plain {
+    // Removed on another device already: there is nothing left to open, and a
+    // copy decrypted before that is older than these files.
+    let profile = store_salt(&id, None)?;
+    crate::ephemeral_dirs::remove_ephemeral_dir(&id.to_string());
+    password_removed(&id, &profile);
+    return Ok(());
   }
 
   let salt = profile
@@ -584,31 +663,17 @@ fn remove_password_blocking(
     .as_deref()
     .ok_or_else(|| err_code("PROFILE_MISSING_SALT"))?;
   let key = derive_profile_key(password, salt).map_err(err_internal)?;
-  let encrypted_dir = profile_data_dir(&profile);
   if let Err(e) = verify_key_against_dir(&key, &encrypted_dir) {
-    return match e {
-      crate::profile::encryption::PasswordError::WrongPassword => {
-        record_failed_attempt(id);
-        Err(err_code("INCORRECT_PASSWORD"))
-      }
-      other => Err(err_internal(other)),
-    };
+    return Err(refused(id, e));
   }
   clear_failed_attempts(&id);
 
-  let lock = copy_lock(&id);
-  let _copy = lock
-    .lock()
-    .unwrap_or_else(std::sync::PoisonError::into_inner);
   seal_copy(&id, &encrypted_dir, Some(&key), false).map_err(seal_error)?;
   // Debris an earlier erase left; the profile is about to be plaintext where
   // it lives, and no copy of it may linger elsewhere.
   crate::ephemeral_dirs::remove_ephemeral_dir(&id.to_string());
 
-  let staging = encrypted_dir.with_extension("decrypting");
-  if staging.exists() {
-    let _ = std::fs::remove_dir_all(&staging);
-  }
+  let staging = sealed_swap::staging(&encrypted_dir, false);
   let decrypted = decrypt_profile_dir(&key, &encrypted_dir, &staging).map_err(err_internal)?;
   if decrypted.unreadable > 0 {
     log::error!(
@@ -617,32 +682,23 @@ fn remove_password_blocking(
     );
   }
 
-  let backup = encrypted_dir.with_extension("encrypted-backup");
-  if backup.exists() {
-    let _ = std::fs::remove_dir_all(&backup);
-  }
-  std::fs::rename(&encrypted_dir, &backup).map_err(err_internal)?;
-  if let Err(e) = std::fs::rename(&staging, &encrypted_dir) {
-    let _ = std::fs::rename(&backup, &encrypted_dir);
-    return Err(err_internal(e));
-  }
-  if let Err(e) = std::fs::remove_dir_all(&backup) {
-    log::warn!(
-      "Encrypted backup removal failed path=\"{}\" err=\"{e}\"",
-      backup.display()
-    );
-  }
-
-  profile.password_protected = false;
-  profile.encryption_salt = None;
-  ProfileManager::instance()
-    .save_profile(&profile)
-    .map_err(err_internal)?;
-
-  drop_cached_key(&id);
-  crate::sync::queue_profile_sync_if_eligible(&profile);
-  emit_profiles_changed();
+  let swapped = sealed_swap::swap(&encrypted_dir, true).map_err(err_internal)?;
+  let profile = match store_salt(&id, None) {
+    Ok(stored) => stored,
+    Err(e) => {
+      swapped.undo();
+      return Err(e);
+    }
+  };
+  swapped.keep();
+  password_removed(&id, &profile);
   Ok(())
+}
+
+fn password_removed(id: &uuid::Uuid, profile: &BrowserProfile) {
+  drop_cached_key(id);
+  crate::sync::queue_profile_sync_if_eligible(profile);
+  emit_profiles_changed();
 }
 
 // ---------- the decrypted copy a launch runs on ----------
@@ -790,11 +846,19 @@ pub fn discard_copy(profile_id: &uuid::Uuid) {
 
 /// Why a copy was not sealed.
 enum SealError {
-  /// The profile is locked; the copy waits for the next unlock.
+  /// The profile is locked, or its password changed on another device; the
+  /// copy waits for the next unlock.
   NoKey,
   /// A browser still runs on the copy.
   InUse(Vec<u32>),
   Failed(String),
+}
+
+/// Whether sync brought a newer sealed profile while this copy waited, unused.
+/// Sealing the copy would take the newer files back.
+fn is_outdated(dir: &Path, record: &CopyRecord, store: &Path) -> bool {
+  record.sealed != sealed_stamp(store)
+    && !has_changes(dir, SEALED_EXCLUDE_PATTERNS, &record.files).unwrap_or(true)
 }
 
 /// Seal the profile's decrypted copy, if it has one with changes to seal, then
@@ -815,7 +879,18 @@ fn seal_copy(
   let key = key.ok_or(SealError::NoKey)?;
   wait_until_released(&dir).map_err(SealError::InUse)?;
   let started = Instant::now();
-  let rewrote = seal(key, &dir, store, &record.files).map_err(SealError::Failed)?;
+  let rewrote = if is_outdated(&dir, &record, store) {
+    0
+  } else {
+    if matches!(
+      verify_key_against_dir(key, store),
+      Err(PasswordError::WrongPassword)
+    ) {
+      drop_cached_key(profile_id);
+      return Err(SealError::NoKey);
+    }
+    seal(key, &dir, store, &record.files).map_err(SealError::Failed)?
+  };
   log::info!(
     "Profile re-encrypted profile={profile_id} changed_files={rewrote} keep_decrypted={keep} elapsed_ms={}",
     started.elapsed().as_millis()
@@ -842,6 +917,17 @@ pub fn prepare_for_launch(profile: &crate::profile::BrowserProfile) -> Result<Pa
   let _copy = lock
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner);
+  match verify_key_against_dir(&key, &store) {
+    // Changed on another device: the held key opens nothing any more.
+    Err(PasswordError::WrongPassword) => {
+      drop_cached_key(&id);
+      return Err(err_code("PROFILE_LOCKED"));
+    }
+    Err(e @ PasswordError::NotSealed) => return Err(key_error(e)),
+    // The rest is for the steps below to answer: a copy that waits here can
+    // still write the sealed folder anew.
+    _ => {}
+  }
 
   let id_str = id.to_string();
   let mut dir = match crate::ephemeral_dirs::get_ephemeral_dir(&id_str) {
@@ -856,12 +942,10 @@ pub fn prepare_for_launch(profile: &crate::profile::BrowserProfile) -> Result<Pa
   }
 
   if let Some(record) = read_record(&dir) {
-    let replaced = record.sealed != sealed_stamp(&store);
-    if replaced && !has_changes(&dir, SEALED_EXCLUDE_PATTERNS, &record.files).unwrap_or(true) {
-      // Sync brought a newer sealed profile while this copy waited, unused.
+    if is_outdated(&dir, &record, &store) {
       log::info!("Kept decrypted copy replaced by a newer sealed profile profile={id}");
     } else {
-      if replaced {
+      if record.sealed != sealed_stamp(&store) {
         log::warn!(
           "Sealed profile changed while its decrypted copy had changes, the copy's files win profile={id}"
         );
@@ -900,10 +984,7 @@ pub fn prepare_for_launch(profile: &crate::profile::BrowserProfile) -> Result<Pa
   }
 
   let decrypted = decrypt_profile_dir(&key, &store, &dir)
-    .map_err(|e| match e {
-      PasswordError::WrongPassword => err_code("INCORRECT_PASSWORD"),
-      other => err_internal(other),
-    })
+    .map_err(key_error)
     .and_then(|decrypted| {
       write_record(&dir, decrypted.baseline, &store)
         .map(|()| decrypted.unreadable)

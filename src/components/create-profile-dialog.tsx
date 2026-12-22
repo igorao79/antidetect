@@ -1765,6 +1765,7 @@ export function CreateProfileForm({
       <ProxyGeneratorDialog
         isOpen={showProxyGenerator}
         single
+        browsers={[engine]}
         onClose={() => setShowProxyGenerator(false)}
         onGenerated={([proxy]) => {
           if (!proxy) return;

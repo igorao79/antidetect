@@ -99,13 +99,16 @@ fn host_chip() -> Option<&'static str> {
     .as_deref()
 }
 
-/// Where a launch comes out, as far as it could be measured.
+/// Where a launch comes out. Empty for a direct connection that could not be
+/// located: this computer is then where it is.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExitPlace {
   pub timezone: Option<String>,
   /// The main language of the exit country, e.g. `de-DE`.
   pub locale: Option<String>,
   pub coordinates: Option<(f64, f64)>,
+  /// The address sites see.
+  pub ip: Option<String>,
 }
 
 /// `navigator.languages` for a profile speaking `tag`, most preferred first,
@@ -140,6 +143,22 @@ fn launch_language(config: &FuryConfig, place: &ExitPlace) -> String {
 
 fn system_timezone() -> String {
   iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_string())
+}
+
+/// What WebRTC says of this launch: the exit's address and, as Chrome names a
+/// local one, a random `.local` name that is new at every launch. The core
+/// announces them without opening a socket (Fury's `add_webrtc_exit`), where a
+/// browser that names no address at all stands out. An exit without an IPv4
+/// address keeps announcing none.
+fn announce_exit(core: &mut serde_json::Value, exit_ip: Option<&str>) {
+  let Some(ip) = exit_ip.filter(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok()) else {
+    return;
+  };
+  if let Some(webrtc) = core.get_mut("webrtc").and_then(|v| v.as_object_mut()) {
+    let name = format!("{}.local", uuid::Uuid::new_v4());
+    webrtc.insert("publicIp".to_string(), ip.into());
+    webrtc.insert("hostName".to_string(), name.into());
+  }
 }
 
 /// The Chromium version of the core, e.g. `158.0.8127.89`.
@@ -190,7 +209,8 @@ pub fn launch_config(
     chrome_major: version.major,
     chrome_full_version: version.full.clone(),
   };
-  let core = persona.derive_core_config(seed, &context);
+  let mut core = persona.derive_core_config(seed, &context);
+  announce_exit(&mut core, place.ip.as_deref());
   if let Err(missing) = fury_shared::fingerprint::check_core_config(&core) {
     log::error!(
       "Fury config incomplete persona={} missing=\"{}\"",
@@ -261,6 +281,7 @@ mod tests {
       timezone: Some("Europe/Berlin".into()),
       locale: Some("de-DE".into()),
       coordinates: Some((52.52, 13.405)),
+      ip: Some("203.0.113.7".into()),
     };
     let version = CoreVersion::parse("158.0.8127.89").unwrap();
     let launch = launch_config(&config, &place, &version).expect("a config");
@@ -270,6 +291,38 @@ mod tests {
     assert!(text.contains("Europe/Berlin"), "{text}");
     assert!(text.contains("de-DE"), "{text}");
     assert!(text.contains("158.0.8127.89"), "{text}");
+  }
+
+  #[test]
+  fn webrtc_names_the_exit_and_still_opens_no_way_past_the_proxy() {
+    let config = FuryConfig::new_profile();
+    let version = CoreVersion::parse("158.0.8127.89").unwrap();
+    let webrtc = |ip: Option<&str>| {
+      let place = ExitPlace {
+        timezone: Some("Europe/Berlin".into()),
+        ip: ip.map(str::to_string),
+        ..Default::default()
+      };
+      launch_config(&config, &place, &version).unwrap().core["webrtc"].clone()
+    };
+
+    let first = webrtc(Some("203.0.113.7"));
+    assert_eq!(first["publicIp"], "203.0.113.7");
+    assert_eq!(first["ipHandlingPolicy"], "disable_non_proxied_udp");
+    let name = first["hostName"].as_str().unwrap();
+    assert!(uuid::Uuid::parse_str(name.strip_suffix(".local").unwrap()).is_ok());
+    assert_ne!(
+      webrtc(Some("203.0.113.7"))["hostName"],
+      first["hostName"],
+      "a new name at every launch"
+    );
+
+    for unannounced in [None, Some("2001:db8::7")] {
+      let webrtc = webrtc(unannounced);
+      assert_eq!(webrtc.get("publicIp"), None);
+      assert_eq!(webrtc.get("hostName"), None);
+      assert_eq!(webrtc["ipHandlingPolicy"], "disable_non_proxied_udp");
+    }
   }
 
   #[test]

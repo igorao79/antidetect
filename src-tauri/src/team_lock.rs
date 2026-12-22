@@ -509,12 +509,16 @@ fn lock_conflict_error(
 /// subscription), then this device's sync lease (one device at a time,
 /// `sync::lease`). A teammate's lock is checked first and is the one refusal
 /// shown; a refused lease gives the lock back.
+/// A download that was cut off while it changed the profile is finished first,
+/// shared or not any more, or the launch is refused.
 /// Returns whether anything was taken, so a caller that unwinds a failed
 /// launch releases only what it acquired. Releasing unconditionally would drop
 /// a lock a REST handler up the stack still owns.
 pub async fn acquire_team_lock_if_needed(
   profile: &crate::profile::BrowserProfile,
 ) -> Result<bool, String> {
+  crate::sync::finish_interrupted_download(&profile.id.to_string()).await?;
+  crate::profile::password::refuse_unknown_seal(profile)?;
   if !profile.is_sync_enabled() {
     return Ok(false);
   }
@@ -558,6 +562,42 @@ async fn acquire_cloud_lock(profile: &crate::profile::BrowserProfile) -> Result<
     .acquire_lock(&profile.id.to_string())
     .await
     .map(|()| true)
+}
+
+tokio::task_local! {
+  /// The profile whose files the current task is writing under `while_editing`.
+  static EDITING: String;
+}
+
+/// Runs `edit`, which writes into a stopped profile's files (a cookie or
+/// storage import), under what a launch takes. The newest copy comes down
+/// first, a device or teammate that runs the profile refuses the edit with
+/// `PROFILE_LEASE_HELD` or `PROFILE_LOCKED_BY_MEMBER`, and a successful edit
+/// is uploaded before the lease is freed. Another device that started from
+/// the copy before the edit would revoke the imported session. A nested call
+/// for the same profile runs under the outer one.
+pub async fn while_editing<T, Fut>(
+  profile: &crate::profile::BrowserProfile,
+  edit: impl FnOnce() -> Fut,
+) -> Result<T, String>
+where
+  Fut: std::future::Future<Output = Result<T, String>>,
+{
+  let profile_id = profile.id.to_string();
+  if EDITING.try_with(|id| *id == profile_id).unwrap_or(false) {
+    return edit().await;
+  }
+  let taken = acquire_team_lock_if_needed(profile).await?;
+  let result = EDITING.scope(profile_id.clone(), edit()).await;
+  if result.is_ok() && profile.is_sync_enabled() {
+    if let Some(scheduler) = crate::sync::get_global_scheduler() {
+      scheduler.queue_profile_sync(profile_id).await;
+    }
+  }
+  if taken {
+    release_team_lock_if_needed(profile).await;
+  }
+  result
 }
 
 /// Gives back what `acquire_team_lock_if_needed` took once the browser
@@ -659,6 +699,24 @@ pub async fn release_team_lock(profile_id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[tokio::test]
+  async fn a_nested_edit_runs_under_the_outer_one() {
+    let profile = crate::profile::BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      ..Default::default()
+    };
+    let written = while_editing(&profile, || async {
+      while_editing(&profile, || async { Ok::<_, String>(7) }).await
+    })
+    .await;
+    assert_eq!(written, Ok(7));
+    let refused: Result<(), String> = while_editing(&profile, || async {
+      Err("COOKIE_DB_UNAVAILABLE".to_string())
+    })
+    .await;
+    assert_eq!(refused, Err("COOKIE_DB_UNAVAILABLE".to_string()));
+  }
 
   #[test]
   fn a_users_own_remote_session_is_not_reported_as_a_teammate() {

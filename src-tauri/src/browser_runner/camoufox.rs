@@ -3,9 +3,10 @@
 //! Restored from upstream Donut (removed in 23859333c6) and adapted to the
 //! current launch pipeline via [`super::launch_network`].
 
-use super::engine_common::{exit_ip, force_kill, process_is_gone, require_location_database};
+use super::engine_common::{force_kill, located_exit, process_is_gone, require_location_database};
 use super::{emit_launch_stage, BrowserRunner};
 use crate::camoufox_manager::{CamoufoxConfig, CamoufoxManager};
+use crate::profile::manager::run_blocking;
 use crate::profile::BrowserProfile;
 use crate::proxy_manager::PROXY_MANAGER;
 use std::collections::HashMap;
@@ -15,17 +16,8 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Bring a stored fingerprint's location in line with where this launch comes
 /// out. It was located when it was generated, and the profile's proxy, or the
-/// address behind it, may have changed since. Left as stored when the user
-/// turned automatic location off or named an address, and when the exit
-/// cannot be measured.
-async fn refresh_location(
-  profile: &BrowserProfile,
-  config: &mut CamoufoxConfig,
-  local_proxy_url: &str,
-) {
-  if !config.location_follows_exit() {
-    return;
-  }
+/// address behind it, may have changed since.
+fn relocate(config: &mut CamoufoxConfig, exit_ip: &str) {
   let Some(stored) = config.fingerprint.as_deref() else {
     return;
   };
@@ -33,21 +25,34 @@ async fn refresh_location(
   else {
     return;
   };
-  let Some(ip) = exit_ip(profile, local_proxy_url).await else {
-    log::warn!(
-      "Could not measure the exit for Camoufox profile {}; keeping its stored location",
-      profile.name
-    );
-    return;
-  };
   let block_webrtc = config.block_webrtc.unwrap_or(false);
-  if crate::camoufox::geolocation::apply_exit_ip(&mut fingerprint, &ip, block_webrtc).is_none() {
-    return;
-  }
+  crate::camoufox::geolocation::apply_exit_ip(&mut fingerprint, exit_ip, block_webrtc);
   if let Ok(located) = serde_json::to_string(&fingerprint) {
     config.fingerprint = Some(located);
   }
 }
+
+/// The device with a graphics card, when it was drawn without one: earlier
+/// versions left it out of a profile with WebGL switched off, and a page would
+/// see this computer's card once it is on.
+fn with_graphics_card(fingerprint: &str) -> Option<String> {
+  let mut device: HashMap<String, serde_json::Value> = serde_json::from_str(fingerprint).ok()?;
+  if device.contains_key("webGl:renderer") {
+    return None;
+  }
+  let os = crate::camoufox::env_vars::determine_ua_os(device.get("navigator.userAgent")?.as_str()?);
+  match crate::camoufox::sample_webgl(os, None, None) {
+    Ok(card) => device.extend(card.config),
+    Err(e) => {
+      log::warn!("WebGL not drawn err=\"{e}\"");
+      return None;
+    }
+  }
+  serde_json::to_string(&device).ok()
+}
+
+/// How long a running browser may take to open a link given to it.
+const OPEN_URL_LIMIT: Duration = Duration::from_secs(15);
 
 impl BrowserRunner {
   pub(super) async fn launch_camoufox_internal(
@@ -61,10 +66,7 @@ impl BrowserRunner {
   ) -> Result<BrowserProfile, BoxError> {
     let camoufox_manager = CamoufoxManager::instance();
     let mut camoufox_config = profile.camoufox_config.clone().unwrap_or_else(|| {
-      log::info!(
-        "No camoufox config found for profile {}, using default",
-        profile.name
-      );
+      log::info!("No Camoufox config, using default profile={}", profile.id);
       CamoufoxConfig::default()
     });
 
@@ -74,6 +76,9 @@ impl BrowserRunner {
       require_location_database(&app_handle).await?;
     }
 
+    if super::launch_cancelled(&profile.id.to_string()) {
+      return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+    }
     emit_launch_stage(profile, "network", None);
     // Firefox's QUIC stack bypasses a configured proxy, so Camoufox keeps the
     // local HTTP proxy (QUIC is disabled in user.js) and HTTP CONNECT carries
@@ -93,16 +98,26 @@ impl BrowserRunner {
       camoufox_config.geoip = Some(serde_json::Value::Bool(true));
     }
 
+    // Left as stored when the user turned automatic location off or named an
+    // address.
+    let exit = if camoufox_config.location_follows_exit() {
+      located_exit(profile, &local_proxy_url).await?
+    } else {
+      None
+    };
+
     let mut updated_profile = profile.clone();
     let randomize = camoufox_config.randomize_fingerprint_on_launch == Some(true);
     if randomize || camoufox_config.fingerprint.is_none() {
       log::info!(
-        "Generating {} fingerprint for Camoufox profile: {}",
-        if randomize { "a random" } else { "a missing" },
-        profile.name
+        "Generating Camoufox fingerprint profile={} random={randomize}",
+        profile.id
       );
       let mut config_for_generation = camoufox_config.clone();
       config_for_generation.fingerprint = None;
+      if let Some(exit) = &exit {
+        config_for_generation.geoip = Some(serde_json::Value::String(exit.ip.clone()));
+      }
       let new_fingerprint = camoufox_manager
         .generate_fingerprint_config(&app_handle, profile, &config_for_generation)
         .await
@@ -120,7 +135,20 @@ impl BrowserRunner {
       }
       updated_profile.camoufox_config = Some(stored);
     } else {
-      refresh_location(profile, &mut camoufox_config, &local_proxy_url).await;
+      let completed = camoufox_config
+        .fingerprint
+        .as_deref()
+        .filter(|_| camoufox_config.block_webgl != Some(true))
+        .and_then(with_graphics_card);
+      if let Some(completed) = completed {
+        let mut stored = updated_profile.camoufox_config.clone().unwrap_or_default();
+        stored.fingerprint = Some(completed.clone());
+        updated_profile.camoufox_config = Some(stored);
+        camoufox_config.fingerprint = Some(completed);
+      }
+      if let Some(exit) = &exit {
+        relocate(&mut camoufox_config, &exit.ip);
+      }
     }
     if let Some(exit) = crate::proxy_reconnect::launch_exit_of_fingerprint(
       camoufox_config.location_follows_exit(),
@@ -130,8 +158,11 @@ impl BrowserRunner {
     }
 
     let override_profile_path = if profile.password_protected {
+      // Decrypts the whole profile.
+      let sealed = profile.clone();
       Some(
-        crate::profile::password::prepare_for_launch(profile)
+        run_blocking(move || crate::profile::password::prepare_for_launch(&sealed))
+          .await?
           .map_err(|e| -> BoxError { e.into() })?,
       )
     } else if profile.ephemeral {
@@ -143,6 +174,9 @@ impl BrowserRunner {
       None
     };
 
+    if super::launch_cancelled(&profile.id.to_string()) {
+      return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+    }
     emit_launch_stage(profile, "extensions", None);
     // Run even with no group: the installer must remove the xpis a group that
     // was unassigned left behind, while keeping the person's own add-ons.
@@ -150,23 +184,30 @@ impl BrowserRunner {
     let ext_profile_path = override_profile_path
       .clone()
       .unwrap_or_else(|| updated_profile.get_profile_data_path(&profiles_dir));
-    {
-      // Scoped so the manager lock is gone before the launch `.await`; holding
-      // a std::sync guard across it makes the whole Tauri command non-Send.
-      let mgr = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
-      match mgr.install_extensions_for_profile(&updated_profile, &ext_profile_path) {
+    let extended = updated_profile.clone();
+    run_blocking(move || {
+      let mgr = crate::extension_manager::EXTENSION_MANAGER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+      match mgr.install_extensions_for_profile(&extended, &ext_profile_path) {
         Ok(paths) if !paths.is_empty() => log::info!(
-          "Installed {} Firefox extensions for profile: {}",
-          paths.len(),
-          updated_profile.name
+          "Extensions installed profile={} count={}",
+          extended.id,
+          paths.len()
         ),
         Ok(_) => {}
-        Err(e) => log::warn!("Failed to install extensions for Camoufox profile: {e}"),
+        Err(e) => log::warn!(
+          "Extensions not installed profile={} err=\"{e}\"",
+          extended.id
+        ),
       }
-    }
+    })
+    .await?;
 
+    if super::launch_cancelled(&profile.id.to_string()) {
+      return Err(crate::backend_error("LAUNCH_CANCELLED").into());
+    }
     emit_launch_stage(profile, "starting", None);
-    log::info!("Launching Camoufox for profile: {}", profile.name);
     let camoufox_result = camoufox_manager
       .launch_camoufox_profile(
         app_handle.clone(),
@@ -178,7 +219,9 @@ impl BrowserRunner {
         headless,
       )
       .await
-      .map_err(|e| -> BoxError { format!("Failed to launch Camoufox: {e}").into() })?;
+      .map_err(|e| -> BoxError {
+        crate::wrap_backend_error(e, "Failed to launch Camoufox").into()
+      })?;
 
     let Some(process_id) = camoufox_result.processId.filter(|pid| *pid != 0) else {
       let _ = camoufox_manager
@@ -192,7 +235,6 @@ impl BrowserRunner {
         .into(),
       );
     };
-    log::info!("Camoufox launched successfully with PID: {process_id}");
 
     if let Err(error) = network.commit(&updated_profile.id.to_string(), process_id) {
       let _ = camoufox_manager
@@ -201,7 +243,7 @@ impl BrowserRunner {
       return Err(error);
     }
 
-    self.record_launch(&mut updated_profile, process_id)?;
+    self.record_launch(profile, &mut updated_profile, process_id)?;
     Ok(updated_profile)
   }
 
@@ -225,12 +267,17 @@ impl BrowserRunner {
           .map_err(|e| format!("Failed to get Camoufox executable path: {e}"))?;
         // Firefox remoting: a second invocation on the same profile hands the
         // URL to the running instance.
-        let output = std::process::Command::new(&executable_path)
+        let handed_over = tokio::process::Command::new(&executable_path)
           .arg("-profile")
           .arg(&*profile_path_str)
           .arg("-new-tab")
           .arg(url)
-          .output()
+          .kill_on_drop(true)
+          .output();
+        // A browser that hangs never takes the link.
+        let output = tokio::time::timeout(OPEN_URL_LIMIT, handed_over)
+          .await
+          .map_err(|_| "Camoufox did not take the link in time")?
           .map_err(|e| format!("Failed to execute Camoufox: {e}"))?;
         if output.status.success() {
           Ok(())
@@ -255,18 +302,12 @@ impl BrowserRunner {
       crate::ephemeral_dirs::get_effective_profile_path(profile, &profiles_dir);
     let profile_path_str = profile_data_path.to_string_lossy().to_string();
 
-    log::info!(
-      "Attempting to kill Camoufox process for profile: {} (ID: {})",
-      profile.name,
-      profile.id
-    );
-
     let profile_id_str = profile.id.to_string();
     if let Err(e) = PROXY_MANAGER
       .stop_proxy_by_profile_id(app_handle.clone(), &profile_id_str)
       .await
     {
-      log::warn!("Warning: Failed to stop proxy for profile {profile_id_str}: {e}");
+      log::warn!("Proxy worker not stopped profile={profile_id_str} err=\"{e}\"");
     }
 
     let stopped = match camoufox_manager
@@ -283,50 +324,45 @@ impl BrowserRunner {
           .await;
         match (instance.processId, stop_result) {
           (Some(pid), Ok(true)) => {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            process_is_gone(pid) || force_kill(pid, &profile_path_str).await
+            crate::proxy_storage::wait_for_exit(pid, Duration::from_millis(500)).await
+              || force_kill(pid, &profile_path_str).await
           }
           (Some(pid), Ok(false) | Err(_)) => force_kill(pid, &profile_path_str).await,
           (None, Ok(stopped)) => stopped,
           (None, Err(e)) => {
-            log::error!("Error stopping Camoufox process {}: {e}", instance.id);
+            log::error!(
+              "Camoufox stop failed profile={profile_id_str} id={} err=\"{e}\"",
+              instance.id
+            );
             false
           }
         }
       }
       Ok(None) => true,
       Err(e) => {
-        log::error!(
-          "Error finding Camoufox process for profile {}: {e}",
-          profile.name
-        );
+        log::error!("Camoufox process lookup failed profile={profile_id_str} err=\"{e}\"");
         false
       }
     };
 
     if !stopped {
-      return Err(
-        format!(
-          "Failed to stop Camoufox process for profile {} - process may still be running",
-          profile.name
-        )
-        .into(),
-      );
+      return Err(format!("Camoufox of profile {profile_id_str} may still be running").into());
     }
 
     self.finish_stop(&app_handle, profile).await
   }
 }
 
-/// Quit the browser over WebDriver BiDi and wait for it to exit, so it saves
-/// its session; SIGTERM, the fallback, leaves Firefox no time to.
+/// Ask the browser to quit and wait for it to exit, so it saves its session;
+/// SIGTERM, the fallback, leaves Firefox no time to.
 async fn closed_gracefully(instance: &crate::camoufox_manager::CamoufoxLaunchResult) -> bool {
   let (Some(pid), Some(port)) = (instance.processId, instance.cdp_port) else {
     return false;
   };
-  // A synchronizer session holds the one BiDi session Firefox allows.
+  // The synchronizer's own session ends first, so it does not take the quit
+  // for a browser that died.
   crate::synchronizer_bidi::release(port).await;
-  if !crate::camoufox_manager::close_over_bidi(port).await {
+  if !crate::camoufox::quit::request_quit(port).await {
     return false;
   }
   for _ in 0..40 {
@@ -335,6 +371,22 @@ async fn closed_gracefully(instance: &crate::camoufox_manager::CamoufoxLaunchRes
     }
     tokio::time::sleep(Duration::from_millis(250)).await;
   }
-  log::warn!("Camoufox {pid} was asked to quit and is still running; stopping it");
+  log::warn!("Camoufox still running after it was asked to quit, stopping it pid={pid}");
   false
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_device_without_a_graphics_card_gets_one_and_keeps_it() {
+    let agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0";
+    let bare = serde_json::json!({ "navigator.userAgent": agent, "canvas:seed": 7 }).to_string();
+    let completed = with_graphics_card(&bare).unwrap();
+    let device: serde_json::Value = serde_json::from_str(&completed).unwrap();
+    assert!(device["webGl:renderer"].is_string());
+    assert_eq!(device["canvas:seed"], 7);
+    assert_eq!(with_graphics_card(&completed), None);
+  }
 }

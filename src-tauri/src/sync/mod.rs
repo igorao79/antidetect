@@ -1,23 +1,31 @@
 pub mod account_server;
 mod client;
 pub mod config_entities;
+mod conflict_copy;
 mod conflicts;
 pub mod encryption;
 mod engine;
 pub mod health;
+mod incoming;
 pub mod lease;
 pub mod manifest;
+pub mod owed_deletes;
 pub mod pending_deletes;
 pub mod preflight;
+mod records;
 pub mod restore_points;
+mod retries;
 pub mod scheduler;
+mod shared_here;
 pub mod subscription;
 pub mod types;
+mod withdraw;
 
 pub use client::SyncClient;
 pub use encryption::{
   check_has_e2e_password, delete_e2e_password, set_e2e_password, verify_e2e_password,
 };
+pub(crate) use engine::profile_sync_lock;
 pub use engine::{
   awaits_first_download, cancel_profile_sync, download_before_first_launch,
   enable_extension_group_sync_if_needed, enable_group_sync_if_needed, enable_proxy_sync_if_needed,
@@ -31,6 +39,9 @@ pub use engine::{
   set_proxy_sync_enabled, set_vpn_sync_enabled, sync_needs_cloud_backup_plan, sync_profile,
   trigger_sync_for_profile, ProfileSyncOutcome, SyncEngine,
 };
+pub(crate) use incoming::{
+  settle as finish_interrupted_download, settle_all as finish_interrupted_downloads,
+};
 pub use manifest::{
   compute_diff, compute_diff_with_bias, generate_manifest, DiffBias, HashCache, ManifestDiff,
   SyncManifest,
@@ -39,6 +50,7 @@ pub use preflight::{check_sync_server, check_sync_server_connection, SyncServerC
 pub use scheduler::{get_global_scheduler, set_global_scheduler, SyncScheduler};
 pub use subscription::{SubscriptionManager, SyncWorkItem};
 pub use types::{SyncError, SyncResult};
+pub(crate) use withdraw::after_sharing as withdraw_after_sharing;
 
 /// The live subscription, held so it can be stopped.
 ///
@@ -61,6 +73,7 @@ pub fn stop_pipeline() {
   if let Some(scheduler) = get_global_scheduler() {
     scheduler.stop();
   }
+  retries::forget_all();
   health::reset();
   if let Ok(mut guard) = GLOBAL_SUBSCRIPTION.lock() {
     if let Some(subscription) = guard.as_mut() {
@@ -68,6 +81,44 @@ pub fn stop_pipeline() {
     }
     *guard = None;
   }
+}
+
+/// How long leaving a server waits for the transfers it cuts off.
+const LEAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Leave the sync server for good or for another one, its settings already
+/// cleared: every transfer still running for it ends, and nothing of it is
+/// written here once this returns.
+pub async fn leave_server() {
+  stop_pipeline();
+  if !client::end_run(LEAVE_LIMIT).await {
+    log::warn!("Sync with the server being left did not end in time");
+  }
+}
+
+/// How long a quit waits for the uploads of profiles that just closed.
+const QUIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Let the uploads of profiles whose browsers closed finish before the app
+/// goes: another device would start from the copy without that session.
+pub async fn finish_uploads_before_quit() {
+  let Some(scheduler) = get_global_scheduler() else {
+    return;
+  };
+  let started = std::time::Instant::now();
+  let mut left = scheduler.sessions_to_upload().await;
+  if left == 0 {
+    return;
+  }
+  log::info!("Quit waits for profile uploads profiles={left}");
+  while left > 0 && started.elapsed() < QUIT_LIMIT {
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    left = scheduler.sessions_to_upload().await;
+  }
+  log::info!(
+    "Quit goes on after profile uploads left={left} waited_ms={}",
+    started.elapsed().as_millis()
+  );
 }
 
 pub fn stop_subscription() {
@@ -153,6 +204,7 @@ pub async fn start_pipeline(app_handle: tauri::AppHandle) {
 
   match SyncEngine::create_from_settings(&app_handle).await {
     Ok(engine) => {
+      owed_deletes::settle(&engine).await;
       if let Err(e) = engine.check_for_missing_synced_profiles(&app_handle).await {
         log::warn!("Missing profile check failed err=\"{e}\"");
       }

@@ -16,6 +16,7 @@ mod camoufox;
 mod engine_common;
 mod fury;
 mod launch_network;
+pub(crate) mod launch_route;
 
 static PROFILE_LAUNCH_LOCKS: LazyLock<
   tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -42,7 +43,7 @@ async fn profile_launch_lock(profile_id: &str) -> Arc<tokio::sync::Mutex<()>> {
     .clone()
 }
 
-async fn lock_profile_launch(profile_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+pub(crate) async fn lock_profile_launch(profile_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
   profile_launch_lock(profile_id).await.lock_owned().await
 }
 
@@ -208,7 +209,7 @@ fn log_launch_failure(profile: &BrowserProfile, err: &str, started: std::time::I
 /// Why this machine refuses to launch the profile locally, or `None` when it
 /// may. A Wayfern profile is never refused for the OS that created it.
 /// `PROFILE_OTHER_OS`, with the OS the profile belongs to when it is known.
-fn local_os_refusal(profile: &BrowserProfile) -> Option<String> {
+pub(crate) fn local_os_refusal(profile: &BrowserProfile) -> Option<String> {
   profile
     .is_cross_os()
     .then(|| match profile.host_os.as_deref() {
@@ -333,7 +334,7 @@ impl BrowserRunner {
         .unwrap_or(true)
   }
 
-  fn fire_launch_hook(profile: &BrowserProfile) {
+  fn fire_launch_hook(profile: &BrowserProfile, local_proxy: &ProxySettings) {
     let Some(raw_url) = profile.launch_hook.as_deref() else {
       return;
     };
@@ -361,14 +362,12 @@ impl BrowserRunner {
       return;
     }
 
+    let client = launch_route::hook_client(&parsed, local_proxy);
     let url = parsed.to_string();
     let profile_id = profile.id;
 
     tokio::spawn(async move {
-      let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-      {
+      let client = match client {
         Ok(c) => c,
         Err(e) => {
           log::warn!(
@@ -429,9 +428,12 @@ impl BrowserRunner {
     let browser = crate::browser::create_browser(browser_type);
 
     // Construct browser directory path: binaries/<browser>/<version>/
-    let mut browser_dir = self.get_binaries_dir();
-    browser_dir.push(&profile.browser);
-    browser_dir.push(&profile.version);
+    let browser_dir = crate::engine_version::install_dir(
+      &self.get_binaries_dir(),
+      &profile.browser,
+      &profile.version,
+    )
+    .ok_or_else(|| crate::backend_error("ENGINE_VERSION_INVALID"))?;
 
     // Get platform-specific executable path
     browser
@@ -453,6 +455,7 @@ impl BrowserRunner {
     kind: crate::wayfern_manager::LaunchKind,
     gate: &crate::launch_gate::FingerprintGate,
   ) -> Result<BrowserProfile, Box<dyn std::error::Error + Send + Sync>> {
+    let profile = &crate::engine_version::on_installed_engine(&app_handle, profile)?;
     if profile.browser == "camoufox" {
       return self
         .launch_camoufox_internal(
@@ -667,10 +670,6 @@ impl BrowserRunner {
           })
         });
 
-      // Past the gate: this launch is really happening, so tell the user's
-      // webhook exactly once.
-      Self::fire_launch_hook(profile);
-
       // Start the proxy and get local proxy settings
       // If proxy startup fails, DO NOT launch Wayfern - it requires local proxy
       let profile_id_str = profile.id.to_string();
@@ -695,6 +694,10 @@ impl BrowserRunner {
         )
         .await
         .map_err(|e| crate::wrap_backend_error(e, "Failed to start local proxy for Wayfern"))?;
+
+      // Past the gate: this launch is really happening, so tell the user's
+      // webhook exactly once.
+      Self::fire_launch_hook(profile, &local_proxy);
 
       // If any step below fails before the browser is up, the detached worker
       // must be stopped here: its config never gets a browser_pid, so neither
@@ -1266,12 +1269,29 @@ impl BrowserRunner {
       .await
   }
 
+  /// Stop the profile's browser. Runs to the end on its own task: an API client
+  /// that hangs up must not leave a browser half stopped or a profile unsealed.
   pub async fn kill_browser_process(
     &self,
     app_handle: tauri::AppHandle,
     profile: &BrowserProfile,
   ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let _profile_launch_guard = lock_profile_launch(&profile.id.to_string()).await;
+    let profile = profile.clone();
+    tauri::async_runtime::spawn(async move {
+      BrowserRunner::instance()
+        .kill_browser_process_locking(app_handle, &profile)
+        .await
+    })
+    .await
+    .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?
+  }
+
+  async fn kill_browser_process_locking(
+    &self,
+    app_handle: tauri::AppHandle,
+    profile: &BrowserProfile,
+  ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let launch_lock = lock_profile_launch(&profile.id.to_string()).await;
 
     // "Stop this profile" has to mean the browser that is actually running, and
     // for a profile on the leased fleet that browser is not on this machine.
@@ -1283,7 +1303,7 @@ impl BrowserRunner {
     }
 
     self
-      .kill_browser_process_unlocked(app_handle, profile)
+      .kill_browser_process_holding(app_handle, profile, &launch_lock)
       .await
   }
 
@@ -1332,10 +1352,13 @@ impl BrowserRunner {
     Ok(true)
   }
 
-  async fn kill_browser_process_unlocked(
+  /// The stop itself. The caller shows that it holds the profile's launch lock:
+  /// taking it again here would wait for itself for ever.
+  async fn kill_browser_process_holding(
     &self,
     app_handle: tauri::AppHandle,
     profile: &BrowserProfile,
+    _launch_lock: &tokio::sync::OwnedMutexGuard<()>,
   ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if profile.browser == "camoufox" {
       return self.kill_camoufox_process(app_handle, profile).await;
@@ -1681,15 +1704,10 @@ impl BrowserRunner {
     url: String,
     gate: crate::launch_gate::FingerprintGate,
   ) -> Result<(), String> {
-    // Get the profile by name
-    let profiles = self
+    let profile = self
       .profile_manager
-      .list_profiles()
-      .map_err(|e| format!("Failed to list profiles: {e}"))?;
-    let profile = profiles
-      .into_iter()
-      .find(|p| p.id.to_string() == profile_id)
-      .ok_or_else(|| format!("Profile '{profile_id}' not found"))?;
+      .find_profile(&profile_id)
+      .map_err(|e| e.to_string())?;
     let _profile_launch_guard = lock_profile_launch(&profile.id.to_string()).await;
 
     // A profile already open on the leased fleet is driven, not launched. This
@@ -1853,28 +1871,34 @@ async fn unwind_launch(profile: &BrowserProfile, acquired_team_lock: bool) {
 pub(crate) fn browser_is_running_for(profile_id: &str) -> bool {
   BrowserRunner::instance()
     .profile_manager
-    .list_profiles()
+    .find_profile(profile_id)
     .ok()
-    .and_then(|profiles| {
-      profiles
-        .into_iter()
-        .find(|p| p.id.to_string() == profile_id)
-        .map(|p| {
-          p.process_id
-            .is_some_and(crate::proxy_storage::is_process_running)
-        })
-    })
-    .unwrap_or(false)
+    .and_then(|profile| profile.process_id)
+    .is_some_and(crate::proxy_storage::is_process_running)
 }
 
+/// Launch a profile's browser. Runs to the end on its own task: an API client
+/// that hangs up or times out would otherwise drop the launch between two
+/// steps, with a browser nobody recorded.
 pub async fn launch_browser_profile_impl(
   app_handle: tauri::AppHandle,
   profile: BrowserProfile,
   url: Option<String>,
   options: LaunchOptions,
 ) -> Result<BrowserProfile, String> {
+  tauri::async_runtime::spawn(launch_to_the_end(app_handle, profile, url, options))
+    .await
+    .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?
+}
+
+async fn launch_to_the_end(
+  app_handle: tauri::AppHandle,
+  profile: BrowserProfile,
+  url: Option<String>,
+  options: LaunchOptions,
+) -> Result<BrowserProfile, String> {
   let cancel = LaunchCancel::register(&profile.id.to_string());
-  let _profile_launch_guard = lock_profile_launch(&profile.id.to_string()).await;
+  let launch_lock = lock_profile_launch(&profile.id.to_string()).await;
   let started = std::time::Instant::now();
   emit_launch_stage(&profile, "queued", None);
   let mut result = if cancel.is_set() {
@@ -1892,7 +1916,10 @@ pub async fn launch_browser_profile_impl(
   // stopped again rather than left running against the person's choice.
   if let (true, Ok(launched)) = (cancel.is_set(), &result) {
     let launched = launched.clone();
-    if let Err(e) = kill_browser_profile(app_handle.clone(), launched).await {
+    let stopped = BrowserRunner::instance()
+      .kill_browser_process_holding(app_handle.clone(), &launched, &launch_lock)
+      .await;
+    if let Err(e) = after_kill(app_handle.clone(), launched, stopped).await {
       log::warn!(
         "Cancelled launch left its browser running profile={} err=\"{}\"",
         profile.id,
@@ -1997,15 +2024,12 @@ async fn launch_browser_profile_tracked(
   let browser_runner = BrowserRunner::instance();
 
   // Resolve the most up-to-date profile from disk by ID to avoid using stale proxy_id/browser state
-  let profile_for_launch = match browser_runner
+  let stored = browser_runner
     .profile_manager
-    .list_profiles()
-    .map_err(|e| format!("Failed to list profiles: {e}"))
-  {
-    Ok(profiles) => profiles
-      .into_iter()
-      .find(|p| p.id == profile.id)
-      .unwrap_or_else(|| profile.clone()),
+    .lookup_profile(&profile.id)
+    .map_err(|e| format!("Failed to list profiles: {e}"));
+  let profile_for_launch = match stored {
+    Ok(stored) => stored.unwrap_or_else(|| profile.clone()),
     Err(e) => {
       unwind_launch(&profile, acquired_team_lock).await;
       return Err(e);
@@ -2110,12 +2134,19 @@ pub async fn kill_browser_profile(
   app_handle: tauri::AppHandle,
   profile: BrowserProfile,
 ) -> Result<(), String> {
-  let browser_runner = BrowserRunner::instance();
-
-  match browser_runner
+  let stopped = BrowserRunner::instance()
     .kill_browser_process(app_handle.clone(), &profile)
-    .await
-  {
+    .await;
+  after_kill(app_handle, profile, stopped).await
+}
+
+/// What follows a stop, whichever way it went.
+async fn after_kill(
+  app_handle: tauri::AppHandle,
+  profile: BrowserProfile,
+  stopped: Result<(), Box<dyn std::error::Error + Send + Sync>>,
+) -> Result<(), String> {
+  match stopped {
     Ok(()) => {
       // Release team lock if applicable
       crate::team_lock::release_team_lock_if_needed(&profile).await;

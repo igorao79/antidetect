@@ -6,12 +6,18 @@
 //! not stay in the list after its time. Every profile it served is detached
 //! first, so its cell shows the unset dash and another proxy can be assigned.
 //!
+//! A synced proxy is looked up on the server first: a colleague may have
+//! moved the date while this computer was off, and removing it here would
+//! delete it for everyone. While the server does not answer, it stays.
+//!
 //! The removal goes through the entity trash like a delete from the Network
 //! page, which keeps a wrongly set date recoverable; `entity_trash` brings a
 //! restored proxy back without the past date, or the next sweep would remove
 //! it again at once.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::entity_trash::{trash_entity, EntityKind};
 use crate::log_streak::KeyedStreak;
@@ -22,6 +28,10 @@ use crate::proxy_manager::{now_secs, StoredProxy, PROXY_MANAGER};
 /// its proxy seconds after the date passes, and one pass is a list read.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 
+/// How long a synced proxy the server could not be asked about waits.
+const ASK_AGAIN_AFTER: Duration = Duration::from_secs(60);
+
+static ASKED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 static DETACH: KeyedStreak = KeyedStreak::new(module_path!(), "Expired proxy not detached");
 static REMOVE: KeyedStreak = KeyedStreak::new(module_path!(), "Expired proxy not removed");
 
@@ -63,17 +73,64 @@ async fn sweep(app_handle: &tauri::AppHandle) {
   }
 }
 
+fn stored(proxy_id: &str) -> Option<StoredProxy> {
+  PROXY_MANAGER
+    .get_stored_proxies()
+    .into_iter()
+    .find(|proxy| proxy.id == proxy_id)
+}
+
+/// Whether the server may be asked about the proxy now, and note that it is.
+fn may_ask(proxy_id: &str, now: Instant) -> bool {
+  let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+  let asked = asked.get_or_insert_with(HashMap::new);
+  asked.retain(|_, at| now.duration_since(*at) < ASK_AGAIN_AFTER);
+  if asked.contains_key(proxy_id) {
+    return false;
+  }
+  asked.insert(proxy_id.to_string(), now);
+  true
+}
+
+/// Bring a synced proxy up to date with the server. `false` when the server
+/// did not answer, so nothing is known about a newer date.
+async fn up_to_date(app_handle: &tauri::AppHandle, proxy_id: &str) -> bool {
+  if !crate::sync::is_sync_configured() {
+    return true;
+  }
+  if !may_ask(proxy_id, Instant::now()) {
+    return false;
+  }
+  let engine = match crate::sync::SyncEngine::create_from_settings(app_handle).await {
+    Ok(engine) => engine,
+    Err(e) => {
+      REMOVE.failed(&format!("proxy={proxy_id}"), e);
+      return false;
+    }
+  };
+  match engine
+    .sync_proxy_by_id_with_handle(proxy_id, app_handle)
+    .await
+  {
+    Ok(()) => true,
+    Err(e) => {
+      REMOVE.failed(&format!("proxy={proxy_id}"), e);
+      false
+    }
+  }
+}
+
 /// Detach every profile from the proxy, then move the proxy to the trash. A
 /// profile left pointing at a removed proxy could not launch at all
 /// (`PROFILE_PROXY_MISSING`), instead of letting the person pick another.
 async fn remove(app_handle: &tauri::AppHandle, proxy_id: &str, now: u64) {
-  // The person may have moved the date since the store was read.
-  let still_expired = PROXY_MANAGER
-    .get_stored_proxies()
-    .into_iter()
-    .find(|proxy| proxy.id == proxy_id)
-    .is_some_and(|proxy| expired(&proxy, now));
-  if !still_expired {
+  let synced = stored(proxy_id).is_some_and(|proxy| proxy.sync_enabled);
+  if synced && !up_to_date(app_handle, proxy_id).await {
+    return;
+  }
+  // The person, or a colleague, may have moved the date since the store was
+  // read.
+  if !stored(proxy_id).is_some_and(|proxy| expired(&proxy, now)) {
     return;
   }
 
@@ -161,6 +218,15 @@ mod tests {
     let mut derived = proxy_with(Some(NOW - 1));
     derived.is_cloud_derived = true;
     assert!(!expired(&derived, NOW));
+  }
+
+  #[test]
+  fn the_server_is_asked_about_a_proxy_once_a_minute() {
+    let start = Instant::now();
+    assert!(may_ask("asked-once", start));
+    assert!(!may_ask("asked-once", start + Duration::from_secs(10)));
+    assert!(may_ask("another", start + Duration::from_secs(10)));
+    assert!(may_ask("asked-once", start + ASK_AGAIN_AFTER));
   }
 
   #[test]

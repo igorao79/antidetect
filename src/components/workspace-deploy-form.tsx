@@ -6,15 +6,38 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LuServer } from "react-icons/lu";
 import { LoadingButton } from "@/components/loading-button";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { OperationFlow } from "@/components/ui/operation-flow";
 import { FeatureIcon, SettingsPanel } from "@/components/ui/settings-panel";
-import { translateBackendError } from "@/lib/backend-errors";
+import { parseBackendError, translateBackendError } from "@/lib/backend-errors";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 
 const STEPS = ["connect", "docker", "server", "https", "owner"] as const;
 type Step = (typeof STEPS)[number];
+
+/** The SSH key a machine showed, waiting for the person's yes. */
+interface HostKeyQuestion {
+  /** Where it was asked: another address or port is another machine. */
+  endpoint: string;
+  fingerprint: string;
+  /** Another key was confirmed for this machine before. */
+  changed: boolean;
+}
+
+function hostKeyQuestion(
+  error: unknown,
+  endpoint: string,
+): HostKeyQuestion | null {
+  const parsed = parseBackendError(error);
+  const changed = parsed?.code === "WORKSPACE_DEPLOY_HOST_KEY_CHANGED";
+  if (!changed && parsed?.code !== "WORKSPACE_DEPLOY_HOST_KEY_UNKNOWN") {
+    return null;
+  }
+  const fingerprint = parsed.params?.fingerprint ?? "";
+  return { endpoint, fingerprint, changed };
+}
 
 /**
  * Install an Owl server on a VPS over SSH and join it as its owner
@@ -45,6 +68,9 @@ export function WorkspaceDeployForm() {
   const [deploying, setDeploying] = useState(false);
   const [step, setStep] = useState<Step | null>(null);
   const [failed, setFailed] = useState(false);
+  const [asked, setAsked] = useState<HostKeyQuestion | null>(null);
+  const endpoint = `${host.trim()}:${port}`;
+  const question = asked?.endpoint === endpoint ? asked : null;
 
   useEffect(() => {
     const unlisten = listen<{ step: Step }>(
@@ -58,9 +84,10 @@ export function WorkspaceDeployForm() {
     };
   }, []);
 
-  const deploy = async () => {
+  const deploy = async (hostKey: string | null = null) => {
     setDeploying(true);
     setFailed(false);
+    setAsked(null);
     setStep("connect");
     try {
       const info = await invoke<{ name: string }>("deploy_workspace_server", {
@@ -74,10 +101,17 @@ export function WorkspaceDeployForm() {
           domain: domain || null,
           serverName,
           memberName,
+          hostKey,
         },
       });
       showSuccessToast(t("workspace.deploy.done", { name: info.name }));
     } catch (error) {
+      const next = hostKeyQuestion(error, endpoint);
+      if (next) {
+        setAsked(next);
+        setStep(null);
+        return;
+      }
       setFailed(true);
       showErrorToast(translateBackendError(t, error));
     } finally {
@@ -262,15 +296,49 @@ export function WorkspaceDeployForm() {
             )}
           </div>
         )}
-        <div>
-          <LoadingButton
-            type="submit"
-            isLoading={deploying}
-            disabled={!canDeploy}
-          >
-            {t("workspace.deploy.submit")}
-          </LoadingButton>
-        </div>
+        {question ? (
+          <Alert variant={question.changed ? "destructive" : "default"}>
+            <AlertTitle>
+              {t(
+                question.changed
+                  ? "workspace.deploy.hostKey.changedTitle"
+                  : "workspace.deploy.hostKey.title",
+              )}
+            </AlertTitle>
+            <AlertDescription className="flex flex-col items-start gap-3">
+              <p>
+                {t(
+                  question.changed
+                    ? "workspace.deploy.hostKey.changedDescription"
+                    : "workspace.deploy.hostKey.description",
+                  { host: host.trim() },
+                )}
+              </p>
+              <code className="select-text break-all text-xs text-foreground">
+                {question.fingerprint}
+              </code>
+              <LoadingButton
+                type="button"
+                isLoading={deploying}
+                disabled={!canDeploy}
+                variant={question.changed ? "destructive" : "default"}
+                onClick={() => void deploy(question.fingerprint)}
+              >
+                {t("workspace.deploy.hostKey.confirm")}
+              </LoadingButton>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <div>
+            <LoadingButton
+              type="submit"
+              isLoading={deploying}
+              disabled={!canDeploy}
+            >
+              {t("workspace.deploy.submit")}
+            </LoadingButton>
+          </div>
+        )}
       </form>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {t("workspace.deploy.manual")}

@@ -390,6 +390,9 @@ export function ProxyAssignmentDialog({
       <ProxyGeneratorDialog
         isOpen={isGeneratorOpen}
         single
+        browsers={profiles
+          .filter((profile) => selectedProfiles.includes(profile.id))
+          .map((profile) => profile.browser)}
         onClose={() => {
           setIsGeneratorOpen(false);
         }}

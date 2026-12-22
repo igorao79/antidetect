@@ -259,9 +259,8 @@ impl SyncError {
         }
       }
       SyncError::IoError(_) => "SYNC_LOCAL_FILES_FAILED".to_string(),
-      SyncError::SerializationError(_) | SyncError::ConflictError(_) => {
-        "SYNC_DATA_INVALID".to_string()
-      }
+      SyncError::SerializationError(_) => "SYNC_DATA_INVALID".to_string(),
+      SyncError::ConflictError(_) => "SYNC_OTHER_COPY_NOT_KEPT".to_string(),
       SyncError::InvalidData(msg) => {
         if msg.contains("E2E password not set") {
           "NO_E2E_PASSWORD_SET".to_string()

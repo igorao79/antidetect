@@ -8,6 +8,7 @@ import { LuCircleAlert, LuRefreshCw, LuTrash2 } from "react-icons/lu";
 import { Button } from "@/components/ui/button";
 import { CopyToClipboard } from "@/components/ui/copy-to-clipboard";
 import { Input } from "@/components/ui/input";
+import { translateBackendError } from "@/lib/backend-errors";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 
 interface CloudflareSettings {
@@ -90,9 +91,9 @@ export function CloudflarePage() {
         proxyUuid: nextSettings.proxyUuid ?? "",
       }));
     } catch (error) {
-      showErrorToast(String(error));
+      showErrorToast(translateBackendError(t, error));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -160,7 +161,7 @@ export function CloudflarePage() {
       setForm((current) => ({ ...current, mailhubSecret: "" }));
       showSuccessToast(t("cloudflare.saved"));
     } catch (error) {
-      showErrorToast(String(error));
+      showErrorToast(translateBackendError(t, error));
     }
   }, [form, t]);
 
@@ -173,24 +174,33 @@ export function CloudflarePage() {
         ...current.filter((entry) => entry.id !== account.id),
       ]);
       if (account.status === "failed")
-        showErrorToast(account.error ?? t("cloudflare.status.failed"));
+        showErrorToast(
+          account.error
+            ? translateBackendError(t, account.error)
+            : t("cloudflare.status.failed"),
+        );
       else showSuccessToast(`${account.email}`);
     } catch (error) {
-      showErrorToast(String(error));
+      showErrorToast(translateBackendError(t, error));
     } finally {
       setRunning(false);
       void load();
     }
   }, [load, t]);
 
-  const remove = useCallback(async (id: string) => {
-    try {
-      await invoke("cloudflare_delete_account", { id });
-      setAccounts((current) => current.filter((account) => account.id !== id));
-    } catch (error) {
-      showErrorToast(String(error));
-    }
-  }, []);
+  const remove = useCallback(
+    async (id: string) => {
+      try {
+        await invoke("cloudflare_delete_account", { id });
+        setAccounts((current) =>
+          current.filter((account) => account.id !== id),
+        );
+      } catch (error) {
+        showErrorToast(translateBackendError(t, error));
+      }
+    },
+    [t],
+  );
 
   const canGenerate = Boolean(settings?.mailhubKey) && settings?.hasSecret;
 
@@ -321,7 +331,7 @@ export function CloudflarePage() {
                 )}
                 {account.error && (
                   <p className="mt-1 text-xs text-destructive">
-                    {account.error}
+                    {translateBackendError(t, account.error)}
                   </p>
                 )}
               </div>

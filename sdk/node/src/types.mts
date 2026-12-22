@@ -134,6 +134,8 @@ export interface ProfilePatch {
 export interface BulkEditResponse {
   /** How many of the profiles actually changed. */
   changed: number;
+  /** How many were left alone: they are locked against bulk actions. */
+  skipped: number;
 }
 
 /** What every profile made from a template starts with. Left out is empty. */

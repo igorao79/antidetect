@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::auto_updater::{profile_update_step, ProfileUpdateStep};
 use crate::geoip_downloader::GeoIPDownloader;
 use crate::profile::{BrowserProfile, ProfileManager};
 
@@ -65,6 +66,20 @@ fn incomplete_marker(version_dir: &Path) -> Option<PathBuf> {
 
 fn install_is_incomplete(binaries_dir: &Path, browser: &str, version: &str) -> bool {
   incomplete_marker(&binaries_dir.join(browser).join(version)).is_some_and(|m| m.exists())
+}
+
+/// Whether a version of an engine is on disk, complete and with the files Owl
+/// needs. The version comes from a profile, so it may be any text.
+pub fn is_installed(binaries_dir: &Path, browser: &str, version: &str) -> bool {
+  let Some(install_dir) = crate::engine_version::install_dir(binaries_dir, browser, version) else {
+    return false;
+  };
+  let Ok(browser_type) = crate::browser::BrowserType::from_str(browser) else {
+    return false;
+  };
+  crate::browser::create_browser(browser_type).is_version_downloaded(version, binaries_dir)
+    && !install_is_incomplete(binaries_dir, browser, version)
+    && crate::engine_version::is_complete(browser, &install_dir)
 }
 
 /// Said once per browser type: every maintenance pass meets the same entries.
@@ -156,27 +171,18 @@ impl DownloadedBrowsersRegistry {
   /// Check if browser is downloaded and files exist on disk
   /// This method validates both registry entry and actual file existence
   pub fn is_browser_downloaded(&self, browser: &str, version: &str) -> bool {
-    use crate::browser::{create_browser, BrowserType};
-
     // First check if browser is registered
     if !self.is_browser_registered(browser, version) {
       return false;
     }
 
+    if crate::browser::BrowserType::from_str(browser).is_err() {
+      note_unsupported_browser(browser);
+      return false;
+    }
+
     // Always check if files actually exist on disk
-    let browser_type = match BrowserType::from_str(browser) {
-      Ok(bt) => bt,
-      Err(_) => {
-        note_unsupported_browser(browser);
-        return false;
-      }
-    };
-    let browser_instance = create_browser(browser_type.clone());
-
-    let binaries_dir = crate::app_dirs::binaries_dir();
-
-    let files_exist = browser_instance.is_version_downloaded(version, &binaries_dir)
-      && !install_is_incomplete(&binaries_dir, browser, version);
+    let files_exist = is_installed(&crate::app_dirs::binaries_dir(), browser, version);
 
     // If files don't exist but registry thinks they do, clean up the registry
     if !files_exist {
@@ -518,19 +524,16 @@ impl DownloadedBrowsersRegistry {
         }
 
         // Only add to registry if this looks like a valid installed browser, not just an archive
-        if !self.is_browser_downloaded(browser_name, version_name) {
-          if let Ok(browser_type) = crate::browser::BrowserType::from_str(browser_name) {
-            let browser = crate::browser::create_browser(browser_type);
-            if browser.is_version_downloaded(version_name, binaries_dir) {
-              let info = DownloadedBrowserInfo {
-                browser: browser_name.to_string(),
-                version: version_name.to_string(),
-                file_path: version_path.clone(),
-              };
-              self.add_browser(info);
-              changes.push(format!("Added {browser_name} {version_name} to registry"));
-            }
-          }
+        if !self.is_browser_downloaded(browser_name, version_name)
+          && is_installed(binaries_dir, browser_name, version_name)
+        {
+          let info = DownloadedBrowserInfo {
+            browser: browser_name.to_string(),
+            version: version_name.to_string(),
+            file_path: version_path.clone(),
+          };
+          self.add_browser(info);
+          changes.push(format!("Added {browser_name} {version_name} to registry"));
         }
       }
     }
@@ -589,7 +592,10 @@ impl DownloadedBrowsersRegistry {
 
     let binaries_dir = crate::app_dirs::binaries_dir();
 
-    let version_dir = binaries_dir.join(browser).join(version);
+    let Some(version_dir) = crate::engine_version::install_dir(&binaries_dir, browser, version)
+    else {
+      return Ok(());
+    };
 
     // Only remove if the directory exists and is empty
     if version_dir.exists() && version_dir.is_dir() {
@@ -720,7 +726,9 @@ impl DownloadedBrowsersRegistry {
   }
 
   /// Update every stale profile of one browser to `latest_version`, then drop
-  /// the version binaries that leaves unused.
+  /// the version binaries that leaves unused. `latest_version` is the newest
+  /// this computer has: a shared profile that another one opened with a newer
+  /// engine is ahead of it and stays where it is.
   ///
   /// The update and cleanup passes deliberately sit outside the classification
   /// loop. Running them inside it replayed every already-processed profile on
@@ -738,19 +746,26 @@ impl DownloadedBrowsersRegistry {
     let mut profiles_to_update = Vec::new();
     let mut older_versions_to_remove = std::collections::HashSet::<String>::new();
 
+    let mut versions_in_use = std::collections::HashSet::<&str>::new();
+
     for profile in browser_profiles {
-      if profile.version != latest_version {
-        // Only update if profile is not currently running
-        if profile.process_id.is_none() {
+      match profile_update_step(
+        profile.process_id.is_some(),
+        &profile.version,
+        latest_version,
+      ) {
+        ProfileUpdateStep::MoveNow => {
           profiles_to_update.push(*profile);
-          older_versions_to_remove.insert(profile.version.clone());
-        } else {
+        }
+        ProfileUpdateStep::QueueUntilClosed => {
+          versions_in_use.insert(&profile.version);
           log::debug!(
             "Version update deferred, browser running profile={} version={}",
             profile.id,
             profile.version
           );
         }
+        ProfileUpdateStep::Keep => {}
       }
     }
 
@@ -758,12 +773,14 @@ impl DownloadedBrowsersRegistry {
     for profile in &profiles_to_update {
       match update_profile(profile) {
         Ok(()) => {
+          older_versions_to_remove.insert(profile.version.clone());
           consolidated.push(format!(
             "profile {} {} -> {}",
             profile.id, profile.version, latest_version
           ));
         }
         Err(e) => {
+          versions_in_use.insert(&profile.version);
           log::warn!(
             "Profile browser update failed profile={} to={latest_version} err=\"{e}\"",
             profile.id
@@ -773,7 +790,10 @@ impl DownloadedBrowsersRegistry {
     }
 
     // Remove older version binaries that are no longer needed
-    for old_version in &older_versions_to_remove {
+    for old_version in older_versions_to_remove
+      .iter()
+      .filter(|version| !versions_in_use.contains(version.as_str()))
+    {
       match remove_version(old_version.as_str()) {
         Ok(()) => {
           consolidated.push(format!("Removed old version: {browser_name} {old_version}"));
@@ -797,18 +817,15 @@ impl DownloadedBrowsersRegistry {
     browser_profiles: &[&BrowserProfile],
     binaries_dir: &Path,
   ) -> Option<String> {
-    let browser_type = crate::browser::BrowserType::from_str(browser_name).ok()?;
-    let browser = crate::browser::create_browser(browser_type);
     browser_profiles
       .iter()
       .filter(|profile| {
-        let installed = browser.is_version_downloaded(&profile.version, binaries_dir)
-          && !install_is_incomplete(binaries_dir, browser_name, &profile.version);
+        let installed = is_installed(binaries_dir, browser_name, &profile.version);
         if !installed {
           log::info!(
-            "Profile '{}' references version {} that is not installed",
-            profile.name,
-            profile.version
+            "Profile engine not installed profile={} version={}",
+            profile.id,
+            crate::log_redaction::Plain(&profile.version)
           );
         }
         installed
@@ -833,7 +850,7 @@ impl DownloadedBrowsersRegistry {
     // Group profiles by browser
     let mut browser_profiles: std::collections::HashMap<String, Vec<&BrowserProfile>> =
       std::collections::HashMap::new();
-    for profile in &profiles {
+    for profile in profiles.iter().filter(|profile| !profile.is_cross_os()) {
       browser_profiles
         .entry(profile.browser.clone())
         .or_default()
@@ -885,38 +902,53 @@ impl DownloadedBrowsersRegistry {
     Ok(consolidated)
   }
 
-  /// Check if browser binaries exist for all profiles and return missing binaries
+  /// The engines to download for profiles that have none installed, as
+  /// `(profile, browser, version)`. A profile on a version that Owl no longer
+  /// offers gets the one it does; one ahead of that waits for a newer Owl.
   pub async fn check_missing_binaries(
     &self,
   ) -> Result<Vec<(String, String, String)>, Box<dyn std::error::Error + Send + Sync>> {
-    use crate::browser::{create_browser, BrowserType};
-    // Get all profiles
     let profiles = self
       .profile_manager
       .list_profiles()
       .map_err(|e| format!("Failed to list profiles: {e}"))?;
+    Ok(Self::missing_binaries(
+      &profiles,
+      &crate::app_dirs::binaries_dir(),
+    ))
+  }
+
+  fn missing_binaries(
+    profiles: &[BrowserProfile],
+    binaries_dir: &Path,
+  ) -> Vec<(String, String, String)> {
     let mut missing_binaries = Vec::new();
 
     for profile in profiles {
-      let browser_type = match BrowserType::from_str(&profile.browser) {
-        Ok(bt) => bt,
-        Err(_) => {
-          note_unsupported_browser(&profile.browser);
-          continue;
-        }
+      if crate::browser::BrowserType::from_str(&profile.browser).is_err() {
+        note_unsupported_browser(&profile.browser);
+        continue;
+      }
+      if profile.is_cross_os() || is_installed(binaries_dir, &profile.browser, &profile.version) {
+        continue;
+      }
+      let Some(version) =
+        crate::engine_version::version_to_download(&profile.browser, &profile.version)
+      else {
+        log::warn!(
+          "Profile engine cannot be downloaded profile={} browser={} version={}",
+          profile.id,
+          profile.browser,
+          crate::log_redaction::Plain(&profile.version)
+        );
+        continue;
       };
-
-      let browser = create_browser(browser_type.clone());
-
-      let binaries_dir = crate::app_dirs::binaries_dir();
-
-      // Check if the version is downloaded
-      if !browser.is_version_downloaded(&profile.version, &binaries_dir) {
-        missing_binaries.push((profile.name, profile.browser, profile.version));
+      if !is_installed(binaries_dir, &profile.browser, &version) {
+        missing_binaries.push((profile.name.clone(), profile.browser.clone(), version));
       }
     }
 
-    Ok(missing_binaries)
+    missing_binaries
   }
 
   /// Automatically download missing binaries for all profiles
@@ -926,6 +958,14 @@ impl DownloadedBrowsersRegistry {
   ) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
     // First, clean up any stale registry entries
     let _ = self.verify_and_cleanup_stale_entries();
+
+    // A profile whose own version is gone takes a newer one that is here.
+    if let Err(e) = self
+      .auto_updater
+      .update_profiles_to_latest_installed(app_handle)
+    {
+      log::warn!("Moving profiles to the latest installed browser failed err=\"{e}\"");
+    }
 
     // Consolidate browser versions - keep only latest version per browser
     let _ = self.consolidate_browser_versions(app_handle);
@@ -1004,17 +1044,13 @@ impl DownloadedBrowsersRegistry {
     let mut updated_profiles = Vec::new();
 
     for profile in profiles {
-      if profile.browser == browser && profile.version != version {
-        // Check if profile is currently running
-        if profile.process_id.is_some() {
-          log::debug!(
-            "Version update deferred, browser running profile={} version={}",
-            profile.id,
-            profile.version
-          );
-          continue;
-        }
-
+      // Up only: a profile another computer opened with a newer engine is ahead
+      // of what was downloaded here.
+      if profile.browser == browser
+        && !profile.is_cross_os()
+        && profile_update_step(profile.process_id.is_some(), &profile.version, version)
+          == ProfileUpdateStep::MoveNow
+      {
         // Update the profile version
         match self.profile_manager.update_profile_version(
           app_handle,
@@ -1601,19 +1637,131 @@ mod tests {
     // re-update each of them once per remaining profile.
     assert_eq!(updated, vec!["stale-a", "stale-b", "older"]);
 
-    removed.sort();
-    assert_eq!(removed, vec!["138.0", "139.0"]);
+    // The running profile still uses 139.0, so its files stay.
+    assert_eq!(removed, vec!["138.0"]);
 
     assert_eq!(consolidated.len(), updated.len() + removed.len());
   }
 
+  #[test]
+  fn consolidation_never_moves_a_profile_to_an_older_engine() {
+    let profile = |name: &str, version: &str| BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: name.to_string(),
+      browser: "camoufox".to_string(),
+      version: version.to_string(),
+      ..Default::default()
+    };
+    let shared = profile("opened elsewhere", "v159.0-beta.52");
+    let behind = profile("behind", "v156.0.1-beta.36");
+    let current = profile("current", "v159.0-beta.44");
+    let mut updated: Vec<String> = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
+
+    DownloadedBrowsersRegistry::consolidate_profiles_for_browser(
+      "camoufox",
+      &[&shared, &behind, &current],
+      "v159.0-beta.44",
+      &mut |p: &BrowserProfile| -> Result<(), String> {
+        updated.push(p.name.clone());
+        Ok(())
+      },
+      &mut |version: &str| -> Result<(), String> {
+        removed.push(version.to_string());
+        Ok(())
+      },
+    );
+
+    assert_eq!(updated, vec!["behind"]);
+    assert_eq!(removed, vec!["v156.0.1-beta.36"]);
+  }
+
+  #[test]
+  fn a_failed_move_keeps_the_engine_the_profile_is_still_on() {
+    let behind = BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      browser: "camoufox".to_string(),
+      version: "v1.0".to_string(),
+      ..Default::default()
+    };
+    let mut removed: Vec<String> = Vec::new();
+    DownloadedBrowsersRegistry::consolidate_profiles_for_browser(
+      "camoufox",
+      &[&behind],
+      "v2.0",
+      &mut |_: &BrowserProfile| -> Result<(), String> { Err("disk full".to_string()) },
+      &mut |version: &str| -> Result<(), String> {
+        removed.push(version.to_string());
+        Ok(())
+      },
+    );
+    assert!(removed.is_empty());
+  }
+
+  #[cfg(any(target_os = "macos", target_os = "linux"))]
+  #[test]
+  fn a_missing_engine_is_downloaded_in_the_version_owl_offers() {
+    let Some(pinned) = crate::engine_version::pinned_version("camoufox") else {
+      return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let binaries_dir = root.path();
+    camoufox_on_disk(binaries_dir, "v2.0");
+    let profile = |name: &str, version: &str| BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: name.to_string(),
+      browser: "camoufox".to_string(),
+      version: version.to_string(),
+      ..Default::default()
+    };
+    let profiles = [
+      profile("installed", "v2.0"),
+      profile("gone", "v1.0"),
+      profile("newer than this Owl", "v999.0-beta.1"),
+      profile("not a version", "../../profiles/x"),
+    ];
+
+    let missing = |binaries_dir: &Path| {
+      DownloadedBrowsersRegistry::missing_binaries(&profiles, binaries_dir)
+        .into_iter()
+        .map(|(name, _, version)| (name, version))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+      missing(binaries_dir),
+      vec![("gone".to_string(), pinned.to_string())]
+    );
+
+    camoufox_on_disk(binaries_dir, pinned);
+    assert!(missing(binaries_dir).is_empty());
+  }
+
+  #[cfg(any(target_os = "macos", target_os = "linux"))]
+  #[test]
+  fn an_engine_without_its_config_file_is_not_installed() {
+    let root = tempfile::tempdir().unwrap();
+    let version_dir = camoufox_on_disk(root.path(), "v1.0");
+    assert!(is_installed(root.path(), "camoufox", "v1.0"));
+    for config in [
+      version_dir.join("Camoufox.app/Contents/Resources/camoufox.cfg"),
+      version_dir.join("camoufox.cfg"),
+    ] {
+      let _ = std::fs::remove_file(config);
+    }
+    assert!(!is_installed(root.path(), "camoufox", "v1.0"));
+  }
+
   /// Lay out what the on-disk check takes for an installed Camoufox, which a
-  /// half-extracted build already passes.
+  /// half-extracted build already passes. The config file is needed too: a
+  /// build without it would start without Owl's hooks.
   #[cfg(any(target_os = "macos", target_os = "linux"))]
   fn camoufox_on_disk(binaries_dir: &Path, version: &str) -> PathBuf {
     let version_dir = binaries_dir.join("camoufox").join(version);
-    std::fs::create_dir_all(version_dir.join("Camoufox.app")).unwrap();
+    let resources = version_dir.join("Camoufox.app/Contents/Resources");
+    std::fs::create_dir_all(&resources).unwrap();
+    std::fs::File::create(resources.join("camoufox.cfg")).unwrap();
     std::fs::File::create(version_dir.join("camoufox")).unwrap();
+    std::fs::File::create(version_dir.join("camoufox.cfg")).unwrap();
     version_dir
   }
 
@@ -1801,7 +1949,7 @@ pub async fn ensure_active_browsers_downloaded(
       match release_types.stable {
         Some(v) => v,
         None => {
-          log::debug!("No stable version available for {browser} on this platform, skipping");
+          log::warn!("Browser has no build for this computer browser={browser}");
           continue;
         }
       }

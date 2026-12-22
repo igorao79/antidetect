@@ -201,6 +201,7 @@ class ProfilePatch(TypedDict, total=False):
 
 class BulkEditResponse(TypedDict):
     changed: int
+    skipped: int
 
 
 class TemplateSettings(TypedDict, total=False):

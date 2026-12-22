@@ -54,7 +54,7 @@ pub struct BrowserProfile {
   pub note: Option<String>, // User note
   #[serde(default)]
   pub window_color: Option<String>, // Per-profile window frame color "#RRGGBB"; auto-derived from the id when unset
-  #[serde(default)]
+  #[serde(default, deserialize_with = "crate::unknown_fields::known_or_default")]
   pub sync_mode: SyncMode,
   #[serde(default)]
   pub encryption_salt: Option<String>,
@@ -95,7 +95,11 @@ pub struct BrowserProfile {
   /// Pages a launch opens, in order. An explicit launch URL replaces them.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub start_urls: Vec<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[serde(
+    default,
+    skip_serializing_if = "Option::is_none",
+    deserialize_with = "crate::unknown_fields::known_or_default"
+  )]
   pub startup_mode: Option<crate::profile::startup::Mode>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub managed_bookmarks: Option<Vec<crate::group_bookmarks::GroupBookmark>>,
@@ -122,6 +126,9 @@ pub struct BrowserProfile {
   /// NOT bumped by browser-file changes, which sync via the file manifest.
   #[serde(default)]
   pub updated_at: Option<u64>,
+  /// What a newer version added; kept as it came.
+  #[serde(flatten)]
+  pub extra: crate::unknown_fields::UnknownFields,
 }
 
 pub fn default_release_type() -> String {

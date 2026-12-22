@@ -18,6 +18,7 @@
 //! Store live *inside* it. Neither set appears in the other.
 
 mod browser_scan;
+mod firefox_scan;
 mod rules;
 
 // `message_placeholder_key`/`lookup_message` are shared with
@@ -115,6 +116,20 @@ fn scan_donut_extensions(profile: &BrowserProfile, out: &mut Vec<DetectedVpnExte
   }
 }
 
+/// The extensions inside the profile's own directory, in its engine's layout.
+fn scan_browser_dir(
+  profile: &BrowserProfile,
+  user_data_dir: &std::path::Path,
+  out: &mut Vec<DetectedVpnExtension>,
+  started: Instant,
+) -> bool {
+  if profile.browser == "camoufox" {
+    firefox_scan::scan_firefox_extensions(user_data_dir, out)
+  } else {
+    browser_scan::scan_browser_extensions(user_data_dir, out, started)
+  }
+}
+
 /// Scan a profile for VPN/proxy extensions from both sources.
 ///
 /// Never fails: an unreadable profile reports whatever it could see plus a
@@ -145,14 +160,14 @@ pub fn scan_profile(profile: &BrowserProfile) -> ExtensionScan {
   } else if !user_data_dir.is_dir() {
     // Never launched, so there is no profile directory to inspect yet.
     "missing"
-  } else if browser_scan::scan_browser_extensions(&user_data_dir, &mut extensions, started) {
+  } else if scan_browser_dir(profile, &user_data_dir, &mut extensions, started) {
     "scanned"
   } else {
     "partial"
   };
 
   // Collapse only exact duplicates of the same extension. `key` is the real
-  // identity (`donut:<uuid>` / `crx:<id>`); name+version is not, and two
+  // identity (`donut:<uuid>` / `crx:<id>` / `gecko:<id>`); name+version is not, and two
   // distinct extensions sharing a display name would silently fold into one,
   // hiding a real detection behind an unrelated namesake.
   let mut seen = HashSet::new();

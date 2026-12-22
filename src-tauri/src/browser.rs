@@ -62,6 +62,7 @@ pub trait Browser: Send + Sync {
 #[cfg(target_os = "macos")]
 mod macos {
   use super::*;
+  use crate::api_client::camoufox::is_build_executable;
 
   pub fn get_firefox_executable_path(
     install_dir: &Path,
@@ -83,7 +84,7 @@ mod macos {
       .filter(|entry| {
         let binding = entry.file_name();
         let name = binding.to_string_lossy();
-        name.starts_with("firefox") || name.starts_with("camoufox") || name.contains("Browser")
+        name.starts_with("firefox") || is_build_executable(&name) || name.contains("Browser")
       })
       .map(|entry| entry.path())
       .collect();
@@ -96,7 +97,7 @@ mod macos {
     let executable_path = if candidates.iter().any(|p| {
       p.file_name()
         .and_then(|n| n.to_str())
-        .map(|n| n.starts_with("camoufox"))
+        .map(is_build_executable)
         .unwrap_or(false)
     }) {
       // Find the executable that matches the current architecture
@@ -278,6 +279,19 @@ mod linux {
       .collect()
   }
 
+  /// Where a Camoufox build keeps its executable, whichever name it goes by.
+  fn camoufox_executable_candidates(install_dir: &Path) -> Vec<PathBuf> {
+    crate::api_client::camoufox::KNOWN_NAMES
+      .iter()
+      .flat_map(|names| {
+        [
+          install_dir.join(format!("{}-bin", names.executable)),
+          install_dir.join(names.executable),
+        ]
+      })
+      .collect()
+  }
+
   pub fn get_firefox_executable_path(
     install_dir: &Path,
     browser_type: &BrowserType,
@@ -290,12 +304,7 @@ mod linux {
 
     // Try common firefox executable locations (nested and flat)
     let possible_executables = match browser_type {
-      BrowserType::Camoufox => {
-        vec![
-          install_dir.join("camoufox-bin"),
-          install_dir.join("camoufox"),
-        ]
-      }
+      BrowserType::Camoufox => camoufox_executable_candidates(install_dir),
       _ => vec![],
     };
 
@@ -335,12 +344,7 @@ mod linux {
     let _browser_subdir = install_dir.join(browser_type.as_str());
 
     let possible_executables = match browser_type {
-      BrowserType::Camoufox => {
-        vec![
-          install_dir.join("camoufox-bin"),
-          install_dir.join("camoufox"),
-        ]
-      }
+      BrowserType::Camoufox => camoufox_executable_candidates(install_dir),
       _ => vec![],
     };
 
@@ -380,6 +384,7 @@ mod linux {
 #[cfg(target_os = "windows")]
 mod windows {
   use super::*;
+  use crate::api_client::camoufox::is_build_executable;
 
   /// Candidate paths for the Wayfern executable on Windows, in priority order.
   /// Newer builds ship `wayfern.exe`; the `chromium.exe`/`chrome.exe` names are
@@ -442,8 +447,7 @@ mod windows {
             .unwrap_or_default()
             .to_string_lossy()
             .to_lowercase();
-          if name.starts_with("firefox") || name.starts_with("camoufox") || name.contains("browser")
-          {
+          if name.starts_with("firefox") || is_build_executable(&name) || name.contains("browser") {
             return Ok(path);
           }
         }
@@ -500,8 +504,7 @@ mod windows {
             .unwrap_or_default()
             .to_string_lossy()
             .to_lowercase();
-          if name.starts_with("firefox") || name.starts_with("camoufox") || name.contains("browser")
-          {
+          if name.starts_with("firefox") || is_build_executable(&name) || name.contains("browser") {
             return true;
           }
         }
@@ -563,7 +566,10 @@ impl Browser for CamoufoxBrowser {
   }
 
   fn is_version_downloaded(&self, version: &str, binaries_dir: &Path) -> bool {
-    let install_dir = binaries_dir.join("camoufox").join(version);
+    let Some(install_dir) = crate::engine_version::install_dir(binaries_dir, "camoufox", version)
+    else {
+      return false;
+    };
 
     #[cfg(target_os = "macos")]
     return macos::is_firefox_version_downloaded(&install_dir);
@@ -618,7 +624,10 @@ impl Browser for WayfernBrowser {
   }
 
   fn is_version_downloaded(&self, version: &str, binaries_dir: &Path) -> bool {
-    let install_dir = binaries_dir.join("wayfern").join(version);
+    let Some(install_dir) = crate::engine_version::install_dir(binaries_dir, "wayfern", version)
+    else {
+      return false;
+    };
 
     #[cfg(target_os = "macos")]
     return macos::is_wayfern_version_downloaded(&install_dir);
@@ -1232,6 +1241,7 @@ mod tests {
       bulk_locked: false,
       created_at: None,
       updated_at: None,
+      extra: Default::default(),
     };
 
     let path = profile.get_profile_data_path(&profiles_dir);

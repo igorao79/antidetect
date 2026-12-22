@@ -59,7 +59,7 @@ fn save(prefs: &LaunchGatePrefs) {
   }
   match serde_json::to_string_pretty(prefs) {
     Ok(json) => {
-      if let Err(e) = std::fs::write(&path, json) {
+      if let Err(e) = crate::app_dirs::write_owner_only(&path, json.as_bytes()) {
         log::warn!("Launch gate prefs write failed err=\"{e}\"");
       }
     }

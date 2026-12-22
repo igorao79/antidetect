@@ -360,7 +360,10 @@ async fn warm_profile(
     .kill_browser_process(app_handle, &launched)
     .await
   {
-    log::warn!("Cookie Robot could not close profile {}: {e}", profile.name);
+    log::warn!(
+      "Cookie Robot browser not stopped profile={} err=\"{e}\"",
+      profile.id
+    );
   }
   crate::team_lock::release_team_lock_if_needed(profile).await;
   outcome
@@ -395,7 +398,8 @@ async fn visit_sites(
         update(&id, |p| p.visited += 1);
       }
       Err(e) => {
-        log::info!("Cookie Robot: {url} did not open in {}: {e}", profile.name);
+        // The error can name the site, which the log never does.
+        log::debug!("Cookie Robot site did not open profile={id} err=\"{e}\"");
         update(&id, |p| p.unreachable += 1);
       }
     }

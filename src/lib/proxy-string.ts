@@ -2,7 +2,7 @@
  * Reading a proxy out of a pasted line.
  *
  * The parser itself is Rust's `parse_txt_proxies`
- * (`src-tauri/src/proxy_manager.rs`); both the import dialog and the add/edit
+ * (`src-tauri/src/proxy_text.rs`); both the import dialog and the add/edit
  * form hand their clipboard text to it rather than re-implementing the format
  * zoo. What is left for the frontend is the part the backend deliberately
  * refuses to decide: `a:b:c:d` is either `host:port:username:password` or
@@ -30,7 +30,9 @@ const PROXY_SCHEMES = new Map<string, string>([
   ["httpstls", "httpstls"],
   ["socks", "socks5"],
   ["socks4", "socks4"],
+  ["socks4a", "socks4"],
   ["socks5", "socks5"],
+  ["socks5h", "socks5"],
   ["ss", "ss"],
   ["shadowsocks", "ss"],
   ["ssh", "ssh"],
@@ -233,6 +235,8 @@ function decodeVmessJson(body: string): Record<string, unknown> | null {
 
 export const HOST_FIRST_FORMAT = "host:port:username:password";
 export const CREDENTIALS_FIRST_FORMAT = "username:password:host:port";
+export const HOST_BEFORE_AT_FORMAT = "host:port@username:password";
+export const CREDENTIALS_BEFORE_AT_FORMAT = "username:password@host:port";
 
 /**
  * Separates `socks5://1.2.3.4:1080` into its scheme and body. An unknown or
@@ -286,9 +290,29 @@ export function splitProxyFields(line: string): string[] {
   }
 }
 
+/** `[host, port, username, password]` of a line read in the given format. */
+function fieldsInFormat(rest: string, format: string): string[] | null {
+  if (format === HOST_BEFORE_AT_FORMAT) {
+    const [, host, port, username, password] =
+      /^([^@]*):([^:@]*)@([^:]*):(.*)$/.exec(rest) ?? [];
+    return host ? [host, port, username, password] : null;
+  }
+  if (format === CREDENTIALS_BEFORE_AT_FORMAT) {
+    const [, username, password, host, port] =
+      /^([^:]*):(.*)@([^@]*):([^:@]*)$/.exec(rest) ?? [];
+    return host ? [host, port, username, password] : null;
+  }
+  const parts = splitProxyFields(rest);
+  if (parts.length !== 4) return null;
+  if (format === HOST_FIRST_FORMAT) return parts;
+  if (format !== CREDENTIALS_FIRST_FORMAT) return null;
+  const [username, password, host, port] = parts;
+  return [host, port, username, password];
+}
+
 /**
- * Builds a proxy from a four-part line once the user has said which of the two
- * orderings it uses. Returns null when the chosen ordering doesn't actually fit
+ * Builds a proxy from an ambiguous line once the user has said which of its
+ * formats it uses. Returns null when the chosen ordering doesn't actually fit
  * the line, so a stale selection can't produce a proxy pointing at a password.
  */
 export function resolveAmbiguousProxyLine(
@@ -297,18 +321,13 @@ export function resolveAmbiguousProxyLine(
 ): ParsedProxyLine | null {
   const trimmed = line.trim();
   const { proxyType, rest } = splitProxyScheme(trimmed);
-  const parts = splitProxyFields(rest);
-  if (parts.length !== 4) {
+  const fields = fieldsInFormat(rest, format);
+  if (!fields) {
     return null;
   }
 
-  const hostFirst = format === HOST_FIRST_FORMAT;
-  if (!hostFirst && format !== CREDENTIALS_FIRST_FORMAT) {
-    return null;
-  }
-
-  const host = hostFirst ? parts[0] : parts[2];
-  const port = Number.parseInt(hostFirst ? parts[1] : parts[3], 10);
+  const [host, portText, username, password] = fields;
+  const port = Number.parseInt(portText, 10);
   if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
     return null;
   }
@@ -317,8 +336,8 @@ export function resolveAmbiguousProxyLine(
     proxy_type: proxyType,
     host,
     port,
-    username: hostFirst ? parts[2] : parts[0],
-    password: hostFirst ? parts[3] : parts[1],
+    username,
+    password,
     original_line: trimmed,
   };
 }
@@ -328,8 +347,8 @@ export function resolveAmbiguousProxyLine(
  * line matters: the form holds one proxy, and a paste that happens to carry a
  * whole list should still fill it in rather than do nothing.
  *
- * Ambiguous lines resolve as `host:port:username:password`, the ordering the
- * import dialog offers first and the one vendors overwhelmingly ship.
+ * Ambiguous lines resolve as the format the backend lists first, the likelier
+ * of the two: `host:port:username:password` for four fields.
  */
 export function pickParsedProxy(
   results: ProxyParseResult[],
@@ -349,7 +368,7 @@ export function pickParsedProxy(
     if (result.status === "ambiguous") {
       const resolved = resolveAmbiguousProxyLine(
         result.line,
-        HOST_FIRST_FORMAT,
+        result.possible_formats[0] ?? HOST_FIRST_FORMAT,
       );
       if (resolved) {
         return resolved;

@@ -1,4 +1,5 @@
 use crate::browser_runner::BrowserRunner;
+use crate::camoufox::user_prefs::{DeviceSwitches, LaunchPrefs, LocalProxy};
 use crate::camoufox::{CamoufoxConfigBuilder, GeoIPOption, ScreenConstraints};
 use crate::profile::BrowserProfile;
 use serde::{Deserialize, Serialize};
@@ -108,129 +109,6 @@ pub struct CamoufoxManager {
   inner: Arc<AsyncMutex<CamoufoxManagerInner>>,
 }
 
-/// Ask the Camoufox listening for WebDriver BiDi on `port` to quit the way a
-/// person quitting it would, so it writes its session, cookies and storage
-/// before it exits. False when it cannot be asked: the endpoint is gone, an
-/// automation client holds the one session Firefox allows, or the browser was
-/// started without `--remote-allow-system-access`.
-///
-/// BiDi's own `browser.close` does not quit Firefox: it closes the tabs one by
-/// one, which the session then records, and on macOS the browser stays running
-/// without windows. So the quit is asked of the browser's parent process.
-pub async fn close_over_bidi(port: u16) -> bool {
-  use futures_util::{SinkExt, StreamExt};
-  use tokio_tungstenite::tungstenite::Message;
-  const STEP: std::time::Duration = std::time::Duration::from_secs(3);
-
-  let endpoint = format!("ws://127.0.0.1:{port}/session");
-  let Ok(Ok((mut socket, _))) =
-    tokio::time::timeout(STEP, tokio_tungstenite::connect_async(endpoint)).await
-  else {
-    return false;
-  };
-  let mut call = async |id: u64, method: &str, params: serde_json::Value| {
-    let command = serde_json::json!({ "id": id, "method": method, "params": params });
-    socket.send(Message::text(command.to_string())).await.ok()?;
-    let answer = tokio::time::timeout(STEP, async {
-      while let Some(Ok(message)) = socket.next().await {
-        let Message::Text(text) = message else {
-          continue;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(text.as_str()) else {
-          continue;
-        };
-        if value["id"] == id {
-          return (value["type"] == "success").then(|| value["result"].clone());
-        }
-      }
-      // The browser closing the socket as it quits answers the quit.
-      Some(serde_json::Value::Null)
-    })
-    .await;
-    answer.ok().flatten()
-  };
-  if call(1, "session.new", serde_json::json!({ "capabilities": {} }))
-    .await
-    .is_none()
-  {
-    return false;
-  }
-  let Some(window) = call(
-    2,
-    "browsingContext.getTree",
-    serde_json::json!({ "moz:scope": "chrome", "maxDepth": 0 }),
-  )
-  .await
-  .and_then(|tree| tree["contexts"][0]["context"].as_str().map(str::to_owned)) else {
-    let _ = call(3, "session.end", serde_json::json!({})).await;
-    return false;
-  };
-  call(
-    3,
-    "script.evaluate",
-    serde_json::json!({
-      "expression": "Services.startup.quit(Ci.nsIAppStartup.eForceQuit)",
-      "target": { "context": window },
-      "awaitPromise": false,
-    }),
-  )
-  .await
-  .is_some()
-}
-
-/// Hand the session a clean quit saved to Firefox as the one to recover.
-/// After a clean quit Firefox reopens the tabs and session cookies but drops
-/// their session storage, which it only brings back when it resumes a crashed
-/// session; the clean file is the newest state, so it becomes the recovery one.
-fn resume_as_recovery(profile_path: &std::path::Path) {
-  let clean = profile_path.join("sessionstore.jsonlz4");
-  if !clean.exists() {
-    return;
-  }
-  let backups = profile_path.join("sessionstore-backups");
-  let moved = std::fs::create_dir_all(&backups)
-    .and_then(|()| std::fs::rename(&clean, backups.join("recovery.jsonlz4")));
-  if let Err(e) = moved {
-    log::warn!("Could not hand the saved session to session restore: {e}");
-  }
-}
-
-/// The `user.js` prefs that make a persistent profile reopen its session.
-/// camoufox.cfg restores every tab at launch; `restore_on_demand` loads only the
-/// one in front, since the rest all went through the profile's one proxy at once
-/// and providers answered with 429s that left pages blank. `restore_tabs_lazily`
-/// stays off as camoufox.cfg has it: on, WebDriver BiDi sees only the loaded tabs.
-const SESSION_RESTORE_PREFS: [(&str, &str); 7] = [
-  ("browser.startup.page", "3"),
-  ("privacy.clearOnShutdown.openWindows", "false"),
-  ("browser.sessionstore.resume_from_crash", "true"),
-  ("browser.sessionstore.max_resumed_crashes", "9999"),
-  ("browser.sessionstore.privacy_level", "0"),
-  ("browser.sessionstore.interval", "5000"),
-  ("browser.sessionstore.restore_on_demand", "true"),
-];
-
-/// Firefox's password manager, which camoufox.cfg switches off with the rest of
-/// Librewolf's form prefs: a persistent profile offers to save a login when it
-/// is entered and fills it in when the site asks again. Ephemeral profiles keep
-/// `signon.rememberSignons` false.
-const PASSWORD_PREFS: [(&str, &str); 3] = [
-  ("signon.rememberSignons", "true"),
-  ("signon.autofillForms", "true"),
-  ("signon.formlessCapture.enabled", "true"),
-];
-
-/// Firefox's own scrolling values. The remote agent Owl starts every browser
-/// with (`--remote-debugging-port`) sets its test suite's values where a pref
-/// has no user value, and `apz.content_response_timeout` 60000 made a wheel
-/// over a page with a wheel listener wait up to a minute for a busy page, as
-/// one just brought back from the background is, instead of 400 ms.
-const SCROLL_PREFS: [(&str, &str); 3] = [
-  ("apz.content_response_timeout", "400"),
-  ("apz.axis_lock.mode", "2"),
-  ("mousewheel.allow_scrolling_more_than_one_page", "false"),
-];
-
 impl CamoufoxManager {
   fn new() -> Self {
     Self {
@@ -288,10 +166,8 @@ impl CamoufoxManager {
       .map_err(|e| format!("Failed to get Camoufox executable path: {e}"))?;
 
     // Build the config using CamoufoxConfigBuilder
-    let mut builder = CamoufoxConfigBuilder::new()
-      .block_images(config.block_images.unwrap_or(false))
-      .block_webrtc(config.block_webrtc.unwrap_or(false))
-      .block_webgl(config.block_webgl.unwrap_or(false));
+    let mut builder =
+      CamoufoxConfigBuilder::new().block_webrtc(config.block_webrtc.unwrap_or(false));
 
     // Set operating system
     if let Some(os) = &config.os {
@@ -364,27 +240,26 @@ impl CamoufoxManager {
     profile_path: &str,
     executable_path: &std::path::Path,
     config: &CamoufoxConfig,
+    proxy: Option<&LocalProxy>,
     urls: &[String],
     remote_debugging_port: Option<u16>,
     headless: bool,
   ) -> Result<CamoufoxLaunchResult, Box<dyn std::error::Error + Send + Sync>> {
-    let custom_config = if let Some(existing_fingerprint) = &config.fingerprint {
-      log::info!("Using existing fingerprint from profile metadata");
-      existing_fingerprint.clone()
-    } else {
+    let Some(custom_config) = config.fingerprint.clone() else {
       return Err("No fingerprint provided".into());
     };
 
     // Parse the fingerprint config JSON
-    let mut fingerprint_config: HashMap<String, serde_json::Value> =
+    let fingerprint_config: HashMap<String, serde_json::Value> =
       serde_json::from_str(&custom_config)
         .map_err(|e| format!("Failed to parse fingerprint config: {e}"))?;
 
-    // Strip `window.history.length` even when present in a previously-saved
-    // fingerprint. Newer Camoufox clamps the docShell session history to the
-    // spoofed value, which disables the toolbar back/forward buttons. See
-    // the matching note in camoufox/config.rs.
-    fingerprint_config.remove("window.history.length");
+    let mut fingerprint_config = crate::camoufox::fingerprint_keys::known_only(fingerprint_config);
+    crate::engine_version::prepare_camoufox(
+      &mut fingerprint_config,
+      executable_path,
+      std::path::Path::new(profile_path),
+    )?;
     crate::camoufox::config::ensure_noise_seeds(&mut fingerprint_config, &profile.id.to_string());
     crate::interface_language::apply_profile_language(
       &mut fingerprint_config,
@@ -394,10 +269,13 @@ impl CamoufoxManager {
     // Convert to environment variables using CAMOU_CONFIG chunking
     let mut env_vars = crate::camoufox::env_vars::config_to_env_vars(&fingerprint_config)
       .map_err(|e| format!("Failed to convert config to env vars: {e}"))?;
-    env_vars.extend(crate::interface_language::camoufox_env(
+    // The proxy goes this way too, so it holds whatever became of `user.js`.
+    let mut startup_prefs = crate::interface_language::camoufox_prefs(
       &fingerprint_config,
       config.interface_language.as_deref(),
-    ));
+    );
+    startup_prefs.extend(proxy.into_iter().flat_map(LocalProxy::prefs));
+    env_vars.extend(crate::camoufox::env_vars::startup_prefs_env(startup_prefs));
 
     // The identity the browser shows for this profile (window title and Dock
     // badge) and the chrome color live in the profile it is about to open. For
@@ -426,8 +304,6 @@ impl CamoufoxManager {
       None => Self::find_free_port().await?,
     };
     args.push(format!("--remote-debugging-port={cdp_port}"));
-    // Lets a stop ask the browser to quit (`close_over_bidi`).
-    args.push("--remote-allow-system-access".to_string());
 
     // Add URL if provided
     for url in urls {
@@ -441,39 +317,19 @@ impl CamoufoxManager {
       args.push("--headless".to_string());
     }
 
-    log::info!(
-      "Launching Camoufox: {:?} pages={}",
-      executable_path,
-      urls.len()
-    );
-
     // Spawn the browser process. Camoufox prints NSS/PSM and proxy failures
     // to stderr (e.g. cert errors, CONNECT failures) and the user otherwise
     // sees only an opaque "Secure Connection Failed" page — capture stderr
     // to a per-launch file so diagnostics survive without a TTY.
-    let stderr_log_path = std::env::temp_dir().join(format!("camoufox-stderr-{}.log", profile.id));
     let mut command = TokioCommand::new(executable_path);
     command
       .args(&args)
       .stdin(Stdio::null())
-      .stdout(Stdio::null());
-
-    match std::fs::File::create(&stderr_log_path) {
-      Ok(file) => {
-        log::info!(
-          "Camoufox stderr will be logged to: {}",
-          stderr_log_path.display()
-        );
-        command.stderr(Stdio::from(file));
-      }
-      Err(e) => {
-        log::warn!(
-          "Failed to open Camoufox stderr log {}: {e}",
-          stderr_log_path.display()
-        );
-        command.stderr(Stdio::null());
-      }
-    }
+      .stdout(Stdio::null())
+      .stderr(crate::diagnostics::browser_stderr(
+        "camoufox",
+        &profile.id.to_string(),
+      ));
 
     // Add environment variables
     for (key, value) in &env_vars {
@@ -497,33 +353,27 @@ impl CamoufoxManager {
     let process_id = child.id();
     let instance_id = format!("camoufox_{}", process_id.unwrap_or(0));
 
-    log::info!("Camoufox launched with PID: {:?}", process_id);
+    log::info!(
+      "Camoufox spawned pid={} profile={} port={cdp_port} pages={}",
+      process_id.unwrap_or_default(),
+      profile.id,
+      urls.len()
+    );
 
     // Watch the child so its exit status (signal / non-zero code) lands in
     // the log. Without this, all we see is "PID X is no longer running" via
     // the periodic sysinfo poll, with no clue why it died.
-    let watch_profile_path = profile_path.to_string();
+    let profile_id = profile.id;
     tokio::spawn(async move {
+      let pid = process_id.unwrap_or_default();
       match child.wait().await {
+        Ok(status) if status.success() => {
+          log::info!("Camoufox exited pid={pid} profile={profile_id} status=0")
+        }
         Ok(status) => {
-          if status.success() {
-            log::info!(
-              "Camoufox PID {:?} for {} exited cleanly (status=0)",
-              process_id,
-              watch_profile_path
-            );
-          } else {
-            log::warn!(
-              "Camoufox PID {:?} for {} exited abnormally: {}",
-              process_id,
-              watch_profile_path,
-              status
-            );
-          }
+          log::warn!("Camoufox exited pid={pid} profile={profile_id} status=\"{status}\"")
         }
-        Err(e) => {
-          log::warn!("Failed to await Camoufox PID {:?} exit: {}", process_id, e);
-        }
+        Err(e) => log::warn!("Camoufox wait failed pid={pid} profile={profile_id} err=\"{e}\""),
       }
     });
 
@@ -636,41 +486,43 @@ impl CamoufoxManager {
     &self,
     profile_path: &str,
   ) -> Result<Option<CamoufoxLaunchResult>, Box<dyn std::error::Error + Send + Sync>> {
-    // First clean up any dead instances
-    self.cleanup_dead_instances().await?;
-
     // Convert paths to canonical form for comparison
-    let target_path = std::path::Path::new(profile_path)
-      .canonicalize()
-      .unwrap_or_else(|_| std::path::Path::new(profile_path).to_path_buf());
+    let canonical = |path: &str| {
+      std::path::Path::new(path)
+        .canonicalize()
+        .unwrap_or_else(|_| std::path::PathBuf::from(path))
+    };
+    let target_path = canonical(profile_path);
 
-    // Check in-memory instances first
-    {
+    // The instances this app knows first, each checked by its own PID: this
+    // runs for every open profile every few seconds. Copied out, so no lookup
+    // holds the list against the others.
+    let tracked: Vec<CamoufoxLaunchResult> = {
       let inner = self.inner.lock().await;
-
-      for (id, instance) in inner.instances.iter() {
-        if let Some(instance_profile_path) = &instance.profile_path {
-          let instance_path = std::path::Path::new(instance_profile_path)
-            .canonicalize()
-            .unwrap_or_else(|_| std::path::Path::new(instance_profile_path).to_path_buf());
-
-          if instance_path == target_path {
-            // Verify the server is actually running by checking the process
-            if let Some(process_id) = instance.process_id {
-              if self.is_server_running(process_id).await {
-                // Found running Camoufox instance
-                return Ok(Some(CamoufoxLaunchResult {
-                  id: id.clone(),
-                  processId: instance.process_id,
-                  profilePath: instance.profile_path.clone(),
-                  url: instance.url.clone(),
-                  cdp_port: instance.cdp_port,
-                }));
-              }
-            }
-          }
-        }
+      let results = inner
+        .instances
+        .iter()
+        .map(|(id, instance)| CamoufoxLaunchResult {
+          id: id.clone(),
+          processId: instance.process_id,
+          profilePath: instance.profile_path.clone(),
+          url: instance.url.clone(),
+          cdp_port: instance.cdp_port,
+        });
+      results.collect()
+    };
+    for instance in tracked {
+      let same_profile = instance
+        .profilePath
+        .as_deref()
+        .is_some_and(|path| path == profile_path || canonical(path) == target_path);
+      if !same_profile {
+        continue;
       }
+      if instance.processId.is_some_and(is_camoufox_process) {
+        return Ok(Some(instance));
+      }
+      self.forget_instance(&instance.id).await;
     }
 
     // If not found in in-memory instances, scan system processes
@@ -731,7 +583,7 @@ impl CamoufoxManager {
       // Check if this is a Camoufox/Firefox process
       let exe_name = process.name().to_string_lossy().to_lowercase();
       let is_firefox_like = exe_name.contains("firefox")
-        || exe_name.contains("camoufox")
+        || crate::api_client::camoufox::is_build_executable(&exe_name)
         || exe_name.contains("firefox-bin");
 
       if !is_firefox_like || is_firefox_child_process(cmd) {
@@ -785,66 +637,30 @@ impl CamoufoxManager {
   pub async fn cleanup_dead_instances(
     &self,
   ) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
-    let mut dead_instances = Vec::new();
-    let mut instances_to_remove = Vec::new();
-
-    {
+    let tracked: Vec<(String, Option<u32>)> = {
       let inner = self.inner.lock().await;
-
-      for (id, instance) in inner.instances.iter() {
-        if let Some(process_id) = instance.process_id {
-          if !self.is_server_running(process_id).await {
-            log::info!(
-              "Camoufox instance {} (PID {}) is no longer running; profile_path={:?}",
-              id,
-              process_id,
-              instance.profile_path
-            );
-            dead_instances.push(id.clone());
-            instances_to_remove.push(id.clone());
-          }
-        } else {
-          log::info!("Camoufox instance {} has no PID, marking as dead", id);
-          dead_instances.push(id.clone());
-          instances_to_remove.push(id.clone());
-        }
-      }
+      let pids = inner.instances.iter();
+      pids
+        .map(|(id, instance)| (id.clone(), instance.process_id))
+        .collect()
+    };
+    let dead: Vec<(String, Option<u32>)> = tracked
+      .into_iter()
+      .filter(|(_, pid)| !pid.is_some_and(is_camoufox_process))
+      .collect();
+    let mut inner = self.inner.lock().await;
+    for (id, pid) in &dead {
+      log::info!("Camoufox no longer running id={id} pid={pid:?}");
+      inner.instances.remove(id);
     }
-
-    if !instances_to_remove.is_empty() {
-      let mut inner = self.inner.lock().await;
-      for id in &instances_to_remove {
-        inner.instances.remove(id);
-      }
-    }
-
-    Ok(dead_instances)
+    Ok(dead.into_iter().map(|(id, _)| id).collect())
   }
+}
 
-  /// Check if a Camoufox server is running with the given process ID
-  async fn is_server_running(&self, process_id: u32) -> bool {
-    // Check if the process is still running
-    use sysinfo::{Pid, ProcessRefreshKind, RefreshKind};
-
-    let system = crate::proxy_storage::process_table(
-      RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
-    );
-    if let Some(process) = system.process(Pid::from(process_id as usize)) {
-      // Check if this is actually a Camoufox process by looking at the command line
-      let cmd = process.cmd();
-      let is_camoufox = cmd.iter().any(|arg| {
-        let arg_str = arg.to_str().unwrap_or("");
-        arg_str.contains("camoufox-worker") || arg_str.contains("camoufox")
-      });
-
-      if is_camoufox {
-        // Found running Camoufox process
-        return true;
-      }
-    }
-
-    false
-  }
+/// Whether `pid` runs a Camoufox, read for that PID alone.
+fn is_camoufox_process(pid: u32) -> bool {
+  crate::proxy_storage::process_command_line(pid)
+    .is_some_and(|cmd| cmd.iter().any(|arg| arg.contains("camoufox")))
 }
 
 /// Whether a command line belongs to one of Firefox's own child processes
@@ -904,6 +720,7 @@ impl CamoufoxManager {
       crate::camoufox::profile_app::prepare_profile_app(&profile_for_app, &source_for_app, || {
         crate::camoufox::search::ensure_search_engines(&source_for_app);
         crate::camoufox::bookmarks::install(&source_for_app);
+        crate::camoufox::quit::ensure_quit_on_request(&source_for_app);
         crate::camoufox::last_window::ensure_quit_with_last_window(&source_for_app);
         crate::camoufox::profile_identity::ensure_profile_identity_hook(&source_for_app);
         #[cfg(target_os = "macos")]
@@ -929,177 +746,43 @@ impl CamoufoxManager {
       }
     };
 
-    // For ephemeral profiles, write Firefox prefs to minimize disk writes
-    if override_profile_path.is_some() {
-      let user_js_path = profile_path.join("user.js");
-      let prefs = concat!(
-        "user_pref(\"browser.cache.disk.enable\", false);\n",
-        "user_pref(\"browser.cache.memory.enable\", true);\n",
-        "user_pref(\"browser.sessionstore.resume_from_crash\", false);\n",
-        "user_pref(\"browser.sessionstore.max_tabs_undo\", 0);\n",
-        "user_pref(\"browser.sessionstore.max_windows_undo\", 0);\n",
-        "user_pref(\"places.history.enabled\", false);\n",
-        "user_pref(\"browser.formfill.enable\", false);\n",
-        "user_pref(\"signon.rememberSignons\", false);\n",
-        "user_pref(\"browser.bookmarks.max_backups\", 0);\n",
-        "user_pref(\"browser.shell.checkDefaultBrowser\", false);\n",
-        "user_pref(\"toolkit.crashreporter.enabled\", false);\n",
-        "user_pref(\"browser.pagethumbnails.capturing_disabled\", true);\n",
-        "user_pref(\"browser.download.manager.addToRecentDocs\", false);\n",
-      );
-      if let Err(e) = std::fs::write(&user_js_path, prefs) {
-        log::warn!("Failed to write ephemeral user.js: {e}");
-      }
+    // The proxy this launch was given has to reach the browser: one Firefox
+    // could not be pointed at is an error, never a launch without it.
+    let proxy = config
+      .proxy
+      .as_deref()
+      .map(|url| {
+        LocalProxy::parse(url).ok_or_else(|| {
+          crate::backend_error_with_detail(
+            "INTERNAL_ERROR",
+            "the local proxy has no usable address",
+          )
+        })
+      })
+      .transpose()?;
+    let prefs = LaunchPrefs {
+      in_memory: override_profile_path.is_some(),
+      restore: startup.restore,
+      proxy: proxy.clone(),
+      switches: DeviceSwitches {
+        block_images: config.block_images.unwrap_or(false),
+        block_webrtc: config.block_webrtc.unwrap_or(false),
+        block_webgl: config.block_webgl.unwrap_or(false),
+      },
+    };
+    prefs.write(&profile_path)?;
+    if prefs.restore && !prefs.in_memory {
+      crate::camoufox::session_files::resume_as_recovery(&profile_path);
     }
 
-    // Patch user.js with Camoufox-specific overrides on every launch. This
-    // always runs (not gated on the proxy being set) because Camoufox's
-    // bundled camoufox.cfg ships defaults that break basic browser features
-    // and we need to override them per-profile.
-    {
-      let user_js_path = profile_path.join("user.js");
-      let mut prefs = String::new();
-
-      // Preserve existing user.js lines, but strip any keys we're about to
-      // re-emit so they never duplicate.
-      let mut managed_keys = vec![
-        "network.proxy.",
-        "network.http.http3.enable",
-        "network.http.http3.enabled",
-        "xpinstall.signatures.required",
-        "extensions.startupScanScopes",
-        "browser.sessionhistory.max_entries",
-        "browser.sessionhistory.max_total_viewers",
-        "layers.gpu-process.enabled",
-        "toolkit.legacyUserProfileCustomizations.stylesheets",
-      ];
-      managed_keys.extend(SCROLL_PREFS.iter().map(|(key, _)| *key));
-      let restores_session = override_profile_path.is_none();
-      if restores_session {
-        managed_keys.extend(SESSION_RESTORE_PREFS.iter().map(|(key, _)| *key));
-        managed_keys.extend(PASSWORD_PREFS.iter().map(|(key, _)| *key));
-      }
-      if let Ok(existing) = std::fs::read_to_string(&user_js_path) {
-        for line in existing.lines() {
-          if !managed_keys.iter().any(|k| line.contains(k)) {
-            prefs.push_str(line);
-            prefs.push('\n');
-          }
-        }
-      }
-
-      // Camoufox's bundled camoufox.cfg sets these to 0, which makes
-      // docShell remember zero prior pages and leaves the toolbar
-      // back/forward buttons permanently disabled no matter how much
-      // the user navigates. Restore Firefox defaults.
-      prefs.push_str(
-        "user_pref(\"browser.sessionhistory.max_entries\", 50);\n\
-         user_pref(\"browser.sessionhistory.max_total_viewers\", -1);\n",
+    // Bookmarks are a convenience: a list that cannot be handed over never
+    // keeps a profile from starting.
+    if let Err(e) = crate::camoufox::bookmarks::prepare(&profile, &profile_path) {
+      log::warn!(
+        "Camoufox bookmarks not applied profile={} err=\"{e}\"",
+        profile.id
       );
-      for (key, value) in SCROLL_PREFS {
-        prefs.push_str(&format!("user_pref(\"{key}\", {value});\n"));
-      }
-
-      // A profile reopens the tabs it had, with their session storage and
-      // session cookies, as a regular browser that restores its session does.
-      // camoufox.cfg starts on a blank page and drops the session instead.
-      // The session is resumed as a crashed one (see `resume_as_recovery`),
-      // which is also what a stop that had to fall back to a kill leaves,
-      // without the restore prompt. Ephemeral profiles keep their own
-      // no-history prefs written above.
-      if restores_session {
-        for (key, value) in SESSION_RESTORE_PREFS {
-          let value = match (startup.restore, key) {
-            (false, "browser.startup.page") => "0",
-            (false, "browser.sessionstore.resume_from_crash") => "false",
-            _ => value,
-          };
-          prefs.push_str(&format!("user_pref(\"{key}\", {value});\n"));
-        }
-        if startup.restore {
-          resume_as_recovery(&profile_path);
-        }
-        for (key, value) in PASSWORD_PREFS {
-          prefs.push_str(&format!("user_pref(\"{key}\", {value});\n"));
-        }
-      }
-
-      // Required for sideloaded extensions:
-      // - signatures.required=false accepts unsigned .xpi (Camoufox is built
-      //   without MOZ_REQUIRE_SIGNING so this is honored).
-      // - startupScanScopes=1 rescans SCOPE_PROFILE on each launch so newly
-      //   dropped .xpi files in <profile>/extensions/ get registered.
-      prefs.push_str(
-        "user_pref(\"xpinstall.signatures.required\", false);\n\
-         user_pref(\"extensions.startupScanScopes\", 1);\n",
-      );
-
-      // Firefox only applies the profile's chrome/userChrome.css when this is
-      // on. The file carries the profile color block; `write_profile_identity`
-      // writes it before every launch.
-      prefs.push_str("user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", true);\n");
-
-      // On macOS WebRender draws in a GPU process, where the fonts Camoufox
-      // carries (activated in the parent and content processes only) are
-      // looked up by name among the system's. A profile posing as another OS
-      // shapes Chinese and Japanese with bundled fonts this Mac lacks, so the
-      // GPU process drew other fonts' glyphs. Drawing in the parent process,
-      // which has them, renders them; the page sees no difference.
-      if cfg!(target_os = "macos") {
-        prefs.push_str("user_pref(\"layers.gpu-process.enabled\", false);\n");
-      }
-
-      // Disable HTTP/3 / QUIC. Camoufox always sits behind the local
-      // donut-proxy, and Firefox-150's QUIC stack bypasses configured HTTP
-      // proxies and goes direct UDP to the remote host. With an upstream
-      // proxy that's the only allowed egress, that traffic silently fails
-      // and pages won't load. (Chromium suppresses QUIC under a proxy on
-      // its own, so Wayfern doesn't need the equivalent toggle.) Both
-      // pref names are emitted because they've been renamed across FF
-      // versions and either could be the active one at runtime.
-      prefs.push_str(
-        "user_pref(\"network.http.http3.enable\", false);\n\
-         user_pref(\"network.http.http3.enabled\", false);\n",
-      );
-
-      if let Some(proxy_str) = &config.proxy {
-        if let Ok(parsed) = url::Url::parse(proxy_str) {
-          let host = parsed.host_str().unwrap_or("127.0.0.1");
-          let port = parsed.port().unwrap_or(8080);
-          let scheme = parsed.scheme();
-
-          if scheme == "socks5" || scheme == "socks4" {
-            prefs.push_str(&format!(
-              "user_pref(\"network.proxy.type\", 1);\n\
-               user_pref(\"network.proxy.socks\", \"{host}\");\n\
-               user_pref(\"network.proxy.socks_port\", {port});\n\
-               user_pref(\"network.proxy.socks_version\", {});\n\
-               user_pref(\"network.proxy.socks_remote_dns\", true);\n",
-              if scheme == "socks5" { 5 } else { 4 }
-            ));
-          } else {
-            // HTTP/HTTPS proxy
-            prefs.push_str(&format!(
-              "user_pref(\"network.proxy.type\", 1);\n\
-               user_pref(\"network.proxy.http\", \"{host}\");\n\
-               user_pref(\"network.proxy.http_port\", {port});\n\
-               user_pref(\"network.proxy.ssl\", \"{host}\");\n\
-               user_pref(\"network.proxy.ssl_port\", {port});\n\
-               user_pref(\"network.proxy.no_proxies_on\", \"\");\n"
-            ));
-          }
-          // A proxy that does not answer fails the request; Firefox never
-          // goes direct instead (the kill switch's cut relies on that).
-          prefs.push_str("user_pref(\"network.proxy.failover_direct\", false);\n");
-        }
-      }
-
-      if let Err(e) = std::fs::write(&user_js_path, prefs) {
-        log::warn!("Failed to write user.js: {e}");
-      }
     }
-
-    crate::camoufox::bookmarks::prepare(&profile, &profile_path)?;
     self
       .launch_camoufox(
         &app_handle,
@@ -1107,12 +790,13 @@ impl CamoufoxManager {
         &profile_path_str,
         &executable_path,
         &config,
+        proxy.as_ref(),
         &startup.urls,
         remote_debugging_port,
         headless,
       )
       .await
-      .map_err(|e| format!("Failed to launch Camoufox: {e}"))
+      .map_err(|e| crate::wrap_backend_error(e, "Failed to launch Camoufox"))
   }
 }
 
@@ -1123,18 +807,6 @@ static CAMOUFOX_LAUNCHER: std::sync::LazyLock<CamoufoxManager> =
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  #[test]
-  fn a_persistent_profile_saves_and_fills_logins() {
-    let value = |key: &str| {
-      PASSWORD_PREFS
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| *v)
-    };
-    assert_eq!(value("signon.rememberSignons"), Some("true"));
-    assert_eq!(value("signon.autofillForms"), Some("true"));
-  }
 
   #[test]
   fn firefox_helpers_are_not_mistaken_for_the_browser() {
@@ -1215,5 +887,106 @@ mod tests {
       "wayfern",
       Some(Some(on))
     )));
+  }
+
+  /// Stand-ins for running browsers: small processes whose command line names
+  /// Camoufox, each tracked as the browser of its own profile folder.
+  #[cfg(unix)]
+  fn tracked_browsers(
+    manager: &CamoufoxManager,
+    folder: &std::path::Path,
+    count: usize,
+  ) -> Vec<(std::process::Child, String)> {
+    use std::os::unix::process::CommandExt;
+    let mut inner = manager.inner.try_lock().unwrap();
+    (0..count)
+      .map(|n| {
+        let child = std::process::Command::new("/bin/sleep")
+          .arg0("camoufox")
+          .arg("60")
+          .spawn()
+          .unwrap();
+        let profile = folder.join(format!("profile-{n}"));
+        std::fs::create_dir_all(&profile).unwrap();
+        let profile = profile.to_string_lossy().into_owned();
+        let id = format!("instance-{n}");
+        inner.instances.insert(
+          id.clone(),
+          CamoufoxInstance {
+            id,
+            process_id: Some(child.id()),
+            profile_path: Some(profile.clone()),
+            url: None,
+            cdp_port: Some(9000 + n as u16),
+          },
+        );
+        (child, profile)
+      })
+      .collect()
+  }
+
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn each_profile_is_found_by_its_own_process_and_forgotten_with_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let manager = CamoufoxManager::new();
+    let mut browsers = tracked_browsers(&manager, folder.path(), 3);
+    for (child, profile) in &browsers {
+      let found = manager.find_camoufox_by_profile(profile).await.unwrap();
+      assert_eq!(found.unwrap().processId, Some(child.id()));
+    }
+
+    let (mut closed, profile) = browsers.remove(1);
+    closed.kill().unwrap();
+    closed.wait().unwrap();
+    assert!(manager
+      .find_camoufox_by_profile(&profile)
+      .await
+      .unwrap()
+      .is_none());
+    let left = manager.inner.lock().await.instances.len();
+    for (mut child, _) in browsers {
+      let _ = child.kill();
+      let _ = child.wait();
+    }
+    assert_eq!(left, 2, "only the closed browser is forgotten");
+  }
+
+  /// What one pass of the status loop costs. Prints; run it by name with
+  /// `--ignored --nocapture`.
+  #[cfg(unix)]
+  #[tokio::test]
+  #[ignore = "a measurement"]
+  async fn bench_status_pass() {
+    let folder = tempfile::tempdir().unwrap();
+    for count in [10, 20, 50] {
+      let manager = CamoufoxManager::new();
+      let browsers = tracked_browsers(&manager, folder.path(), count);
+      let started = std::time::Instant::now();
+      for (_, profile) in &browsers {
+        assert!(manager
+          .find_camoufox_by_profile(profile)
+          .await
+          .unwrap()
+          .is_some());
+      }
+      let now = started.elapsed();
+      // What the pass did before: every process, once per known instance and
+      // once more for the profile's own, for every profile.
+      let started = std::time::Instant::now();
+      const SCANS: u32 = 5;
+      for _ in 0..SCANS {
+        std::hint::black_box(crate::proxy_storage::process_table(
+          sysinfo::RefreshKind::nothing().with_processes(sysinfo::ProcessRefreshKind::everything()),
+        ));
+      }
+      let scan = started.elapsed() / SCANS;
+      let before = scan * (count * (count + 1)) as u32;
+      println!("open={count} pass={now:?} scan={scan:?} before~={before:?}");
+      for (mut child, _) in browsers {
+        let _ = child.kill();
+        let _ = child.wait();
+      }
+    }
   }
 }

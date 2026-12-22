@@ -7,6 +7,7 @@ pub mod browser;
 pub mod config;
 #[cfg(test)]
 mod live_test;
+pub mod old_cache;
 pub mod process;
 
 pub use config::FuryConfig;

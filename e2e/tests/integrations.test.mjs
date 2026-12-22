@@ -2726,25 +2726,12 @@ test("offline cloud, update, team-lock, trial, and synchronizer contracts are de
         }),
         [],
       );
+      // The window names a version; an update no check found is refused.
       const prepareError = await app.invokeError(
         "download_and_prepare_app_update",
-        {
-          updateInfo: {
-            current_version: "0.0.0",
-            new_version: "0.0.1-e2e",
-            release_notes: "E2E invalid update contract",
-            download_url: `${process.env.DONUT_E2E_FIXTURE_URL}/invalid-update.zip`,
-            is_nightly: false,
-            published_at: "2026-01-01T00:00:00Z",
-            manual_update_required: false,
-            release_page_url: null,
-            repo_update: false,
-            checksums_url: null,
-            asset_digest: null,
-          },
-        },
+        { version: "0.0.1-e2e" },
       );
-      assert.match(prepareError, /checksum|verif|Failed to download/i);
+      assert.match(prepareError, /APP_UPDATE_NOT_FOUND/);
       const versionStatus = await app.invoke("get_version_update_status");
       assert.ok(versionStatus && typeof versionStatus === "object");
       assert.equal(typeof (await app.invoke("is_default_browser")), "boolean");
@@ -3271,6 +3258,32 @@ test("the Octo-compatible API reads, edits and filters profiles, moves cookies, 
         (await octo("GET", "/api/v2/automation/proxies")).value.data,
         [],
       );
+
+      const active = async (options) =>
+        (
+          await jsonRequest(
+            `http://127.0.0.1:${port}/api/profiles/active`,
+            options,
+          )
+        ).response.status;
+      assert.equal((await app.invoke("get_local_api")).access, "open");
+      assert.equal(
+        await active({ headers: { origin: "https://example.com" } }),
+        403,
+        "a web page is never answered",
+      );
+      const { token } = await app.invoke("set_local_api_access", {
+        access: "token",
+      });
+      assert.equal(await active({}), 401);
+      assert.equal(await active({ token }), 200);
+      const off = await app.invoke("set_local_api_access", { access: "off" });
+      assert.equal(off.port, null);
+      await assert.rejects(active({ token }));
+      await app.invoke("set_local_api_access", { access: "open" });
+      await app.waitFor(async () => (await active({})) === 200, {
+        description: "the Octo-compatible API to listen again",
+      });
     },
     {
       seedDownloadedBrowser: true,

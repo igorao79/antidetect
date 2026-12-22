@@ -3,9 +3,10 @@
 //!
 //! It runs the same steps, in the same order, as the Wayfern branch of
 //! `launch_browser_internal`: Xray / VPN workers, the route-required and
-//! fingerprint gates, the DNS blocklist, the launch hook, and finally the local
-//! donut-proxy worker the browser talks to. Wayfern keeps its own inline copy so
-//! upstream changes to it merge cleanly.
+//! fingerprint gates, the DNS blocklist, the local donut-proxy worker the
+//! browser talks to, and the launch hook, which is called through that worker.
+//! The route is asked once whether it is alive (`launch_route`). Wayfern keeps
+//! its own inline copy so upstream changes to it merge cleanly.
 
 use super::BrowserRunner;
 use crate::browser::ProxySettings;
@@ -21,7 +22,7 @@ pub(crate) struct LaunchNetwork {
   /// The local donut-proxy endpoint the browser must use.
   pub local_proxy: ProxySettings,
   app_handle: tauri::AppHandle,
-  profile_name: String,
+  profile_id: uuid::Uuid,
   routing_pid: u32,
   proxy_armed: bool,
   xray_worker_id: Option<String>,
@@ -64,24 +65,24 @@ impl Drop for LaunchNetwork {
   fn drop(&mut self) {
     if self.proxy_armed {
       log::warn!(
-        "Launch failed after local proxy start for profile {}; stopping proxy worker",
-        self.profile_name
+        "Launch failed after its proxy worker started, stopping it profile={}",
+        self.profile_id
       );
       let app_handle = self.app_handle.clone();
       let pid = self.routing_pid;
       tauri::async_runtime::spawn(async move {
         if let Err(e) = PROXY_MANAGER.stop_proxy(app_handle, pid).await {
-          log::warn!("Failed to stop proxy worker after failed launch: {e}");
+          log::warn!("Proxy worker of a failed launch not stopped err=\"{e}\"");
         }
       });
     }
     if let Some(worker_id) = self.xray_worker_id.take() {
       log::warn!(
-        "Launch failed after Xray-core start for profile {}; stopping worker",
-        self.profile_name
+        "Launch failed after its Xray worker started, stopping it profile={}",
+        self.profile_id
       );
       if let Err(error) = crate::xray_worker_runner::stop_xray_worker_now(&worker_id) {
-        log::warn!("Failed to stop Xray-core worker after failed launch: {error}");
+        log::warn!("Xray worker of a failed launch not stopped err=\"{error}\"");
       }
     }
     // Released before the in-use check, or this launch would count itself as a
@@ -92,8 +93,8 @@ impl Drop for LaunchNetwork {
       // launch created.
       if vpn.created {
         log::warn!(
-          "Launch failed after VPN worker start for profile {}; stopping worker",
-          self.profile_name
+          "Launch failed after its VPN worker started, stopping it profile={}",
+          self.profile_id
         );
         tauri::async_runtime::spawn(async move {
           let _adopt_guard = crate::vpn_worker_runner::lock_vpn_starts().await;
@@ -101,7 +102,7 @@ impl Drop for LaunchNetwork {
             return;
           }
           if let Err(error) = crate::vpn_worker_runner::stop_vpn_worker(&vpn.worker_id).await {
-            log::warn!("Failed to stop VPN worker after failed launch: {error}");
+            log::warn!("VPN worker of a failed launch not stopped err=\"{error}\"");
           }
         });
       }
@@ -140,7 +141,7 @@ impl BrowserRunner {
         vless_uri: None,
       },
       app_handle: app_handle.clone(),
-      profile_name: profile.name.clone(),
+      profile_id: profile.id,
       routing_pid: 0,
       proxy_armed: false,
       xray_worker_id: None,
@@ -197,32 +198,28 @@ impl BrowserRunner {
 
     crate::launch_gate::enforce_route_required(profile, upstream_proxy.is_some())
       .map_err(|e| -> BoxError { e.into() })?;
-    // The configured-route check above only proves a route is *declared*. Ask
-    // the route itself before any browser exists: a dead proxy must fail the
-    // launch, not open a browser with no traffic. The kill switch additionally
-    // blocks a profile that declares no route at all.
-    crate::launch_gate::enforce_route_reachable(profile)
-      .await
-      .map_err(|e| -> BoxError { e.into() })?;
-
-    let (blocklist, gate_result) = tokio::join!(
-      Self::resolve_blocklist_file(profile),
-      crate::launch_gate::enforce_fingerprint_gate(profile, upstream_proxy.as_ref(), gate),
-    );
+    // The configured-route check above only proves a route is *declared*. The
+    // route itself must answer before any browser exists: a dead proxy must
+    // fail the launch, not open a browser with no traffic. A profile that is
+    // placed by its exit proves it below, through its own local proxy; for any
+    // other the gate's measurement of the exit is the proof, if it makes one.
+    let placed_by_exit = crate::camoufox_manager::profile_location_follows_exit(profile);
+    let gate_check = async {
+      let since = crate::proxy_manager::now_secs();
+      crate::launch_gate::enforce_fingerprint_gate(profile, upstream_proxy.as_ref(), gate).await?;
+      let measured = crate::fingerprint_consistency::exit_measured_since(profile, since);
+      Ok::<_, String>(measured.then_some(()))
+    };
+    let gates = async {
+      if placed_by_exit {
+        return gate_check.await;
+      }
+      let route_check = crate::launch_gate::enforce_route_reachable(profile);
+      super::launch_route::with_route_check(gate_check, route_check).await
+    };
+    let (blocklist, gate_result) = tokio::join!(Self::resolve_blocklist_file(profile), gates);
     gate_result.map_err(|e| -> BoxError { e.into() })?;
     let (blocklist_file, dns_allowlist_mode) = blocklist?;
-
-    // Past the gate: this launch is really happening.
-    Self::fire_launch_hook(profile);
-
-    log::info!(
-      "Starting local proxy for {engine} profile: {} (upstream: {})",
-      profile.name,
-      upstream_proxy
-        .as_ref()
-        .map(|p| format!("{}:{}", p.host, p.port))
-        .unwrap_or_else(|| "DIRECT".to_string())
-    );
 
     let dns_server = crate::profile_dns::normalize_dns_server(profile.dns_server.clone())
       .map_err(|e| -> BoxError { e.into() })?;
@@ -242,15 +239,20 @@ impl BrowserRunner {
       )
       .await
       .map_err(|e| {
-        let error_msg =
-          crate::wrap_backend_error(e, &format!("Failed to start local proxy for {engine}"));
-        log::error!("{}", error_msg);
-        error_msg
+        crate::wrap_backend_error(e, &format!("Failed to start local proxy for {engine}"))
       })?;
 
     network.routing_pid = placeholder_pid;
     network.proxy_armed = true;
     network.local_proxy = local_proxy;
+
+    if placed_by_exit {
+      super::launch_route::prove_by_exit(profile, &network.local_proxy)
+        .await
+        .map_err(|e| -> BoxError { e.into() })?;
+    }
+    // Past every check: this launch is really happening.
+    Self::fire_launch_hook(profile, &network.local_proxy);
     Ok(network)
   }
 }

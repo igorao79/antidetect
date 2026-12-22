@@ -20,20 +20,10 @@ fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 fn atomic_write_locked(path: &Path, data: &[u8]) -> std::io::Result<()> {
-  let tmp = path.with_extension(match path.extension().and_then(|e| e.to_str()) {
-    Some(ext) => format!("{ext}.tmp"),
-    None => "tmp".to_string(),
-  });
-  {
-    let mut f = fs::File::create(&tmp)?;
-    use std::io::Write;
-    f.write_all(data)?;
-    f.sync_all()?;
-  }
-  let renamed = fs::rename(&tmp, path);
+  let written = crate::app_dirs::write_owner_only(path, data);
   // File times can be too coarse to show two quick writes apart.
   forget_metadata(path);
-  renamed
+  written
 }
 
 /// Whether a metadata.json still holds `expected`, compared as this version
@@ -196,6 +186,15 @@ fn normalize_network_id(id: Option<String>) -> Option<String> {
   id.filter(|id| !id.is_empty())
 }
 
+/// What a clone takes over from its source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloneKind {
+  /// Settings, proxy, logins and tabs, posing as the same kind of device.
+  ExactCopy,
+  /// Settings only: an empty browser, a device of its own and no proxy yet.
+  NewDevice,
+}
+
 pub struct ProfileManager {
   camoufox_manager: &'static crate::camoufox_manager::CamoufoxManager,
   wayfern_manager: &'static crate::wayfern_manager::WayfernManager,
@@ -268,7 +267,7 @@ fn merge_submitted_wayfern_config(
 
 /// Note a person's change to a team profile in the team activity log.
 /// Profiles that do not sync stay out of it: they are not the team's.
-fn report_team_edit(profile: &BrowserProfile, action: &str, fields: &[&str]) {
+pub(super) fn report_team_edit(profile: &BrowserProfile, action: &str, fields: &[&str]) {
   if profile.is_sync_enabled() {
     crate::team_activity::record(
       action,
@@ -369,8 +368,6 @@ impl ProfileManager {
       }
     }
 
-    log::info!("Attempting to create profile: {name}");
-
     // Check if a profile with this name already exists (case insensitive)
     let existing_profiles = self.list_profiles()?;
     if existing_profiles
@@ -423,13 +420,12 @@ impl ProfileManager {
     // For Camoufox profiles, generate fingerprint during creation
     let final_camoufox_config = if browser == "camoufox" {
       let mut config = camoufox_config.unwrap_or_else(|| {
-        log::info!("Creating default Camoufox config for profile: {name}");
+        log::debug!("No Camoufox config given, using default profile={profile_id}");
         crate::camoufox_manager::CamoufoxConfig::default()
       });
 
       // Generate fingerprint if not already provided
       if config.fingerprint.is_none() {
-        log::info!("Generating fingerprint for Camoufox profile: {name}");
         let generation_config =
           super::camoufox::config_for_generation(&config, proxy_id.as_deref()).await?;
 
@@ -474,6 +470,7 @@ impl ProfileManager {
           startup_mode: None,
           managed_bookmarks: None,
           bulk_locked: false,
+          extra: Default::default(),
         };
 
         match self
@@ -483,7 +480,7 @@ impl ProfileManager {
         {
           Ok(generated_fingerprint) => {
             config.fingerprint = Some(generated_fingerprint);
-            log::info!("Successfully generated fingerprint for profile: {name}");
+            fingerprint_source = "generated";
           }
           Err(e) => {
             return Err(
@@ -492,7 +489,7 @@ impl ProfileManager {
           }
         }
       } else {
-        log::info!("Using provided fingerprint for Camoufox profile: {name}");
+        fingerprint_source = "provided";
       }
 
       // Browser launch always uses the local proxy, never the upstream itself.
@@ -578,6 +575,7 @@ impl ProfileManager {
           bulk_locked: false,
           created_at: None,
           updated_at: None,
+          extra: Default::default(),
         };
 
         match self
@@ -707,6 +705,7 @@ impl ProfileManager {
           .unwrap_or(0),
       ),
       updated_at: Some(crate::proxy_manager::now_secs()),
+      extra: Default::default(),
     };
 
     // Save profile info
@@ -876,6 +875,21 @@ impl ProfileManager {
     Ok(profiles)
   }
 
+  /// Profiles whose metadata.json is there and cannot be read. The list leaves
+  /// them out, so without this they would just be gone from the window.
+  pub fn damaged_profile_ids(&self) -> Vec<uuid::Uuid> {
+    fs::read_dir(self.get_profiles_dir())
+      .into_iter()
+      .flatten()
+      .flatten()
+      .filter_map(|entry| {
+        let id = uuid::Uuid::parse_str(entry.file_name().to_str()?).ok()?;
+        let metadata_file = entry.path().join("metadata.json");
+        (metadata_file.is_file() && load_metadata(&metadata_file).is_none()).then_some(id)
+      })
+      .collect()
+  }
+
   /// One profile by id, read from its own metadata.json.
   pub fn find_profile(
     &self,
@@ -949,7 +963,7 @@ impl ProfileManager {
 
     // Update profile name (no need to move directories since we use UUID)
     profile.name = new_name.to_string();
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     // Save profile with new name
     self.save_profile(&profile)?;
@@ -999,14 +1013,16 @@ impl ProfileManager {
   /// A temporary profile is destroyed when its browser stops, so one still
   /// here at startup either outlived a crash or is being used by a browser
   /// this app did not start. `is_running` decides between the two, and is a
-  /// parameter so the rule can be tested without a process table.
+  /// parameter so the rule can be tested without a process table. A quick
+  /// profile is never swept: the person was promised a question first, and
+  /// `startup_report` asks it again.
   pub fn temporary_profiles_to_sweep(
     profiles: &[BrowserProfile],
     is_running: impl Fn(u32) -> bool,
   ) -> Vec<String> {
     profiles
       .iter()
-      .filter(|profile| profile.temporary)
+      .filter(|profile| profile.temporary && !super::quick::is_quick(profile))
       .filter(|profile| !profile.process_id.is_some_and(&is_running))
       .map(|profile| profile.id.to_string())
       .collect()
@@ -1148,6 +1164,7 @@ impl ProfileManager {
     if was_sync_enabled {
       crate::sync::pending_deletes::record(profile_id, now);
       let profile_id_owned = profile_id.to_string();
+      let deleted = profile.clone();
       let app_handle_clone = app_handle.clone();
       let task = tauri::async_runtime::spawn(async move {
         match crate::sync::SyncEngine::create_from_settings(&app_handle_clone).await {
@@ -1159,6 +1176,7 @@ impl ProfileManager {
             } else {
               crate::sync::pending_deletes::forget(&profile_id_owned);
               log::info!("Remote profile deleted profile={profile_id_owned}");
+              crate::sync::withdraw_after_sharing(&app_handle_clone, &deleted).await;
             }
           }
           Err(e) => {
@@ -1181,6 +1199,7 @@ impl ProfileManager {
   /// State that lives outside the profile directory and only makes sense
   /// while the profile can still come back. Dropped when it cannot.
   fn forget_profile_side_state(&self, profile_id: &str) {
+    super::after_exit::forget_browser_output(profile_id);
     // Launch-gate acknowledgements are keyed by profile id and are not synced,
     // so nothing else would ever clean them up.
     crate::launch_gate_prefs::forget_profile(profile_id);
@@ -1351,6 +1370,8 @@ impl ProfileManager {
       );
     }
 
+    crate::engine_version::check_move(&profile, version)?;
+
     // Verify the new version is downloaded
     let browser_type = BrowserType::from_str(&profile.browser)
       .map_err(|_| format!("Invalid browser type: {}", profile.browser))?;
@@ -1402,7 +1423,7 @@ impl ProfileManager {
       }
 
       profile.group_id = group_id.clone();
-      profile.updated_at = Some(crate::proxy_manager::now_secs());
+      profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
       self.save_profile(&profile)?;
 
       crate::sync::queue_profile_sync_if_eligible(&profile);
@@ -1446,7 +1467,7 @@ impl ProfileManager {
       }
     }
     profile.tags = deduped;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     // Save profile
     self.save_profile(&profile)?;
@@ -1472,7 +1493,7 @@ impl ProfileManager {
 
     // Update note (trim whitespace, set to None if empty)
     profile.note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     // Save profile
     self.save_profile(&profile)?;
@@ -1498,7 +1519,7 @@ impl ProfileManager {
       return Ok(profile);
     }
     profile.bulk_locked = bulk_locked;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     self.save_profile(&profile)?;
 
@@ -1531,7 +1552,7 @@ impl ProfileManager {
     }
 
     profile.clear_on_close = clear_on_close;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     self.save_profile(&profile)?;
 
@@ -1560,7 +1581,7 @@ impl ProfileManager {
       (hex.len() == 6 && hex.chars().all(|ch| ch.is_ascii_hexdigit()))
         .then(|| format!("#{}", hex.to_lowercase()))
     });
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     self.save_profile(&profile)?;
     crate::sync::queue_profile_sync_if_eligible(&profile);
@@ -1581,7 +1602,7 @@ impl ProfileManager {
     let mut profile = self.find_profile(profile_id)?;
 
     profile.launch_hook = Self::normalize_launch_hook(launch_hook)?;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     self.save_profile(&profile)?;
 
@@ -1612,7 +1633,7 @@ impl ProfileManager {
     }
 
     profile.proxy_bypass_rules = rules;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     self.save_profile(&profile)?;
 
@@ -1634,7 +1655,7 @@ impl ProfileManager {
     let mut profile = self.find_profile(profile_id)?;
 
     profile.dns_blocklist = dns_blocklist;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     self.save_profile(&profile)?;
 
@@ -1662,7 +1683,7 @@ impl ProfileManager {
     }
 
     profile.dns_server = dns_server;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     self.save_profile(&profile)?;
 
@@ -1689,7 +1710,7 @@ impl ProfileManager {
       return Ok(profile);
     }
     config.launch_args = launch_args;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
     self.save_profile(&profile)?;
     crate::sync::queue_profile_sync_if_eligible(&profile);
     // The field the settings form reports for the same edit.
@@ -1716,6 +1737,7 @@ impl ProfileManager {
     mode: Option<super::startup::Mode>,
   ) -> Result<BrowserProfile, Box<dyn std::error::Error>> {
     let start_urls = checked_start_urls(start_urls)?;
+    let mode = mode.or_else(|| super::startup::mode_for_pages(&start_urls));
     if mode == Some(super::startup::Mode::Pages) && start_urls.is_empty() {
       return Err(crate::backend_error("START_URL_INVALID").into());
     }
@@ -1726,7 +1748,7 @@ impl ProfileManager {
       }
       p.start_urls = start_urls;
       p.startup_mode = mode;
-      p.updated_at = Some(crate::proxy_manager::now_secs());
+      p.updated_at = Some(crate::proxy_manager::edit_stamp(p.updated_at));
       changed = true;
       true
     })?;
@@ -1767,7 +1789,7 @@ impl ProfileManager {
       if !patch.apply_to(&mut profile) {
         continue;
       }
-      profile.updated_at = Some(crate::proxy_manager::now_secs());
+      profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
       match self.write_profile(&profile) {
         Ok(tags) => tags_changed |= tags,
         Err(e) => {
@@ -1800,7 +1822,7 @@ impl ProfileManager {
   }
 
   /// A synced profile needs the groups a patch points it at in the cloud too.
-  fn sync_patched_groups(patch: &super::patch::ProfilePatch) {
+  pub(super) fn sync_patched_groups(patch: &super::patch::ProfilePatch) {
     let (group_id, extension_group_id) = patch.group_ids();
     if let Some(group_id) = group_id.map(str::to_string) {
       tauri::async_runtime::spawn(async move {
@@ -1830,7 +1852,7 @@ impl ProfileManager {
     if !patch.apply_to(&mut profile) {
       return Ok(profile);
     }
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
     self.save_profile(&profile)?;
     crate::sync::queue_profile_sync_if_eligible(&profile);
     report_team_edit(&profile, "profile.create", &[]);
@@ -1859,7 +1881,7 @@ impl ProfileManager {
     }
     for mut profile in changed {
       profile.status_id = status_id.clone();
-      profile.updated_at = Some(crate::proxy_manager::now_secs());
+      profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
       self.save_profile(&profile)?;
       crate::sync::queue_profile_sync_if_eligible(&profile);
       report_team_edit(&profile, "profile.update", &["status"]);
@@ -1927,18 +1949,42 @@ impl ProfileManager {
     unreachable!()
   }
 
+  /// The folder of a clone, made outside the profile list. The source's
+  /// metadata is left out: with it, a copy cut short would show as a second
+  /// profile with the source's id.
+  fn copy_for_clone(
+    &self,
+    source: &BrowserProfile,
+    kind: CloneKind,
+  ) -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+    let stage = crate::app_dirs::staging_folder(&crate::app_dirs::data_dir())?;
+    fs::create_dir_all(stage.path().join("profile"))?;
+    let source_dir = self.get_profiles_dir().join(source.id.to_string());
+    if kind == CloneKind::ExactCopy && source_dir.exists() {
+      crate::profile_importer::ProfileImporter::copy_directory_recursive(
+        &source_dir,
+        stage.path(),
+      )?;
+      match fs::remove_file(stage.path().join("metadata.json")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+      }
+    }
+    Ok(stage)
+  }
+
   pub fn clone_profile(
     &self,
     profile_id: &str,
     custom_name: Option<String>,
+    kind: CloneKind,
   ) -> Result<BrowserProfile, Box<dyn std::error::Error>> {
     let source = self.find_profile(profile_id)?;
 
     if source.process_id.is_some() {
-      return Err(
-        "Cannot clone profile while browser is running. Please stop the browser first.".into(),
-      );
+      return Err(crate::backend_error("PROFILE_RUNNING").into());
     }
+    let exact = kind == CloneKind::ExactCopy;
 
     let new_id = uuid::Uuid::new_v4();
     let source_native_os = source.native_os();
@@ -1947,29 +1993,17 @@ impl ProfileManager {
       _ => self.generate_clone_name(&source.name)?,
     };
 
-    let profiles_dir = self.get_profiles_dir();
-    let source_dir = profiles_dir.join(source.id.to_string());
-    let dest_dir = profiles_dir.join(new_id.to_string());
-
-    if source_dir.exists() {
-      if let Err(error) =
-        crate::profile_importer::ProfileImporter::copy_directory_recursive(&source_dir, &dest_dir)
-      {
-        // A half-copied folder would otherwise stay behind with no profile.
-        let _ = fs::remove_dir_all(&dest_dir);
-        return Err(error);
-      }
-    } else {
-      fs::create_dir_all(&dest_dir)?;
-    }
+    let stage = self.copy_for_clone(&source, kind)?;
 
     let mut new_profile = BrowserProfile {
       id: new_id,
       name: clone_name,
       browser: source.browser,
       version: source.version,
-      proxy_id: source.proxy_id,
-      vpn_id: source.vpn_id,
+      // Two devices behind one address are the link a new device is made to
+      // avoid.
+      proxy_id: source.proxy_id.filter(|_| exact),
+      vpn_id: source.vpn_id.filter(|_| exact),
       launch_hook: source.launch_hook,
       process_id: None,
       last_launch: None,
@@ -1985,7 +2019,9 @@ impl ProfileManager {
       note: source.note,
       window_color: source.window_color,
       sync_mode: SyncMode::Disabled,
-      encryption_salt: None,
+      encryption_salt: source
+        .encryption_salt
+        .filter(|_| exact && source.password_protected),
       last_sync: None,
       host_os: Some(get_host_os()),
       ephemeral: false,
@@ -1999,7 +2035,8 @@ impl ProfileManager {
       dns_server: source.dns_server,
       status_id: source.status_id,
       start_urls: source.start_urls,
-      password_protected: false,
+      // The files of an exact copy are sealed as the source's are.
+      password_protected: exact && source.password_protected,
       clear_on_close: false,
       startup_mode: source.startup_mode,
       managed_bookmarks: source.managed_bookmarks,
@@ -2011,13 +2048,14 @@ impl ProfileManager {
           .unwrap_or(0),
       ),
       updated_at: Some(crate::proxy_manager::now_secs()),
+      extra: source.extra,
     };
 
     // A clone must NOT be linkable to its source, so it gets a new
     // fingerprint: the fingerprint and the identity are cleared and the launch
-    // path generates new ones, as create_profile does. NOTE: the user-data-dir
-    // copy above still duplicates cookies, localStorage and TLS state, which
-    // the user must clear for full isolation between a clone and its source.
+    // path generates new ones, as create_profile does. NOTE: an exact copy
+    // still carries the source's cookies, localStorage and TLS state, and the
+    // Camoufox device it poses as; `CloneKind::NewDevice` carries none of it.
     if let Some(cfg) = new_profile.wayfern_config.as_mut() {
       cfg.fingerprint = None;
       cfg.identity_id = None;
@@ -2025,10 +2063,20 @@ impl ProfileManager {
       keep_source_claim(cfg, source_native_os);
     }
     if let Some(cfg) = new_profile.camoufox_config.as_mut() {
-      super::clone_copies::refresh_camoufox_seeds(cfg);
+      if exact {
+        super::clone_copies::refresh_camoufox_seeds(cfg);
+      } else {
+        cfg.fingerprint = None;
+      }
     }
 
-    self.save_profile(&new_profile)?;
+    crate::app_dirs::write_owner_only(
+      &stage.path().join("metadata.json"),
+      serde_json::to_string_pretty(&new_profile)?.as_bytes(),
+    )?;
+    let profiles_dir = self.get_profiles_dir();
+    fs::create_dir_all(&profiles_dir)?;
+    fs::rename(stage.path(), profiles_dir.join(new_id.to_string()))?;
     crate::profile::origin::record(&new_profile.id, crate::profile::origin::Origin::Cloned);
 
     if let Err(e) = events::emit_empty("profiles-changed") {
@@ -2066,7 +2114,7 @@ impl ProfileManager {
 
     // Update the Camoufox configuration
     profile.camoufox_config = Some(config);
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     // Save the updated profile
     self
@@ -2077,11 +2125,7 @@ impl ProfileManager {
 
     crate::sync::queue_profile_sync_if_eligible(&profile);
 
-    log::info!(
-      "Camoufox configuration updated for profile '{}' (ID: {}).",
-      profile.name,
-      profile_id
-    );
+    log::info!("Camoufox config updated profile={profile_id}");
 
     // Emit profile config update event
     if let Err(e) = events::emit_empty("profiles-changed") {
@@ -2163,7 +2207,7 @@ impl ProfileManager {
       .transpose()?
       != Some(serde_json::to_value(&config)?)
     {
-      profile.updated_at = Some(crate::proxy_manager::now_secs());
+      profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
     }
     profile.wayfern_config = Some(config);
 
@@ -2215,7 +2259,7 @@ impl ProfileManager {
     // Update proxy settings and clear VPN (mutual exclusion)
     profile.proxy_id = proxy_id.clone();
     profile.vpn_id = None;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     // Save the updated profile
     self
@@ -2318,7 +2362,7 @@ impl ProfileManager {
     // Update VPN and clear proxy (mutual exclusion)
     profile.vpn_id = vpn_id.clone();
     profile.proxy_id = None;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
 
     self
       .save_profile(&profile)
@@ -2362,7 +2406,7 @@ impl ProfileManager {
     let mut profile = self.find_profile(profile_id)?;
 
     profile.extension_group_id = extension_group_id.clone();
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
+    profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
     self.save_profile(&profile)?;
 
     crate::sync::queue_profile_sync_if_eligible(&profile);
@@ -2464,7 +2508,10 @@ impl ProfileManager {
           // Check if this is the right browser executable first
           let exe_name = process.name().to_string_lossy().to_lowercase();
           let is_correct_browser = match profile.browser.as_str() {
-            "camoufox" => exe_name.contains("camoufox") || exe_name.contains("firefox"),
+            "camoufox" => {
+              crate::api_client::camoufox::is_build_executable(&exe_name)
+                || exe_name.contains("firefox")
+            }
             "wayfern" => {
               exe_name.contains("wayfern")
                 || exe_name.contains("chromium")
@@ -2584,140 +2631,20 @@ impl ProfileManager {
     app_handle: &tauri::AppHandle,
     profile: &BrowserProfile,
   ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    let launcher = self.camoufox_manager;
-    let profiles_dir = self.get_profiles_dir();
-    let profile_data_path =
-      crate::ephemeral_dirs::get_effective_profile_path(profile, &profiles_dir);
-    let profile_path_str = profile_data_path.to_string_lossy();
-
-    // Check if there's a running Camoufox instance for this profile
-    match launcher.find_camoufox_by_profile(&profile_path_str).await {
-      Ok(Some(camoufox_process)) => {
-        // Found a running instance, update profile with process info if changed
-        let profiles_dir = self.get_profiles_dir();
-        let profile_uuid_dir = profiles_dir.join(profile.id.to_string());
-        let metadata_file = profile_uuid_dir.join("metadata.json");
-        let metadata_exists = metadata_file.exists();
-
-        if metadata_exists {
-          // Load latest to avoid overwriting other fields
-          let mut latest: BrowserProfile = match std::fs::read_to_string(&metadata_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-          {
-            Some(p) => p,
-            None => profile.clone(),
-          };
-
-          if latest.process_id != camoufox_process.processId {
-            let old_pid = latest.process_id;
-            latest.process_id = camoufox_process.processId;
-            if let Err(e) = self.save_profile(&latest) {
-              log::warn!("Warning: Failed to update Camoufox profile with process info: {e}");
-            }
-            if let (Some(prev), Some(new)) = (old_pid, camoufox_process.processId) {
-              let _ = crate::proxy_manager::PROXY_MANAGER.update_proxy_pid(prev, new);
-            }
-
-            // Emit profile update event to frontend
-            if let Err(e) = events::emit("profile-updated", &latest) {
-              log::warn!("Warning: Failed to emit profile update event: {e}");
-            }
-
-            log::info!(
-              "Camoufox process has started for profile '{}' with PID: {:?}",
-              profile.name,
-              camoufox_process.processId
-            );
-          }
-        }
-        Ok(true)
-      }
-      Ok(None) => {
-        // No running instance found, clear process ID if set and stop proxy
-        if profile.ephemeral {
-          crate::ephemeral_dirs::remove_ephemeral_dir(&profile.id.to_string());
-        }
-
-        let profiles_dir = self.get_profiles_dir();
-        let profile_uuid_dir = profiles_dir.join(profile.id.to_string());
-        let metadata_file = profile_uuid_dir.join("metadata.json");
-        let metadata_exists = metadata_file.exists();
-
-        if metadata_exists {
-          let mut latest: BrowserProfile = match std::fs::read_to_string(&metadata_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-          {
-            Some(p) => p,
-            None => profile.clone(),
-          };
-
-          if latest.process_id.is_some() {
-            latest.process_id = None;
-            if let Err(e) = self.save_profile(&latest) {
-              log::warn!("Warning: Failed to clear Camoufox profile process info: {e}");
-            }
-
-            if let Some(updated) = crate::auto_updater::AutoUpdater::instance()
-              .update_profile_to_latest_installed(app_handle, &latest)
-            {
-              latest = updated;
-            }
-
-            if let Err(e) = events::emit("profile-updated", &latest) {
-              log::warn!("Warning: Failed to emit profile update event: {e}");
-            }
-            // The user closed the window; the app never ran its stop path.
-            super::after_exit::settle(app_handle, &latest).await;
-          }
-        }
-        Ok(false)
-      }
-      Err(e) => {
-        // Error checking status, assume not running and clear process ID
-        log::warn!("Warning: Failed to check Camoufox status: {e}");
-        if profile.ephemeral {
-          crate::ephemeral_dirs::remove_ephemeral_dir(&profile.id.to_string());
-        }
-
-        let profiles_dir = self.get_profiles_dir();
-        let profile_uuid_dir = profiles_dir.join(profile.id.to_string());
-        let metadata_file = profile_uuid_dir.join("metadata.json");
-        let metadata_exists = metadata_file.exists();
-
-        if metadata_exists {
-          let mut latest: BrowserProfile = match std::fs::read_to_string(&metadata_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-          {
-            Some(p) => p,
-            None => profile.clone(),
-          };
-
-          if latest.process_id.is_some() {
-            latest.process_id = None;
-            if let Err(e2) = self.save_profile(&latest) {
-              log::warn!(
-                "Warning: Failed to clear Camoufox profile process info after error: {e2}"
-              );
-            }
-
-            if let Some(updated) = crate::auto_updater::AutoUpdater::instance()
-              .update_profile_to_latest_installed(app_handle, &latest)
-            {
-              latest = updated;
-            }
-
-            // Emit profile update event to frontend
-            if let Err(e3) = events::emit("profile-updated", &latest) {
-              log::warn!("Warning: Failed to emit profile update event: {e3}");
-            }
-          }
-        }
-        Ok(false)
-      }
+    let profile_path =
+      crate::ephemeral_dirs::get_effective_profile_path(profile, &self.get_profiles_dir());
+    let running_pid = self
+      .camoufox_manager
+      .find_camoufox_by_profile(&profile_path.to_string_lossy())
+      .await?
+      .and_then(|instance| instance.processId);
+    if running_pid.is_none() && profile.ephemeral && !profile.password_protected {
+      crate::ephemeral_dirs::remove_ephemeral_dir(&profile.id.to_string());
     }
+    self
+      .note_running_pid(app_handle, profile, running_pid)
+      .await;
+    Ok(running_pid.is_some())
   }
 
   // Check Wayfern status using WayfernManager
@@ -3253,6 +3180,148 @@ mod tests {
     assert!(!swept.contains(&ordinary.id.to_string()));
   }
 
+  #[test]
+  fn a_startup_sweep_leaves_quick_profiles_to_their_question() {
+    let quick = BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: "Quick 1".to_string(),
+      browser: "camoufox".to_string(),
+      temporary: true,
+      process_id: Some(4242),
+      ..BrowserProfile::default()
+    };
+    let one_time = temporary_profile("One-time", None);
+    let profiles = vec![quick, one_time.clone()];
+    assert_eq!(
+      ProfileManager::temporary_profiles_to_sweep(&profiles, |_| false),
+      vec![one_time.id.to_string()]
+    );
+  }
+
+  fn stored_source(manager: &ProfileManager) -> BrowserProfile {
+    let source = BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: "Source".to_string(),
+      browser: "camoufox".to_string(),
+      version: "1".to_string(),
+      proxy_id: Some("proxy-a".to_string()),
+      tags: vec!["work".to_string()],
+      camoufox_config: Some(CamoufoxConfig {
+        fingerprint: Some(r#"{"navigator.userAgent":"UA"}"#.to_string()),
+        os: Some("windows".to_string()),
+        ..Default::default()
+      }),
+      ..BrowserProfile::default()
+    };
+    manager.save_profile(&source).unwrap();
+    let data = manager
+      .get_profiles_dir()
+      .join(source.id.to_string())
+      .join("profile");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("cookies.sqlite"), b"logins").unwrap();
+    source
+  }
+
+  #[test]
+  fn an_interrupted_clone_never_shows_as_a_profile() {
+    let dir = TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    let manager = ProfileManager::new();
+    let source = stored_source(&manager);
+
+    // What the copy has made when the app dies right after it: everything but
+    // the clone's own metadata.
+    let stage = manager
+      .copy_for_clone(&source, CloneKind::ExactCopy)
+      .unwrap();
+    assert!(stage.path().join("profile/cookies.sqlite").exists());
+    assert!(!stage.path().join("metadata.json").exists());
+    assert_eq!(listed_names(&manager), vec!["Source".to_string()]);
+    let left_behind = stage.keep();
+    assert_eq!(crate::app_dirs::unfinished_folders(), vec![left_behind]);
+  }
+
+  #[test]
+  fn an_exact_copy_keeps_the_data_and_a_new_device_starts_empty() {
+    let dir = TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    let manager = ProfileManager::new();
+    let source = stored_source(&manager);
+    let id = source.id.to_string();
+    let cookies = |profile: &BrowserProfile| {
+      manager
+        .get_profiles_dir()
+        .join(profile.id.to_string())
+        .join("profile/cookies.sqlite")
+    };
+
+    let copy = manager
+      .clone_profile(&id, Some("Copy".to_string()), CloneKind::ExactCopy)
+      .unwrap();
+    assert_eq!(fs::read(cookies(&copy)).unwrap(), b"logins");
+    assert_eq!(copy.proxy_id, source.proxy_id);
+
+    let device = manager
+      .clone_profile(&id, Some("Device".to_string()), CloneKind::NewDevice)
+      .unwrap();
+    assert!(!cookies(&device).exists());
+    assert_eq!(
+      (device.proxy_id.as_deref(), device.vpn_id.as_deref()),
+      (None, None)
+    );
+    let config = device.camoufox_config.clone().unwrap();
+    assert_eq!(config.fingerprint, None, "drawn anew at the first launch");
+    assert_eq!(config.os.as_deref(), Some("windows"));
+    assert_eq!(device.tags, source.tags);
+    assert_eq!(
+      manager.find_profile(&device.id.to_string()).unwrap().name,
+      "Device"
+    );
+  }
+
+  #[test]
+  fn a_copy_of_a_password_protected_profile_stays_protected() {
+    let dir = TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    let manager = ProfileManager::new();
+    let mut source = stored_source(&manager);
+    source.password_protected = true;
+    source.encryption_salt = Some("salt".to_string());
+    manager.save_profile(&source).unwrap();
+    let id = source.id.to_string();
+
+    let copy = manager
+      .clone_profile(&id, None, CloneKind::ExactCopy)
+      .unwrap();
+    assert!(copy.password_protected, "its files are sealed");
+    assert_eq!(copy.encryption_salt, source.encryption_salt);
+    let device = manager
+      .clone_profile(&id, None, CloneKind::NewDevice)
+      .unwrap();
+    assert!(!device.password_protected, "it has no sealed files");
+    assert_eq!(device.encryption_salt, None);
+  }
+
+  #[test]
+  fn a_profile_with_a_damaged_metadata_file_is_found() {
+    let dir = TempDir::new().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    let manager = ProfileManager::new();
+    let source = stored_source(&manager);
+    assert_eq!(manager.damaged_profile_ids(), Vec::<uuid::Uuid>::new());
+    let folder = manager.get_profiles_dir().join(source.id.to_string());
+    fs::write(folder.join("metadata.json"), b"{\"id\":").unwrap();
+    // A folder without metadata is a profile still being made or deleted.
+    fs::create_dir_all(
+      manager
+        .get_profiles_dir()
+        .join(uuid::Uuid::new_v4().to_string()),
+    )
+    .unwrap();
+    assert_eq!(manager.damaged_profile_ids(), vec![source.id]);
+  }
+
   fn listed_names(manager: &ProfileManager) -> Vec<String> {
     let mut names: Vec<String> = manager
       .list_profiles()
@@ -3594,7 +3663,12 @@ pub async fn create_browser_profile_with_group(
       launch_hook,
     )
     .await
-    .map_err(|e| crate::wrap_backend_error(e, "Failed to create profile"))
+    .map_err(|e| crate::coded_failure("PROFILE_CREATE_FAILED", e))
+}
+
+/// A profile edit that failed, as the window shows it.
+fn save_failure(e: impl std::fmt::Display) -> String {
+  crate::coded_failure("PROFILE_SAVE_FAILED", e)
 }
 
 /// Run blocking work on the blocking pool. A test's data folder is set per
@@ -3629,7 +3703,7 @@ async fn off_main_thread<T: Send + 'static>(
 /// still do, so two quick edits of one profile never overwrite each other.
 static COMMAND_EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-async fn edit_off_main_thread<T: Send + 'static>(
+pub(crate) async fn edit_off_main_thread<T: Send + 'static>(
   work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
   off_main_thread(move || {
@@ -3644,7 +3718,7 @@ pub async fn list_browser_profiles() -> Result<Vec<BrowserProfile>, String> {
   off_main_thread(|| {
     ProfileManager::instance()
       .list_profiles()
-      .map_err(|e| format!("Failed to list profiles: {e}"))
+      .map_err(|e| crate::coded_failure("PROFILES_LOAD_FAILED", e))
   })
   .await
 }
@@ -3659,7 +3733,7 @@ pub async fn update_profile_proxy(
   profile_manager
     .update_profile_proxy(app_handle, &profile_id, proxy_id)
     .await
-    .map_err(|e| format!("Failed to update profile: {e}"))
+    .map_err(save_failure)
 }
 
 #[tauri::command]
@@ -3672,7 +3746,7 @@ pub async fn update_profile_vpn(
   profile_manager
     .update_profile_vpn(app_handle, &profile_id, vpn_id)
     .await
-    .map_err(|e| format!("Failed to update profile VPN: {e}"))
+    .map_err(save_failure)
 }
 
 #[tauri::command]
@@ -3684,7 +3758,7 @@ pub async fn update_profile_tags(
   edit_off_main_thread(move || {
     ProfileManager::instance()
       .update_profile_tags(&app_handle, &profile_id, tags)
-      .map_err(|e| format!("Failed to update profile tags: {e}"))
+      .map_err(save_failure)
   })
   .await
 }
@@ -3698,7 +3772,7 @@ pub async fn update_profile_note(
   edit_off_main_thread(move || {
     ProfileManager::instance()
       .update_profile_note(&app_handle, &profile_id, note)
-      .map_err(|e| format!("Failed to update profile note: {e}"))
+      .map_err(save_failure)
   })
   .await
 }
@@ -3712,7 +3786,7 @@ pub async fn update_profile_window_color(
   edit_off_main_thread(move || {
     ProfileManager::instance()
       .update_profile_window_color(&app_handle, &profile_id, window_color)
-      .map_err(|e| format!("Failed to update profile window color: {e}"))
+      .map_err(save_failure)
   })
   .await
 }
@@ -3775,7 +3849,7 @@ pub async fn update_profile_launch_hook(
   edit_off_main_thread(move || {
     ProfileManager::instance()
       .update_profile_launch_hook(&app_handle, &profile_id, launch_hook)
-      .map_err(|e| format!("Failed to update profile launch hook: {e}"))
+      .map_err(save_failure)
   })
   .await
 }
@@ -3789,7 +3863,7 @@ pub async fn update_profile_proxy_bypass_rules(
   edit_off_main_thread(move || {
     ProfileManager::instance()
       .update_profile_proxy_bypass_rules(&app_handle, &profile_id, rules)
-      .map_err(|e| crate::wrap_backend_error(e, "Failed to update proxy bypass rules"))
+      .map_err(save_failure)
   })
   .await
 }
@@ -3802,7 +3876,7 @@ pub async fn update_profile_dns_blocklist(
   edit_off_main_thread(move || {
     ProfileManager::instance()
       .update_profile_dns_blocklist(&profile_id, dns_blocklist)
-      .map_err(|e| format!("Failed to update DNS blocklist: {e}"))
+      .map_err(save_failure)
   })
   .await
 }
@@ -3856,7 +3930,7 @@ pub async fn check_browser_status(
   profile_manager
     .check_browser_status(app_handle, &profile)
     .await
-    .map_err(|e| format!("Failed to check browser status: {e}"))
+    .map_err(|e| crate::coded_failure("PROFILES_LOAD_FAILED", e))
 }
 
 #[tauri::command]
@@ -3868,7 +3942,7 @@ pub async fn rename_profile(
   edit_off_main_thread(move || {
     ProfileManager::instance()
       .rename_profile(&app_handle, &profile_id, &new_name)
-      .map_err(|e| crate::wrap_backend_error(e, "Failed to rename profile"))
+      .map_err(save_failure)
   })
   .await
 }
@@ -3916,8 +3990,8 @@ pub async fn create_browser_profile_new(
   // subscription) cancels creation with a translatable error.
   crate::validate_profile_network(proxy_id.as_deref(), vpn_id.as_deref()).await?;
 
-  let browser_type =
-    BrowserType::from_str(&browser_str).map_err(|e| format!("Invalid browser type: {e}"))?;
+  let browser_type = BrowserType::from_str(&browser_str)
+    .map_err(|e| crate::coded_failure("PROFILE_CREATE_FAILED", e))?;
   let profile = create_browser_profile_with_group(
     app_handle,
     name,
@@ -3965,14 +4039,14 @@ pub async fn update_camoufox_config(
     .is_fingerprint_os_allowed(config.os.as_deref())
     .await
   {
-    return Err("Fingerprint OS spoofing requires an active Pro subscription".to_string());
+    return Err(crate::backend_error("FINGERPRINT_REQUIRES_PRO"));
   }
 
   let profile_manager = ProfileManager::instance();
   profile_manager
     .update_camoufox_config(app_handle, &profile_id, config)
     .await
-    .map_err(|e| crate::wrap_backend_error(e, "Failed to update Camoufox config"))
+    .map_err(save_failure)
 }
 
 #[tauri::command]
@@ -3985,7 +4059,7 @@ pub async fn update_wayfern_config(
   profile_manager
     .update_wayfern_config(app_handle, &profile_id, config)
     .await
-    .map_err(|e| crate::wrap_backend_error(e, "Failed to update Wayfern config"))
+    .map_err(save_failure)
 }
 
 /// Async: the clone copies the whole profile folder.
@@ -3996,8 +4070,8 @@ pub async fn clone_profile(
 ) -> Result<BrowserProfile, String> {
   edit_off_main_thread(move || {
     ProfileManager::instance()
-      .clone_profile(&profile_id, name)
-      .map_err(|e| format!("Failed to clone profile: {e}"))
+      .clone_profile(&profile_id, name, CloneKind::ExactCopy)
+      .map_err(|e| crate::coded_failure("PROFILE_CLONE_FAILED", e))
   })
   .await
 }
@@ -4018,17 +4092,10 @@ pub async fn delete_profile(
     } else {
       manager.delete_profile(&app_handle, &profile_id)
     };
-    result.map_err(|e| {
-      let msg = e.to_string();
-      if msg.starts_with('{') {
-        msg
-      } else {
-        format!("Failed to delete profile: {msg}")
-      }
-    })
+    result.map_err(|e| crate::coded_failure("PROFILES_DELETE_FAILED", e))
   })
   .await
-  .map_err(|e| format!("Failed to delete profile: {e}"))?
+  .map_err(|e| crate::coded_failure("PROFILES_DELETE_FAILED", e))?
 }
 
 static PROFILE_MANAGER: std::sync::LazyLock<ProfileManager> =
