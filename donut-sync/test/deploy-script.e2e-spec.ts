@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,8 +16,11 @@ const SCRIPT = join(process.cwd(), "../src-tauri/src/workspace_deploy.sh");
 
 /** What the installer finds on a machine whose nginx already serves sites. */
 const STUBS: Record<string, string> = {
-  docker: `case "$*" in *owner-link*) echo "owl://join?server=x&code=y" ;; esac`,
-  ss: `echo 'LISTEN 0 511 0.0.0.0:80 users:(("nginx",pid=1,fd=6))'`,
+  docker: `case "$*" in
+  *owner-link*) echo "owl://join?server=x&code=y" ;;
+  *"ps -q caddy"*) cat "$ROOT/caddy" 2> /dev/null ;;
+esac`,
+  ss: `echo "LISTEN 0 511 0.0.0.0:80 users:((\\"$(cat "$ROOT/holder")\\",pid=1,fd=6))"`,
   // Refuses a configuration that carries the word "broken".
   nginx: `! grep -rqs broken "$ROOT/etc/nginx"`,
   certbot: `[ "$1" = plugins ] && { echo nginx; exit 0; }
@@ -41,6 +45,7 @@ describe("the server installer beside a working nginx", () => {
     ]) {
       mkdirSync(path(folder), { recursive: true });
     }
+    writeFileSync(path("holder"), "nginx");
     writeFileSync(path("etc/os-release"), 'ID=ubuntu\nPRETTY_NAME="Ubuntu"\n');
     for (const [name, body] of Object.entries(STUBS)) {
       writeFileSync(path(`bin/${name}`), `#!/bin/bash\n${body}\n`);
@@ -114,6 +119,19 @@ describe("the server installer beside a working nginx", () => {
       said: expect.stringContaining("OWL_ERROR certificate"),
     });
     expect(readFileSync(enabled(), "utf8")).toBe(before);
+  });
+
+  it("refuses ports another container holds, and updates its own", () => {
+    writeFileSync(path("holder"), "docker-proxy");
+    expect(install("owl.example.com")).toEqual({
+      code: 6,
+      said: "OWL_ERROR ports_busy docker\n",
+    });
+    writeFileSync(path("caddy"), "3f2a\n");
+    expect(install("owl.example.com").code).toBe(0);
+    const settings = path("opt/owl-server/donut-sync/.env");
+    expect(statSync(settings).mode & 0o777).toBe(0o600);
+    expect(existsSync(site())).toBe(false);
   });
 
   it("leaves nothing in nginx after a first install without a certificate", () => {

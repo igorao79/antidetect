@@ -325,6 +325,15 @@ Fork-specific rules:
   refuses another member's `delete-prefix` of `profiles/<id>/`). Shared profiles appear on
   other members' machines as soon as the server announces them; Firefox lock files and
   `user.js` are not synced. Password encryption is not used for it yet.
+  A profile's author is the first member who stored something under `profiles/<id>/`; only the
+  author or the owner writes its metadata's `shared_by`, its tombstone, or deletes it
+  (`sync/request-checks.ts`). On disk, changes are announced from the writes themselves
+  (`sync/change-feed.ts`; S3 is still listed every few seconds), a write takes turns per key and
+  is refused with 507 when under 200 MB are free (`/readyz` then answers 503). Restore points
+  (`sync/restore-points.ts`, upstream's `/v1/objects/snapshots/*`) are hard links on disk, the
+  newest three of each kind. `node dist/cli backup | restore | new-database` in the container
+  (README): a server refuses to start with a new members database beside stored profiles.
+  `package-lock.json` and the base image's digest pin what `docker compose up --build` installs.
 - The Owl server has an API for scripts (`workspace_api.rs`, `workspace-api-panel.tsx`,
   the keys section of the Server tab, shown to the owner; the API tab's server card jumps
   there): the owner creates keys (`owlk_…`, `POST /v1/api-keys`,
@@ -571,8 +580,8 @@ running dev app):
   own surfaces have tests there (Cookie Robot, SSH proxy form, profile series, command
   contracts). Three ui tests ask for a 900 px tall window and cannot pass on a 1280x832
   display; `browser` needs `WAYFERN_TEST_TOKEN` and `network` needs Docker. `sync` starts the
-  fork's NestJS server over an rclone S3, without Docker, and one of its tests fails for what
-  only upstream's Rust server has: restore points.
+  fork's NestJS server over an rclone S3, without Docker, and its restore points, once only in
+  upstream's Rust server, are there now too (not run against the app yet).
 - After a browser exits, `profile/after_exit.rs` drops an ephemeral profile's data, applies
   clear-on-close and deletes a temporary profile, on a stop and when the user closes the
   window. Wayfern has the same steps inline in `browser_runner.rs`.

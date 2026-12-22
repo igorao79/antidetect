@@ -37,7 +37,13 @@ if [ -n "$domain" ]; then
   for holder in $holders; do
     case "$holder" in
       nginx) web=nginx ;;
-      docker-proxy) ;; # Caddy from an earlier install
+      docker-proxy)
+        # Caddy from an earlier install, or somebody else's container.
+        if [ -z "$(compose ps -q caddy 2> /dev/null || true)" ]; then
+          echo "OWL_ERROR ports_busy docker"
+          exit 6
+        fi
+        ;;
       *)
         echo "OWL_ERROR ports_busy $holder"
         exit 6
@@ -83,6 +89,9 @@ rm -f "$bundle"
 # The settings Owl manages are rewritten; anything else in .env is kept.
 env_file="$dir/donut-sync/.env"
 kept=$(grep -vE '^(PUBLIC_URL|WORKSPACE_NAME|DOMAIN|OWL_PORT)=' "$env_file" 2> /dev/null || true)
+# It may hold storage keys, so nobody else reads it even while it is written.
+rm -f "$env_file.new"
+(umask 077 && : > "$env_file.new")
 {
   [ -n "$kept" ] && printf '%s\n' "$kept"
   echo "PUBLIC_URL=$public_url"
@@ -94,11 +103,10 @@ kept=$(grep -vE '^(PUBLIC_URL|WORKSPACE_NAME|DOMAIN|OWL_PORT)=' "$env_file" 2> /
   fi
 } > "$env_file.new"
 mv "$env_file.new" "$env_file"
-chmod 600 "$env_file"
 
 # nginx already answers on 80 and 443, so the firewall lets them through.
-if [ "$web" = caddy ] && command -v ufw > /dev/null \
-  && ufw status 2> /dev/null | grep -q "Status: active"; then
+firewall=$(ufw status 2> /dev/null || true)
+if [ "$web" = caddy ] && grep -q "Status: active" <<< "$firewall"; then
   if [ -n "$domain" ]; then
     ufw allow 80/tcp > /dev/null
     ufw allow 443/tcp > /dev/null
