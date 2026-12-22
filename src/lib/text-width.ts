@@ -1,10 +1,16 @@
 let context: CanvasRenderingContext2D | null | undefined;
 const widths = new Map<string, number>();
+const MAX_WIDTHS = 20_000;
+const families = new Map<string, string>();
 
+/** The app's font never changes, and asking for it makes the page lay out. */
 function family(kind: "sans" | "mono"): string {
+  const known = families.get(kind);
+  if (known) return known;
   const value = getComputedStyle(document.documentElement)
     .getPropertyValue(`--font-${kind}`)
     .trim();
+  if (value) families.set(kind, value);
   return value || (kind === "mono" ? "monospace" : "sans-serif");
 }
 
@@ -25,7 +31,7 @@ export function textWidth(
   if (!context) return 0;
   context.font = font;
   const width = Math.ceil(context.measureText(text).width);
-  if (widths.size > 2000) widths.clear();
+  if (widths.size > MAX_WIDTHS) widths.clear();
   widths.set(key, width);
   return width;
 }

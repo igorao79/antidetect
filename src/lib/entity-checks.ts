@@ -43,17 +43,25 @@ function sameFacts(a: CheckFacts | undefined, b: CheckFacts) {
 }
 
 /**
- * `next`, or `previous` when both hold the same facts: readers keyed on the
+ * `next`, or `previous` when both hold the same values: readers keyed on the
  * map run again only for a real change, not for a check that started.
  */
+export function keepSameMap<V>(
+  previous: ReadonlyMap<string, V>,
+  next: ReadonlyMap<string, V>,
+  same: (before: V | undefined, after: V) => boolean = Object.is,
+): ReadonlyMap<string, V> {
+  if (previous.size !== next.size) return next;
+  for (const [id, value] of next)
+    if (!same(previous.get(id), value)) return next;
+  return previous;
+}
+
 export function keepSameFacts(
   previous: ReadonlyMap<string, CheckFacts>,
   next: ReadonlyMap<string, CheckFacts>,
 ): ReadonlyMap<string, CheckFacts> {
-  if (previous.size !== next.size) return next;
-  for (const [id, facts] of next)
-    if (!sameFacts(previous.get(id), facts)) return next;
-  return previous;
+  return keepSameMap(previous, next, sameFacts);
 }
 
 /**

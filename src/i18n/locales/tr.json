@@ -825,7 +825,6 @@
       "pasteHint": "{{modKey}}+V ile panodan yapıştırın",
       "wrongFileType": "Bir .json veya .txt dosyası bırakın",
       "fileReadError": "Dosya okunamadı",
-      "fileProcessError": "Dosya işlenemedi",
       "noValidProxies": "Dosyada geçerli proxy bulunamadı",
       "namePrefix": "Ad Öneki",
       "namePrefixDefault": "İçe Aktarılan",
@@ -839,7 +838,6 @@
       "importButton": "{{count}} Proxy İçe Aktar",
       "continueButton": "Devam",
       "doneButton": "Bitti",
-      "failed": "Proxy'ler içe aktarılamadı",
       "plaintextFirstHopCount": "Bunlardan {{count}} tanesi şifresiz bir ilk adım kullanıyor.",
       "cipherUndecidedCount": "Bunlardan {{count}} tanesinde şifreleme algoritması yok, bu yüzden ilk adımlarının şifreli olup olmadığı henüz belli değil."
     },
@@ -962,7 +960,6 @@
     "noAssociatedProfiles": "Bu grubun ilişkili profili yok.",
     "deleteGroup": "Grubu Sil",
     "deleteGroupAndProfiles": "Grubu ve Profilleri Sil",
-    "loadProfilesFailed": "Profiller yüklenemedi",
     "unknownGroup": "Bilinmeyen Grup",
     "profileGroupsAriaLabel": "Profil grupları",
     "loading": "Gruplar yükleniyor...",
@@ -1595,7 +1592,7 @@
     "renameProfileFailed": "Profil yeniden adlandırılamadı: {{error}}",
     "killBrowserFailed": "Tarayıcı sonlandırılamadı: {{error}}",
     "deleteSelectedProfilesFailed": "Seçili profiller silinemedi: {{error}}",
-    "cookieCopyUnsupportedBrowser": "Çerez kopyalama yalnızca Camoufox ve Wayfern profillerinde çalışır.",
+    "cookieCopyUnsupportedBrowser": "Çerezler yalnızca parolasız Camoufox ve Fury profillerine kopyalanabilir",
     "updateSyncSettingsFailed": "Eşitleme ayarları güncellenemedi",
     "cloneProfileFailed": "Profil klonlanamadı: {{error}}",
     "loadSupportedBrowsersFailed": "Desteklenen tarayıcılar yüklenemedi",
@@ -2278,7 +2275,6 @@
       "importFailed": "İçe Aktarma Başarısız",
       "importButton": "VPN İçe Aktar",
       "doneButton": "Bitti",
-      "failedGeneric": "VPN yapılandırması içe aktarılamadı",
       "defaultName": "{{type}} VPN"
     },
     "management": {
@@ -2298,7 +2294,7 @@
     "title": "Tarayıcı Profili İçe Aktar",
     "autoDetect": "Otomatik Algıla",
     "manualImport": "Elle İçe Aktar",
-    "donutArchive": "Donut arşivi",
+    "donutArchive": "Owl arşivi",
     "detectedProfilesTitle": "Algılanan Tarayıcı Profilleri",
     "scanning": "Tarayıcı profilleri taranıyor...",
     "noneFound": "Sisteminizde tarayıcı profili bulunamadı.",
@@ -2400,7 +2396,6 @@
     "syncCannotDisable": "Bu grup eşitlenen profiller tarafından kullanılırken eşitleme devre dışı bırakılamaz",
     "editGroupTooltip": "Grubu düzenle",
     "deleteGroupTooltip": "Grubu sil",
-    "loadFailed": "Gruplar yüklenemedi",
     "bulkDelete": {
       "title": "Grupları sil",
       "description": "{{count}} grubu silmek istediğinizden emin misiniz? {{names}}. Profiller Varsayılan grubuna taşınacak.",
@@ -2426,8 +2421,7 @@
     "assignProxyVpnLabel": "Proxy / VPN Ata:",
     "noneOption": "Yok",
     "noValidProfiles": "Geçerli profil seçilmedi.",
-    "vpnGroupHeading": "VPN'ler",
-    "failedFallback": "Profillere proxy/VPN atanamadı"
+    "vpnGroupHeading": "VPN'ler"
   },
   "groupAssignment": {
     "title": "Grup Ata",
@@ -2441,8 +2435,7 @@
     "failed": "Grup atanamadı",
     "selectedProfilesLabel": "Seçili Profiller:",
     "assignGroupLabel": "Gruba Ata:",
-    "noValidProfiles": "Geçerli profil seçilmedi.",
-    "failedFallback": "Profillere grup atanamadı"
+    "noValidProfiles": "Geçerli profil seçilmedi."
   },
   "profileSelector": {
     "title": "Profil Seç",
@@ -5465,6 +5458,8 @@
     "title": "Owl sunucusu",
     "joinTitle": "Bir sunucuya katıl",
     "joinDescription": "Sunucu sahibinden aldığınız davet bağlantısını yapıştırın. Sunucuda paylaşılan profiller burada görünür ve üyeler bunları sırayla kullanır.",
+    "joinPrivacy": "Sunucu: {{server}}. Sahibi ve tüm üyeler orada paylaştıklarınızı okuyabilir: çerezler, kayıtlı girişler, geçmiş ve proxy'ler.",
+    "joinInsecure": "Bu sunucuda şifreleme yok (http://). Sizinle sunucu arasındaki herkes paylaşılan profilleri ve erişiminizi okuyabilir. Sahibinden HTTPS'i açmasını isteyin.",
     "linkLabel": "Davet bağlantısı",
     "linkPlaceholder": "owl://join?…",
     "nameLabel": "Adınız",
@@ -5496,6 +5491,7 @@
       "titleShare": "Sunucuda paylaş",
       "titleUnshare": "Paylaşmayı durdur",
       "shareBody": "{{server}} sunucusundaki herkes “{{profile}}” profilini görecek ve başka kimse açmadığında açabilecek.",
+      "shareContents": "Profilin tamamı sunucuya gider: çerezler, kayıtlı girişler, geçmiş ve parolasıyla birlikte proxy. Sunucunun sahibi ve her üye bunları istediği zaman okuyabilir.",
       "unshareBody": "“{{profile}}” tüm üyeler için sunucudan kaldırılacak. Bu bilgisayarda kalır.",
       "sharedBy": "Paylaşan: {{name}}",
       "notYours": "Bu profili {{name}} paylaştı. Paylaşımı yalnızca o kişi veya sunucu sahibi durdurabilir.",

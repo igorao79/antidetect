@@ -134,6 +134,7 @@ import { isCrossOsProfile } from "@/lib/browser-utils";
 import { splitBulkLocked } from "@/lib/bulk-lock";
 import { DONUT_CLOUD } from "@/lib/cloud-only-pages";
 import { fireSprinkleConfetti } from "@/lib/confetti";
+import { canCopyCookiesInto } from "@/lib/cookie-copy";
 import type { CreateKind } from "@/lib/create-drafts";
 import {
   canUseCookieBot,
@@ -2368,7 +2369,7 @@ export default function Home() {
   const handleBulkCopyCookies = useCallback(() => {
     if (selectedProfiles.length === 0) return;
     const eligibleProfiles = profiles.filter(
-      (p) => selectedProfiles.includes(p.id) && p.browser === "wayfern",
+      (p) => selectedProfiles.includes(p.id) && canCopyCookiesInto(p),
     );
     if (eligibleProfiles.length === 0) {
       showErrorToast(t("errors.cookieCopyUnsupportedBrowser"));
@@ -2643,11 +2644,18 @@ export default function Home() {
     t,
   ]);
 
-  const handleCopyCookiesToProfile = useCallback((profile: BrowserProfile) => {
-    setCookieCopySourceId(null);
-    setSelectedProfilesForCookies([profile.id]);
-    setCookieCopyDialogOpen(true);
-  }, []);
+  const handleCopyCookiesToProfile = useCallback(
+    (profile: BrowserProfile) => {
+      if (!canCopyCookiesInto(profile)) {
+        showErrorToast(t("errors.cookieCopyUnsupportedBrowser"));
+        return;
+      }
+      setCookieCopySourceId(null);
+      setSelectedProfilesForCookies([profile.id]);
+      setCookieCopyDialogOpen(true);
+    },
+    [t],
+  );
 
   const handleCopyCookiesFromProfile = useCallback(
     (profile: BrowserProfile) => {

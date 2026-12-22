@@ -33,6 +33,7 @@ import {
 } from "@/hooks/use-workspace";
 import { translateBackendError } from "@/lib/backend-errors";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
+import { inviteServer } from "@/lib/workspace-invite";
 
 interface WorkspaceContentProps {
   /** An invite link opened from outside the app, to fill the join form. */
@@ -103,6 +104,7 @@ function JoinForm({ initialLink }: { initialLink: string | null }) {
   const [link, setLink] = useState(initialLink ?? "");
   const [name, setName] = useState("");
   const [joining, setJoining] = useState(false);
+  const server = inviteServer(link);
 
   useEffect(() => {
     if (initialLink) setLink(initialLink);
@@ -154,6 +156,16 @@ function JoinForm({ initialLink }: { initialLink: string | null }) {
               autoComplete="off"
               onChange={(event) => setLink(event.target.value)}
             />
+            {server && (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {t("workspace.joinPrivacy", { server: server.address })}
+              </p>
+            )}
+            {server?.exposed && (
+              <p role="alert" className="text-xs leading-relaxed text-warning">
+                {t("workspace.joinInsecure")}
+              </p>
+            )}
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={nameId}>{t("workspace.nameLabel")}</Label>

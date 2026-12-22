@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/select";
 import { translateBackendError } from "@/lib/backend-errors";
 import { getBrowserIcon } from "@/lib/browser-utils";
+import { canCopyCookiesFrom, canCopyCookiesInto } from "@/lib/cookie-copy";
 import { cookieKey } from "@/lib/cookie-key";
 import type {
   BrowserProfile,
@@ -94,9 +95,7 @@ export function CookieCopyDialog({
   // dead-end state (source picked = target list empty = copy button disabled).
   const eligibleSourceProfiles = useMemo(() => {
     return profiles.filter(
-      (p) =>
-        !selectedProfiles.includes(p.id) &&
-        (p.browser === "wayfern" || p.browser === "camoufox"),
+      (p) => !selectedProfiles.includes(p.id) && canCopyCookiesFrom(p),
     );
   }, [profiles, selectedProfiles]);
 
@@ -104,10 +103,7 @@ export function CookieCopyDialog({
   const targetCandidates = useMemo(() => {
     if (!fixedSourceProfileId) return [];
     return profiles.filter(
-      (p) =>
-        p.id !== fixedSourceProfileId &&
-        p.ephemeral !== true &&
-        (p.browser === "wayfern" || p.browser === "camoufox"),
+      (p) => p.id !== fixedSourceProfileId && canCopyCookiesInto(p),
     );
   }, [profiles, fixedSourceProfileId]);
 
@@ -119,7 +115,7 @@ export function CookieCopyDialog({
       (p) =>
         selectedProfiles.includes(p.id) &&
         p.id !== sourceProfileId &&
-        (p.browser === "wayfern" || p.browser === "camoufox"),
+        canCopyCookiesInto(p),
     );
   }, [
     profiles,
@@ -358,7 +354,7 @@ export function CookieCopyDialog({
       for (const result of results) {
         totalCopied += result.cookies_copied;
         totalReplaced += result.cookies_replaced;
-        errors.push(...result.errors);
+        errors.push(...result.errors.map((e) => translateBackendError(t, e)));
       }
 
       if (errors.length > 0) {

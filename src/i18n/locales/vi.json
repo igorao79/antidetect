@@ -825,7 +825,6 @@
       "pasteHint": "Dán từ clipboard bằng {{modKey}}+V",
       "wrongFileType": "Thả file .json hoặc .txt",
       "fileReadError": "Đọc file thất bại",
-      "fileProcessError": "Xử lý file thất bại",
       "noValidProxies": "Không tìm thấy proxy hợp lệ trong file",
       "namePrefix": "Tiền tố tên",
       "namePrefixDefault": "Đã nhập",
@@ -839,7 +838,6 @@
       "importButton": "Nhập {{count}} proxy",
       "continueButton": "Tiếp tục",
       "doneButton": "Hoàn tất",
-      "failed": "Nhập proxy thất bại",
       "plaintextFirstHopCount": "{{count}} trong số này dùng chặng đầu không mã hóa.",
       "cipherUndecidedCount": "{{count}} trong số này không có cipher, nên chưa xác định được chặng đầu của chúng có được mã hóa hay không."
     },
@@ -962,7 +960,6 @@
     "noAssociatedProfiles": "Nhóm này không có profile liên kết nào.",
     "deleteGroup": "Xóa nhóm",
     "deleteGroupAndProfiles": "Xóa nhóm và profile",
-    "loadProfilesFailed": "Tải profile thất bại",
     "unknownGroup": "Nhóm không xác định",
     "profileGroupsAriaLabel": "Nhóm profile",
     "loading": "Đang tải nhóm...",
@@ -1595,7 +1592,7 @@
     "renameProfileFailed": "Đổi tên profile thất bại: {{error}}",
     "killBrowserFailed": "Dừng trình duyệt thất bại: {{error}}",
     "deleteSelectedProfilesFailed": "Xóa các profile đã chọn thất bại: {{error}}",
-    "cookieCopyUnsupportedBrowser": "Sao chép cookie chỉ hoạt động với hồ sơ Camoufox và Wayfern.",
+    "cookieCopyUnsupportedBrowser": "Chỉ có thể sao chép cookie vào hồ sơ Camoufox và Fury không có mật khẩu",
     "updateSyncSettingsFailed": "Cập nhật cài đặt đồng bộ thất bại",
     "cloneProfileFailed": "Nhân bản profile thất bại: {{error}}",
     "loadSupportedBrowsersFailed": "Tải danh sách trình duyệt hỗ trợ thất bại",
@@ -2278,7 +2275,6 @@
       "importFailed": "Nhập thất bại",
       "importButton": "Nhập VPN",
       "doneButton": "Xong",
-      "failedGeneric": "Nhập cấu hình VPN thất bại",
       "defaultName": "VPN {{type}}"
     },
     "management": {
@@ -2298,7 +2294,7 @@
     "title": "Nhập profile trình duyệt",
     "autoDetect": "Tự động phát hiện",
     "manualImport": "Nhập thủ công",
-    "donutArchive": "Tệp Donut",
+    "donutArchive": "Tệp lưu trữ Owl",
     "detectedProfilesTitle": "Profile trình duyệt đã phát hiện",
     "scanning": "Đang quét profile trình duyệt...",
     "noneFound": "Không tìm thấy profile trình duyệt nào trên hệ thống của bạn.",
@@ -2400,7 +2396,6 @@
     "syncCannotDisable": "Không thể tắt đồng bộ khi nhóm này được sử dụng bởi profile đã đồng bộ",
     "editGroupTooltip": "Chỉnh sửa nhóm",
     "deleteGroupTooltip": "Xóa nhóm",
-    "loadFailed": "Tải nhóm thất bại",
     "bulkDelete": {
       "title": "Xóa nhóm",
       "description": "Bạn có chắc muốn xóa {{count}} nhóm? {{names}}. Profile sẽ được chuyển về Mặc định.",
@@ -2426,8 +2421,7 @@
     "assignProxyVpnLabel": "Gán Proxy / VPN:",
     "noneOption": "Không có",
     "noValidProfiles": "Chưa chọn profile hợp lệ nào.",
-    "vpnGroupHeading": "VPN",
-    "failedFallback": "Gán proxy/VPN cho profile thất bại"
+    "vpnGroupHeading": "VPN"
   },
   "groupAssignment": {
     "title": "Gán nhóm",
@@ -2441,8 +2435,7 @@
     "failed": "Gán nhóm thất bại",
     "selectedProfilesLabel": "Profile đã chọn:",
     "assignGroupLabel": "Gán vào nhóm:",
-    "noValidProfiles": "Chưa chọn profile hợp lệ nào.",
-    "failedFallback": "Gán nhóm cho profile thất bại"
+    "noValidProfiles": "Chưa chọn profile hợp lệ nào."
   },
   "profileSelector": {
     "title": "Chọn profile",
@@ -5465,6 +5458,8 @@
     "title": "Máy chủ Owl",
     "joinTitle": "Tham gia máy chủ",
     "joinDescription": "Dán liên kết mời từ chủ máy chủ. Các hồ sơ được chia sẻ trên máy chủ sẽ hiện ở đây và các thành viên dùng chúng lần lượt.",
+    "joinPrivacy": "Máy chủ: {{server}}. Chủ máy chủ và mọi thành viên có thể đọc những gì bạn chia sẻ ở đó: cookie, thông tin đăng nhập đã lưu, lịch sử và proxy.",
+    "joinInsecure": "Máy chủ này không mã hóa (http://). Bất kỳ ai ở giữa bạn và máy chủ đều có thể đọc hồ sơ được chia sẻ và quyền truy cập của bạn. Hãy nhờ chủ máy chủ bật HTTPS.",
     "linkLabel": "Liên kết mời",
     "linkPlaceholder": "owl://join?…",
     "nameLabel": "Tên của bạn",
@@ -5496,6 +5491,7 @@
       "titleShare": "Chia sẻ lên máy chủ",
       "titleUnshare": "Ngừng chia sẻ",
       "shareBody": "Mọi người trên {{server}} sẽ thấy “{{profile}}” và có thể mở khi không ai khác đang mở.",
+      "shareContents": "Toàn bộ hồ sơ được đưa lên máy chủ: cookie, thông tin đăng nhập đã lưu, lịch sử và proxy kèm mật khẩu. Chủ máy chủ và mọi thành viên có thể đọc chúng bất cứ lúc nào.",
       "unshareBody": "“{{profile}}” sẽ bị gỡ khỏi máy chủ với mọi thành viên. Hồ sơ vẫn ở trên máy tính này.",
       "sharedBy": "Được chia sẻ bởi {{name}}",
       "notYours": "{{name}} đã chia sẻ hồ sơ này. Chỉ người đó hoặc chủ máy chủ mới có thể ngừng chia sẻ.",

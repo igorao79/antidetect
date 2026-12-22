@@ -88,6 +88,11 @@ export function WorkspaceShareDialog({
                 )}
           </DialogDescription>
         </DialogHeader>
+        {!shared && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t("workspace.share.shareContents")}
+          </p>
+        )}
         {shared && sharedBy && (
           <p className="text-xs text-muted-foreground">
             {t("workspace.share.sharedBy", { name: sharedBy.name })}

@@ -160,10 +160,7 @@ export function useBrowserDownload() {
           browser: browserName,
         }),
         {
-          description:
-            error instanceof Error
-              ? error.message
-              : i18n.t("common.errors.unknown"),
+          description: translateBackendError(i18n.t, error),
           duration: 4000,
         },
       );
@@ -224,10 +221,7 @@ export function useBrowserDownload() {
           browser: browserName,
         }),
         {
-          description:
-            error instanceof Error
-              ? error.message
-              : i18n.t("common.errors.unknown"),
+          description: translateBackendError(i18n.t, error),
           duration: 4000,
         },
       );

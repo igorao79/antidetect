@@ -827,7 +827,6 @@
       "pasteHint": "Cole da área de transferência com {{modKey}}+V",
       "wrongFileType": "Solte um arquivo .json ou .txt",
       "fileReadError": "Falha ao ler o arquivo",
-      "fileProcessError": "Falha ao processar o arquivo",
       "noValidProxies": "Nenhum proxy válido encontrado no arquivo",
       "namePrefix": "Prefixo de nome",
       "namePrefixDefault": "Importado",
@@ -841,7 +840,6 @@
       "importButton": "Importar {{count}} proxies",
       "continueButton": "Continuar",
       "doneButton": "Concluído",
-      "failed": "Falha ao importar proxies",
       "plaintextFirstHopCount": "{{count}} destes usam um primeiro salto não cifrado.",
       "cipherUndecidedCount": "{{count}} destes não trazem nenhuma cifra, por isso ainda não está decidido se o primeiro salto é cifrado."
     },
@@ -969,7 +967,6 @@
     "noAssociatedProfiles": "Este grupo não tem perfis associados.",
     "deleteGroup": "Excluir Grupo",
     "deleteGroupAndProfiles": "Excluir Grupo e Perfis",
-    "loadProfilesFailed": "Falha ao carregar os perfis",
     "unknownGroup": "Grupo desconhecido",
     "profileGroupsAriaLabel": "Grupos de perfis",
     "loading": "Carregando grupos...",
@@ -1608,7 +1605,7 @@
     "renameProfileFailed": "Falha ao renomear o perfil: {{error}}",
     "killBrowserFailed": "Falha ao encerrar o navegador: {{error}}",
     "deleteSelectedProfilesFailed": "Falha ao excluir os perfis selecionados: {{error}}",
-    "cookieCopyUnsupportedBrowser": "A cópia de cookies só funciona com perfis Camoufox e Wayfern.",
+    "cookieCopyUnsupportedBrowser": "Os cookies só podem ser copiados para perfis Camoufox e Fury sem senha",
     "updateSyncSettingsFailed": "Falha ao atualizar as configurações de sincronização",
     "cloneProfileFailed": "Falha ao clonar o perfil: {{error}}",
     "loadSupportedBrowsersFailed": "Falha ao carregar os navegadores suportados",
@@ -2295,7 +2292,6 @@
       "importFailed": "Importação Falhou",
       "importButton": "Importar VPN",
       "doneButton": "Concluído",
-      "failedGeneric": "Falha ao importar a configuração de VPN",
       "defaultName": "VPN {{type}}"
     },
     "management": {
@@ -2316,7 +2312,7 @@
     "title": "Importar perfil do navegador",
     "autoDetect": "Detecção automática",
     "manualImport": "Importação manual",
-    "donutArchive": "Arquivo do Donut",
+    "donutArchive": "Arquivo do Owl",
     "detectedProfilesTitle": "Perfis de navegador detectados",
     "scanning": "Procurando perfis de navegador...",
     "noneFound": "Nenhum perfil de navegador encontrado no seu sistema.",
@@ -2419,7 +2415,6 @@
     "syncCannotDisable": "A sincronização não pode ser desativada enquanto este grupo estiver em uso por perfis sincronizados",
     "editGroupTooltip": "Editar grupo",
     "deleteGroupTooltip": "Excluir grupo",
-    "loadFailed": "Falha ao carregar grupos",
     "bulkDelete": {
       "title": "Excluir grupos",
       "description": "Tem certeza que deseja excluir {{count}} grupos? {{names}}. Os perfis serão movidos para Padrão.",
@@ -2446,8 +2441,7 @@
     "assignProxyVpnLabel": "Atribuir proxy / VPN:",
     "noneOption": "Nenhum",
     "noValidProfiles": "Nenhum perfil válido selecionado.",
-    "vpnGroupHeading": "VPNs",
-    "failedFallback": "Falha ao atribuir proxy/VPN aos perfis"
+    "vpnGroupHeading": "VPNs"
   },
   "groupAssignment": {
     "title": "Atribuir grupo",
@@ -2462,8 +2456,7 @@
     "failed": "Falha ao atribuir grupo",
     "selectedProfilesLabel": "Perfis selecionados:",
     "assignGroupLabel": "Atribuir ao grupo:",
-    "noValidProfiles": "Nenhum perfil válido selecionado.",
-    "failedFallback": "Falha ao atribuir grupo aos perfis"
+    "noValidProfiles": "Nenhum perfil válido selecionado."
   },
   "profileSelector": {
     "title": "Selecionar perfil",
@@ -5521,6 +5514,8 @@
     "title": "Servidor Owl",
     "joinTitle": "Entrar em um servidor",
     "joinDescription": "Cole o link de convite do proprietário do servidor. Os perfis compartilhados no servidor aparecem aqui e os membros os usam em turnos.",
+    "joinPrivacy": "Servidor: {{server}}. O dono e todos os membros podem ler o que você compartilhar lá: cookies, logins salvos, histórico e proxies.",
+    "joinInsecure": "Este servidor não usa criptografia (http://). Qualquer pessoa entre você e ele pode ler os perfis compartilhados e o seu acesso. Peça ao dono para ativar o HTTPS.",
     "linkLabel": "Link de convite",
     "linkPlaceholder": "owl://join?…",
     "nameLabel": "Seu nome",
@@ -5552,6 +5547,7 @@
       "titleShare": "Compartilhar no servidor",
       "titleUnshare": "Parar de compartilhar",
       "shareBody": "Todos em {{server}} verão “{{profile}}” e poderão abri-lo enquanto ninguém mais o tiver aberto.",
+      "shareContents": "O perfil inteiro vai para o servidor: cookies, logins salvos, histórico e o proxy com a senha. O dono do servidor e qualquer membro podem lê-los a qualquer momento.",
       "unshareBody": "“{{profile}}” será removido do servidor para todos os membros. Ele continua neste computador.",
       "sharedBy": "Compartilhado por {{name}}",
       "notYours": "{{name}} compartilhou este perfil. Somente essa pessoa ou o proprietário do servidor pode parar de compartilhá-lo.",

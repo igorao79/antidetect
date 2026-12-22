@@ -170,11 +170,7 @@ export function ProxyImportDialog({ isOpen, onClose }: ProxyImportDialogProps) {
         }
       } catch (error) {
         console.error("Failed to process content:", error);
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : t("proxies.importDialog.fileProcessError"),
-        );
+        toast.error(translateBackendError(t, error));
       } finally {
         setIsImporting(false);
       }
@@ -268,11 +264,7 @@ export function ProxyImportDialog({ isOpen, onClose }: ProxyImportDialogProps) {
       await emit("stored-proxies-changed");
     } catch (error) {
       console.error("Failed to import proxies:", error);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : t("proxies.importDialog.failed"),
-      );
+      toast.error(translateBackendError(t, error));
     } finally {
       setIsImporting(false);
     }

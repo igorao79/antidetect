@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { translateBackendError } from "@/lib/backend-errors";
 import type { BrowserProfile, ProfileGroup } from "@/types";
 import { RippleButton } from "./ui/ripple";
 
@@ -55,9 +56,7 @@ export function GroupAssignmentDialog({
       setGroups(groupList);
     } catch (err) {
       console.error("Failed to load groups:", err);
-      setError(
-        err instanceof Error ? err.message : t("groupManagement.loadFailed"),
-      );
+      setError(translateBackendError(t, err));
     } finally {
       setIsLoading(false);
     }
@@ -87,10 +86,7 @@ export function GroupAssignmentDialog({
       onClose();
     } catch (err) {
       console.error("Failed to assign profiles to group:", err);
-      const errorMessage =
-        err instanceof Error
-          ? err.message
-          : t("groupAssignment.failedFallback");
+      const errorMessage = translateBackendError(t, err);
       setError(errorMessage);
       toast.error(errorMessage);
     } finally {

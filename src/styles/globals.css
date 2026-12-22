@@ -508,6 +508,10 @@
   .eye-look {
     animation: eye-look 10s ease-in-out infinite;
   }
+  /* Nobody watches them while another window is in front (window-activity.ts). */
+  [data-window-behind] :is(.eye-blink, .eye-look) {
+    animation-play-state: paused;
+  }
 }
 
 /* Popups (popovers, menus, selects, tooltips) grow out of their trigger.

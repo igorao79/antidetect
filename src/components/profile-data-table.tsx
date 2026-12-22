@@ -5283,7 +5283,11 @@ export function ProfilesDataTable({
                           <td colSpan={table.getVisibleLeafColumns().length} />
                         </tr>
                       )}
-                      <AnimatePresence mode="popLayout" initial={false}>
+                      <AnimatePresence
+                        mode="popLayout"
+                        initial={false}
+                        presenceAffectsLayout={false}
+                      >
                         {virtualRows.map((virtualRow) => {
                           const row = sortedRows[virtualRow.index];
                           const rowIsCrossOs = isCrossOsProfile(row.original);

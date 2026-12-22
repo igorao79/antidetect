@@ -825,7 +825,6 @@
       "pasteHint": "使用 {{modKey}}+V 从剪贴板粘贴",
       "wrongFileType": "拖放 .json 或 .txt 文件",
       "fileReadError": "读取文件失败",
-      "fileProcessError": "处理文件失败",
       "noValidProxies": "在文件中未找到有效代理",
       "namePrefix": "名称前缀",
       "namePrefixDefault": "已导入",
@@ -839,7 +838,6 @@
       "importButton": "导入 {{count}} 个代理",
       "continueButton": "继续",
       "doneButton": "完成",
-      "failed": "导入代理失败",
       "plaintextFirstHopCount": "其中 {{count}} 个使用未加密的第一跳。",
       "cipherUndecidedCount": "其中 {{count}} 个没有记录加密方式，因此它们的第一跳是否加密尚未确定。"
     },
@@ -962,7 +960,6 @@
     "noAssociatedProfiles": "此组没有关联的配置文件。",
     "deleteGroup": "删除组",
     "deleteGroupAndProfiles": "删除组和配置文件",
-    "loadProfilesFailed": "加载配置文件失败",
     "unknownGroup": "未知分组",
     "profileGroupsAriaLabel": "配置文件分组",
     "loading": "正在加载组...",
@@ -1595,7 +1592,7 @@
     "renameProfileFailed": "重命名配置文件失败: {{error}}",
     "killBrowserFailed": "终止浏览器失败: {{error}}",
     "deleteSelectedProfilesFailed": "删除所选配置文件失败: {{error}}",
-    "cookieCopyUnsupportedBrowser": "Cookie 复制仅适用于 Camoufox 和 Wayfern 配置文件。",
+    "cookieCopyUnsupportedBrowser": "Cookie 只能复制到没有密码的 Camoufox 和 Fury 配置文件",
     "updateSyncSettingsFailed": "更新同步设置失败",
     "cloneProfileFailed": "克隆配置文件失败: {{error}}",
     "loadSupportedBrowsersFailed": "加载受支持的浏览器失败",
@@ -2278,7 +2275,6 @@
       "importFailed": "导入失败",
       "importButton": "导入 VPN",
       "doneButton": "完成",
-      "failedGeneric": "导入 VPN 配置失败",
       "defaultName": "{{type}} VPN"
     },
     "management": {
@@ -2298,7 +2294,7 @@
     "title": "导入浏览器配置文件",
     "autoDetect": "自动检测",
     "manualImport": "手动导入",
-    "donutArchive": "Donut 存档",
+    "donutArchive": "Owl 存档",
     "detectedProfilesTitle": "检测到的浏览器配置文件",
     "scanning": "正在扫描浏览器配置文件...",
     "noneFound": "在你的系统上未找到浏览器配置文件。",
@@ -2400,7 +2396,6 @@
     "syncCannotDisable": "此分组被同步的配置文件使用时无法禁用同步",
     "editGroupTooltip": "编辑分组",
     "deleteGroupTooltip": "删除分组",
-    "loadFailed": "加载分组失败",
     "bulkDelete": {
       "title": "删除分组",
       "description": "确定要删除 {{count}} 个分组吗？{{names}}。配置文件将被移至默认分组。",
@@ -2426,8 +2421,7 @@
     "assignProxyVpnLabel": "分配代理 / VPN:",
     "noneOption": "无",
     "noValidProfiles": "未选择有效的配置文件。",
-    "vpnGroupHeading": "VPN",
-    "failedFallback": "为配置文件分配代理/VPN 失败"
+    "vpnGroupHeading": "VPN"
   },
   "groupAssignment": {
     "title": "分配分组",
@@ -2441,8 +2435,7 @@
     "failed": "分配分组失败",
     "selectedProfilesLabel": "选定的配置文件:",
     "assignGroupLabel": "分配到分组:",
-    "noValidProfiles": "未选择有效的配置文件。",
-    "failedFallback": "为配置文件分配分组失败"
+    "noValidProfiles": "未选择有效的配置文件。"
   },
   "profileSelector": {
     "title": "选择配置文件",
@@ -5465,6 +5458,8 @@
     "title": "Owl 服务器",
     "joinTitle": "加入服务器",
     "joinDescription": "粘贴服务器所有者发来的邀请链接。服务器上共享的配置文件会显示在这里，成员轮流使用。",
+    "joinPrivacy": "服务器：{{server}}。其所有者和所有成员都能读取你在那里共享的内容：Cookie、已保存的登录信息、历史记录和代理。",
+    "joinInsecure": "此服务器未加密（http://）。你与服务器之间的任何人都能读取共享的配置文件和你的访问凭据。请让所有者启用 HTTPS。",
     "linkLabel": "邀请链接",
     "linkPlaceholder": "owl://join?…",
     "nameLabel": "你的名字",
@@ -5496,6 +5491,7 @@
       "titleShare": "在服务器上共享",
       "titleUnshare": "停止共享",
       "shareBody": "{{server}} 上的所有人都会看到“{{profile}}”，并可在无人打开时打开它。",
+      "shareContents": "整个配置文件都会上传到服务器：Cookie、已保存的登录信息、历史记录，以及带密码的代理。服务器所有者和每位成员随时都能读取。",
       "unshareBody": "“{{profile}}”将从服务器上对所有成员移除。它仍保留在这台电脑上。",
       "sharedBy": "共享者：{{name}}",
       "notYours": "此配置文件由 {{name}} 共享。只有该成员或服务器所有者可以停止共享。",

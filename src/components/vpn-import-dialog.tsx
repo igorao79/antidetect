@@ -201,9 +201,7 @@ export function VpnImportDialog({ isOpen, onClose }: VpnImportDialogProps) {
         await emit("vpn-configs-changed");
       }
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t("vpns.import.failedGeneric"),
-      );
+      toast.error(translateBackendError(t, error));
     } finally {
       setIsImporting(false);
     }
