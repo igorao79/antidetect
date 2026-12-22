@@ -24,6 +24,7 @@ import {
   LuArrowDown,
   LuArrowUp,
   LuArrowUpDown,
+  LuBookmark,
   LuBot,
   LuCheck,
   LuChevronDown,
@@ -69,6 +70,7 @@ import {
   sessionTone,
 } from "@/components/cookie-bot-shared";
 import { DeleteConfirmationDialog } from "@/components/delete-confirmation-dialog";
+import { GroupBookmarksDialog } from "@/components/group-bookmarks-dialog";
 import {
   ProfileGroupDragHandle,
   useProfileGroupDrag,
@@ -2575,6 +2577,37 @@ export function ProfilesDataTable({
   const [statusesDialogOpen, setStatusesDialogOpen] = React.useState(false);
   const [bulkEditOpen, setBulkEditOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
+  const editableSelection = React.useMemo(
+    () => splitBulkLocked(allProfiles, selectedProfiles),
+    [allProfiles, selectedProfiles],
+  );
+  const openEditSelection = React.useCallback(() => {
+    if (editableSelection.skipped)
+      showErrorToast(
+        t("profileTable.bulkLock.skipped", {
+          count: editableSelection.skipped,
+        }),
+      );
+    if (editableSelection.allowed.length) setBulkEditOpen(true);
+  }, [editableSelection, t]);
+  const [bookmarkOpen, setBookmarkOpen] = React.useState(false);
+  React.useEffect(() => {
+    const action = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (id === "exportSelection") {
+        setExportOpen(true);
+        return;
+      }
+      if (!selectedProfiles.length) {
+        showErrorToast(t("localTools.select"));
+        return;
+      }
+      if (id === "editSelection") openEditSelection();
+      if (id === "bookmarkSelection") setBookmarkOpen(true);
+    };
+    window.addEventListener("owl-selection-action", action);
+    return () => window.removeEventListener("owl-selection-action", action);
+  }, [selectedProfiles, openEditSelection, t]);
   const [templateProfile, setTemplateProfile] =
     React.useState<BrowserProfile | null>(null);
   const [launchingProfiles, setLaunchingProfiles] = React.useState<Set<string>>(
@@ -5495,7 +5528,7 @@ export function ProfilesDataTable({
         <DataTableActionBarAction
           size="icon"
           tooltip={t("bulkEdit.action")}
-          onClick={() => setBulkEditOpen(true)}
+          onClick={openEditSelection}
         >
           <LuSlidersHorizontal />
         </DataTableActionBarAction>
@@ -5590,6 +5623,13 @@ export function ProfilesDataTable({
                 {t("profiles.actionBar.copyCookies")}
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem
+              onSelect={() => setBookmarkOpen(true)}
+              data-slot="bulk-bookmarks"
+            >
+              <LuBookmark />
+              {t("shortcuts.bookmarkSelection")}
+            </DropdownMenuItem>
             {onBulkCookieRobot && (
               <DropdownMenuItem onSelect={onBulkCookieRobot}>
                 <LuBot />
@@ -5673,6 +5713,16 @@ export function ProfilesDataTable({
         profile={templateProfile}
         onClose={() => setTemplateProfile(null)}
       />
+      {bookmarkOpen && (
+        <GroupBookmarksDialog
+          isOpen
+          onClose={() => setBookmarkOpen(false)}
+          groupId={null}
+          groupName=""
+          profileIds={selectedProfiles}
+          onBookmarksSaved={() => setBookmarkOpen(false)}
+        />
+      )}
       <ProfilesExportDialog
         isOpen={exportOpen}
         onClose={() => {
@@ -5684,7 +5734,7 @@ export function ProfilesDataTable({
       <BulkEditDialog
         isOpen={bulkEditOpen}
         onClose={() => setBulkEditOpen(false)}
-        profileIds={selectedProfiles}
+        profileIds={editableSelection.allowed}
         statuses={profileStatuses}
       />
       <ProfileStatusesDialog

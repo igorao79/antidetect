@@ -3781,3 +3781,91 @@ test("a profile that is not a quick profile cannot be kept or discarded as one",
     );
   });
 });
+
+test("local storage restores a separate profile and limits cache removal to browser files", async () => {
+  await withApp("entities-local-storage", async (app) => {
+    const p = await createProfile(app, "Local snapshot");
+    const locked = await createProfile(app, "Protected selection");
+    await app.invoke("update_profile_bulk_locked", {
+      profileId: locked.id,
+      bulkLocked: true,
+    });
+    const dir = path.join(
+      app.dataRoot,
+      "data",
+      "profiles",
+      p.id,
+      "profile",
+      "Default",
+    );
+    await mkdir(path.join(dir, "Cache"), { recursive: true });
+    await writeFile(path.join(dir, "Cache", "item"), "temp");
+    await writeFile(path.join(dir, "Preferences"), "original");
+    const changed = await app.invoke("update_profile_start_urls", {
+      profileId: p.id,
+      mode: "pages",
+      startUrls: ["example.com", "https://example.org"],
+    });
+    assert.deepEqual(changed.start_urls, [
+      "https://example.com/",
+      "https://example.org/",
+    ]);
+    const add = (title, url, replace = false) =>
+      app.invoke("bulk_profile_bookmarks", {
+        ids: [p.id, locked.id],
+        bookmarks: [{ title, url }],
+        replace,
+      });
+    assert.equal(await add("One", "https://example.com"), 1);
+    await add("Two", "https://example.org");
+    const find = async (id) =>
+      (await app.invoke("list_browser_profiles")).find((row) => row.id === id);
+    assert.equal((await find(p.id)).managed_bookmarks.length, 2);
+    assert.equal((await find(locked.id)).managed_bookmarks, undefined);
+    await add("New", "https://example.net", true);
+    const storage = (action, id) =>
+      app.invoke("local_profile_storage", { action, id });
+    const scan = await storage("scan");
+    assert.equal(scan.profiles.find((row) => row.id === p.id).cache, 4);
+    const copy = (await storage("create", p.id)).backups[0];
+    await storage("clearCache", p.id);
+    assert.ok(!existsSync(path.join(dir, "Cache")));
+    assert.equal(
+      await readFile(path.join(dir, "Preferences"), "utf8"),
+      "original",
+    );
+    await writeFile(path.join(dir, "Preferences"), "changed");
+    const restored = await storage("restore", copy.id);
+    const newProfile = (await app.invoke("list_browser_profiles")).find(
+      (row) => row.name === restored.restored,
+    );
+    assert.notEqual(newProfile.id, p.id);
+    assert.equal(newProfile.startup_mode, "pages");
+    assert.deepEqual(
+      newProfile.managed_bookmarks.map((b) => b.title),
+      ["New"],
+    );
+    assert.equal(
+      await readFile(path.join(dir, "Preferences"), "utf8"),
+      "changed",
+    );
+    assert.equal(
+      await readFile(
+        path.join(
+          app.dataRoot,
+          "data",
+          "profiles",
+          newProfile.id,
+          "profile",
+          "Default",
+          "Preferences",
+        ),
+        "utf8",
+      ),
+      "original",
+    );
+    assert.equal((await storage("delete", copy.id)).backups.length, 0);
+    assert.equal((await storage("automatic", p.id)).backups.length, 1);
+    assert.equal((await storage("automatic", p.id)).backups.length, 1);
+  });
+});

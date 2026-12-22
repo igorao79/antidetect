@@ -210,6 +210,7 @@ mod ip_utils;
 mod launch_gate;
 mod launch_gate_prefs;
 mod legacy_autostart;
+mod local_backups;
 mod log_redaction;
 pub mod log_streak;
 mod log_viewer;
@@ -2249,6 +2250,8 @@ async fn generate_sample_fingerprint(
     start_urls: Vec::new(),
     password_protected: false,
     clear_on_close: false,
+    startup_mode: None,
+    managed_bookmarks: None,
     bulk_locked: false,
     created_at: None,
     updated_at: None,
@@ -3772,6 +3775,7 @@ pub fn run_with_builder(
       update_profile_dns_blocklist,
       update_profile_dns_server,
       update_profile_start_urls,
+      group_bookmarks::bulk_profile_bookmarks,
       bulk_update_profiles,
       profile::activity::get_profile_activity,
       profile_dns::describe_dns_server,
@@ -3786,6 +3790,7 @@ pub fn run_with_builder(
       profile_tasks::delete_profile_task,
       profile_tasks::mark_profile_tasks_reminded,
       profiles_export::write_profiles_csv,
+      local_backups::local_profile_storage,
       profile_templates::list_profile_templates,
       profile_templates::create_profile_template,
       profile_templates::update_profile_template,

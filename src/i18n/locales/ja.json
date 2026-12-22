@@ -3312,7 +3312,8 @@
     "agentHookNotFound": "このルーティンには Webhook がありません。",
     "agentHookBusy": "このルーティンを待つ Webhook 呼び出しが多すぎます。",
     "agentRoutineDisabled": "ルーティンはオフです。",
-    "agentActionCap": "1日のアクション上限に達しました。"
+    "agentActionCap": "1日のアクション上限に達しました。",
+    "localStorageOperationFailed": "操作に失敗しました · {{detail}}"
   },
   "rail": {
     "profiles": "プロファイル",
@@ -3574,7 +3575,11 @@
       "window": "ウィンドウ 表示 前面 切り替え",
       "zoomIn": "ズーム 拡大 大きく サイズ",
       "zoomOut": "ズーム 縮小 小さく サイズ",
-      "zoomReset": "ズーム リセット 標準 100"
+      "zoomReset": "ズーム リセット 標準 100",
+      "quickProfile": "クイックプロファイル",
+      "editSelection": "選択したプロファイルを編集",
+      "exportSelection": "csv にエクスポート",
+      "bookmarkSelection": "選択したプロファイルのブックマークを編集"
     },
     "listLabel": "コマンド"
   },
@@ -3601,7 +3606,11 @@
     "goBack": "プロファイルに戻る",
     "zoomIn": "表示を拡大",
     "zoomOut": "表示を縮小",
-    "zoomReset": "表示サイズを標準に戻す"
+    "zoomReset": "表示サイズを標準に戻す",
+    "quickProfile": "クイックプロファイル",
+    "editSelection": "選択したプロファイルを編集",
+    "exportSelection": "CSV にエクスポート",
+    "bookmarkSelection": "選択したプロファイルのブックマークを編集"
   },
   "closeConfirm": {
     "title": "Owl を閉じますか？",
@@ -6195,5 +6204,29 @@
       "stoppedLateKept": "{{name}} はすでに作成されており、削除できませんでした",
       "downloadFailed": "Wayfern のダウンロードが停止したため、{{name}} は作成されませんでした"
     }
+  },
+  "localTools": {
+    "title": "ディスクとバックアップ",
+    "backups": "ローカルバックアップ",
+    "hint": "復元すると別のプロファイルが作成され、元のデータは残ります。コピーにはブラウザデータが含まれ、ディスク容量を使います。",
+    "auto": "終了時に1日1回、3件保持",
+    "daily": "自動",
+    "create": "バックアップ",
+    "limit": "月間通信量の警告（MB）",
+    "limitHint": "Owl は有効にした時点から計測し、毎月リセットします。0 で無効になります。",
+    "alert": "通信量が設定値に達しました",
+    "disk": "プロファイルの容量",
+    "scan": "容量を計算",
+    "cache": "キャッシュを削除",
+    "empty": "通常のプロファイルがありません",
+    "delete": "このバックアップを完全に削除しますか？",
+    "restore": "元のデータを残して別のプロファイルに復元しますか？",
+    "session": "前回のセッション",
+    "blank": "空白のタブ",
+    "pages": "指定サイト",
+    "replace": "置換",
+    "bookmarkHint": "次回の起動時に Owl フォルダーの継承リストが個別リストに変わります。保護されたプロファイルは除外されます。",
+    "applied": "{{total}} 件中 {{count}} 件更新",
+    "select": "プロファイルを選択"
   }
 }

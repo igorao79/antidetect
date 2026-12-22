@@ -3334,7 +3334,8 @@
     "agentHookNotFound": "Cette routine n’a pas de webhook.",
     "agentHookBusy": "Trop d’appels de webhook attendent cette routine.",
     "agentRoutineDisabled": "La routine est désactivée.",
-    "agentActionCap": "La limite quotidienne d’actions est atteinte."
+    "agentActionCap": "La limite quotidienne d’actions est atteinte.",
+    "localStorageOperationFailed": "Échec de l’opération · {{detail}}"
   },
   "rail": {
     "profiles": "Profils",
@@ -3596,7 +3597,11 @@
       "window": "fenêtre afficher focus avant basculer",
       "zoomIn": "zoom agrandir plus grand taille échelle",
       "zoomOut": "zoom réduire plus petit taille échelle",
-      "zoomReset": "zoom réinitialiser défaut taille réelle 100"
+      "zoomReset": "zoom réinitialiser défaut taille réelle 100",
+      "quickProfile": "profil rapide",
+      "editSelection": "modifier la sélection",
+      "exportSelection": "exporter les profils en csv",
+      "bookmarkSelection": "modifier les favoris de la sélection"
     },
     "listLabel": "Commandes"
   },
@@ -3623,7 +3628,11 @@
     "goBack": "Retour aux Profils",
     "zoomIn": "Interface plus grande",
     "zoomOut": "Interface plus petite",
-    "zoomReset": "Taille d'interface par défaut"
+    "zoomReset": "Taille d'interface par défaut",
+    "quickProfile": "Profil rapide",
+    "editSelection": "Modifier la sélection",
+    "exportSelection": "Exporter les profils en CSV",
+    "bookmarkSelection": "Modifier les favoris de la sélection"
   },
   "closeConfirm": {
     "title": "Fermer Owl ?",
@@ -6255,5 +6264,29 @@
       "stoppedLateKept": "{{name}} était déjà créé et n'a pas pu être supprimé",
       "downloadFailed": "Le téléchargement de Wayfern s'est arrêté, donc {{name}} n'a pas été créé"
     }
+  },
+  "localTools": {
+    "title": "Stockage et sauvegardes",
+    "backups": "Sauvegardes locales",
+    "hint": "La restauration crée un profil distinct et conserve l’original. Les copies incluent les données du navigateur et occupent de l’espace.",
+    "auto": "À la fermeture, une fois par jour · garder 3 copies",
+    "daily": "Auto",
+    "create": "Sauvegarder",
+    "limit": "Alerte de trafic mensuel (Mo)",
+    "limitHint": "Owl mesure dès l’activation. Le compteur repart à zéro chaque mois. Saisissez 0 pour désactiver.",
+    "alert": "Seuil de trafic atteint",
+    "disk": "Espace des profils",
+    "scan": "Calculer la taille",
+    "cache": "Vider le cache",
+    "empty": "Aucun profil permanent",
+    "delete": "Supprimer définitivement cette sauvegarde locale ?",
+    "restore": "Restaurer dans un profil local distinct et garder l’original ?",
+    "session": "Dernière session",
+    "blank": "Onglet vide",
+    "pages": "Sites précis",
+    "replace": "Remplacer",
+    "bookmarkHint": "Au démarrage, le dossier Owl utilisera une liste propre au profil au lieu de la liste héritée. Les profils protégés sont ignorés.",
+    "applied": "{{count}} sur {{total}} mis à jour",
+    "select": "Sélectionnez des profils"
   }
 }

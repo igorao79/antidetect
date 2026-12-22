@@ -3312,7 +3312,8 @@
     "agentHookNotFound": "Bu rutinin webhook’u yok.",
     "agentHookBusy": "Bu rutini bekleyen çok fazla webhook çağrısı var.",
     "agentRoutineDisabled": "Rutin kapalı.",
-    "agentActionCap": "Günlük eylem sınırına ulaşıldı."
+    "agentActionCap": "Günlük eylem sınırına ulaşıldı.",
+    "localStorageOperationFailed": "İşlem başarısız · {{detail}}"
   },
   "rail": {
     "profiles": "Profiller",
@@ -3574,7 +3575,11 @@
       "window": "pencere göster öne getir geçiş",
       "zoomIn": "yakınlaştır büyüt boyut ölçek",
       "zoomOut": "uzaklaştır küçült boyut ölçek",
-      "zoomReset": "yakınlaştırma sıfırla varsayılan boyut 100"
+      "zoomReset": "yakınlaştırma sıfırla varsayılan boyut 100",
+      "quickProfile": "hızlı profil",
+      "editSelection": "seçilileri düzenle",
+      "exportSelection": "profilleri csv olarak aktar",
+      "bookmarkSelection": "seçili profillerin yer imlerini düzenle"
     },
     "listLabel": "Komutlar"
   },
@@ -3601,7 +3606,11 @@
     "goBack": "Profiller'e dön",
     "zoomIn": "Arayüzü büyüt",
     "zoomOut": "Arayüzü küçült",
-    "zoomReset": "Varsayılan arayüz boyutu"
+    "zoomReset": "Varsayılan arayüz boyutu",
+    "quickProfile": "Hızlı profil",
+    "editSelection": "Seçilileri düzenle",
+    "exportSelection": "Profilleri CSV olarak aktar",
+    "bookmarkSelection": "Seçili profillerin yer imlerini düzenle"
   },
   "closeConfirm": {
     "title": "Owl kapatılsın mı?",
@@ -6195,5 +6204,29 @@
       "stoppedLateKept": "{{name}} zaten oluşturulmuştu ve silinemedi",
       "downloadFailed": "Wayfern indirmesi durdu, bu yüzden {{name}} oluşturulmadı"
     }
+  },
+  "localTools": {
+    "title": "Disk ve yedekler",
+    "backups": "Yerel yedekler",
+    "hint": "Geri yükleme ayrı bir profil oluşturur ve aslı korunur. Yedekler tarayıcı verilerini içerir ve yer kaplar.",
+    "auto": "Kapatınca günde bir kez · 3 kopya sakla",
+    "daily": "Günlük",
+    "create": "Yedekle",
+    "limit": "Aylık trafik uyarısı (MB)",
+    "limitHint": "Owl etkinleştirmeden itibaren ölçer. Sayaç her ay sıfırlanır. Kapatmak için 0 girin.",
+    "alert": "Trafik eşiğine ulaşıldı",
+    "disk": "Profil disk kullanımı",
+    "scan": "Boyutu hesapla",
+    "cache": "Önbelleği temizle",
+    "empty": "Kalıcı profil yok",
+    "delete": "Yerel yedek kalıcı olarak silinsin mi?",
+    "restore": "Aslı korunarak ayrı bir yerel profil olarak geri yüklensin mi?",
+    "session": "Son oturum",
+    "blank": "Boş sekme",
+    "pages": "Belirli siteler",
+    "replace": "Değiştir",
+    "bookmarkHint": "Sonraki açılışta Owl klasörü devralınan liste yerine profile özgü listeyi kullanır. Korumalı profiller atlanır.",
+    "applied": "{{count}} / {{total}} güncellendi",
+    "select": "Profil seçin"
   }
 }

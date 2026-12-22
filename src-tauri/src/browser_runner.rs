@@ -458,7 +458,7 @@ impl BrowserRunner {
         .launch_camoufox_internal(
           app_handle,
           profile,
-          url,
+          crate::profile::startup::resolve(profile, url, kind)?,
           remote_debugging_port,
           headless,
           gate,
@@ -475,7 +475,7 @@ impl BrowserRunner {
         .launch_fury_internal(
           app_handle,
           profile,
-          url,
+          crate::profile::startup::resolve(profile, url, kind)?,
           remote_debugging_port,
           headless,
           gate,

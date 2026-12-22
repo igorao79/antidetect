@@ -3312,7 +3312,8 @@
     "agentHookNotFound": "Diese Routine hat keinen Webhook.",
     "agentHookBusy": "Zu viele Webhook-Aufrufe warten auf diese Routine.",
     "agentRoutineDisabled": "Die Routine ist aus.",
-    "agentActionCap": "Das tägliche Aktionslimit ist erreicht."
+    "agentActionCap": "Das tägliche Aktionslimit ist erreicht.",
+    "localStorageOperationFailed": "Vorgang fehlgeschlagen · {{detail}}"
   },
   "rail": {
     "profiles": "Profile",
@@ -3574,7 +3575,11 @@
       "window": "fenster anzeigen fokus vorne wechseln",
       "zoomIn": "zoom vergrößern größer skalieren",
       "zoomOut": "zoom verkleinern kleiner skalieren",
-      "zoomReset": "zoom zurücksetzen standard originalgröße 100"
+      "zoomReset": "zoom zurücksetzen standard originalgröße 100",
+      "quickProfile": "schnellprofil",
+      "editSelection": "ausgewählte profile bearbeiten",
+      "exportSelection": "profile als csv exportieren",
+      "bookmarkSelection": "lesezeichen der auswahl bearbeiten"
     },
     "listLabel": "Befehle"
   },
@@ -3601,7 +3606,11 @@
     "goBack": "Zurück zu „Profile“",
     "zoomIn": "Größere Oberfläche",
     "zoomOut": "Kleinere Oberfläche",
-    "zoomReset": "Standardgröße der Oberfläche"
+    "zoomReset": "Standardgröße der Oberfläche",
+    "quickProfile": "Schnellprofil",
+    "editSelection": "Ausgewählte Profile bearbeiten",
+    "exportSelection": "Profile als CSV exportieren",
+    "bookmarkSelection": "Lesezeichen der Auswahl bearbeiten"
   },
   "closeConfirm": {
     "title": "Owl schließen?",
@@ -6198,5 +6207,29 @@
       "stoppedLateKept": "{{name}} war schon erstellt und konnte nicht gelöscht werden",
       "downloadFailed": "Der Wayfern-Download wurde beendet, daher wurde {{name}} nicht erstellt"
     }
+  },
+  "localTools": {
+    "title": "Speicher und Sicherungen",
+    "backups": "Lokale Sicherungen",
+    "hint": "Die Wiederherstellung erstellt ein eigenes Profil. Das Original bleibt erhalten. Kopien enthalten Browserdaten und benötigen Speicherplatz.",
+    "auto": "Nach dem Schließen einmal täglich · 3 behalten",
+    "daily": "Täglich",
+    "create": "Sichern",
+    "limit": "Monatliche Datenwarnung (MB)",
+    "limitHint": "Owl zählt ab Aktivierung und beginnt jeden Monat neu. 0 deaktiviert die Warnung.",
+    "alert": "Datenlimit erreicht",
+    "disk": "Speicherplatz der Profile",
+    "scan": "Speicher ermitteln",
+    "cache": "Cache leeren",
+    "empty": "Keine dauerhaften Profile",
+    "delete": "Lokale Sicherung endgültig löschen?",
+    "restore": "Als separates lokales Profil wiederherstellen? Das Original bleibt erhalten.",
+    "session": "Letzte Sitzung",
+    "blank": "Leerer Tab",
+    "pages": "Bestimmte Seiten",
+    "replace": "Ersetzen",
+    "bookmarkHint": "Beim nächsten Start erhält der Owl-Ordner eine eigene Liste statt der geerbten. Gesperrte Profile werden übersprungen.",
+    "applied": "{{count}} von {{total}} aktualisiert",
+    "select": "Profile auswählen"
   }
 }

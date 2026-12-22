@@ -11,6 +11,7 @@ pub mod password;
 pub mod patch;
 pub mod portable;
 pub mod quick;
+pub mod startup;
 pub mod trash;
 pub mod types;
 

@@ -50,6 +50,8 @@ pub struct TemplateSettings {
   pub proxy_bypass_rules: Vec<String>,
   #[serde(default)]
   pub start_urls: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub startup_mode: Option<crate::profile::startup::Mode>,
   #[serde(default)]
   pub launch_hook: Option<String>,
   #[serde(default)]
@@ -269,6 +271,11 @@ impl TemplateSettings {
     }
     .validated()?;
 
+    if self.startup_mode == Some(crate::profile::startup::Mode::Pages)
+      && checked.start_urls.as_ref().is_none_or(Vec::is_empty)
+    {
+      return Err(code("START_URL_INVALID"));
+    }
     let browser = match self.browser.as_deref().map(str::trim) {
       None | Some("") => None,
       Some(engine @ ("camoufox" | "fury" | "wayfern")) => Some(engine.to_string()),
@@ -299,6 +306,7 @@ impl TemplateSettings {
       dns_server: checked.dns_server.flatten(),
       proxy_bypass_rules: checked.proxy_bypass_rules.unwrap_or_default(),
       start_urls: checked.start_urls.unwrap_or_default(),
+      startup_mode: self.startup_mode,
       launch_hook: checked.launch_hook.flatten(),
       ephemeral: self.ephemeral,
       // An ephemeral profile keeps nothing, so there is nothing to clear.
@@ -319,6 +327,11 @@ impl TemplateSettings {
       proxy_bypass_rules: (!self.proxy_bypass_rules.is_empty())
         .then(|| self.proxy_bypass_rules.clone()),
       start_urls: (!self.start_urls.is_empty()).then(|| self.start_urls.clone()),
+      restore_session: match self.startup_mode {
+        Some(crate::profile::startup::Mode::Session) => Some(true),
+        Some(crate::profile::startup::Mode::Blank) => Some(false),
+        _ => None,
+      },
       clear_on_close: self.clear_on_close.then_some(true),
       ..Default::default()
     }
@@ -341,6 +354,7 @@ impl TemplateSettings {
       dns_server: profile.dns_server.clone(),
       proxy_bypass_rules: profile.proxy_bypass_rules.clone(),
       start_urls: profile.start_urls.clone(),
+      startup_mode: profile.startup_mode,
       launch_hook: profile.launch_hook.clone(),
       ephemeral: profile.ephemeral,
       clear_on_close: profile.clear_on_close,

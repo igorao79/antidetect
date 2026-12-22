@@ -39,6 +39,10 @@ export interface ShortcutDef {
 }
 
 export type ShortcutId =
+  | "quickProfile"
+  | "editSelection"
+  | "exportSelection"
+  | "bookmarkSelection"
   | "newProfile"
   | "stopAllRunning"
   | "focusSearch"
@@ -65,6 +69,38 @@ export type ShortcutId =
 
 const ALL_SHORTCUTS: ShortcutDef[] = [
   // Profiles
+  {
+    id: "quickProfile",
+    labelKey: "shortcuts.quickProfile",
+    group: "profiles",
+    key: "p",
+    mod: true,
+    shift: true,
+  },
+  {
+    id: "editSelection",
+    labelKey: "shortcuts.editSelection",
+    group: "profiles",
+    key: "e",
+    mod: true,
+    shift: true,
+  },
+  {
+    id: "exportSelection",
+    labelKey: "shortcuts.exportSelection",
+    group: "profiles",
+    key: "x",
+    mod: true,
+    shift: true,
+  },
+  {
+    id: "bookmarkSelection",
+    labelKey: "shortcuts.bookmarkSelection",
+    group: "profiles",
+    key: "b",
+    mod: true,
+    shift: true,
+  },
   {
     id: "newProfile",
     labelKey: "shortcuts.newProfile",

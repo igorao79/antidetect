@@ -90,7 +90,7 @@ fn attempt_lock(profile_id: &uuid::Uuid) -> Arc<tokio::sync::Mutex<()>> {
 
 /// The copy lock for one profile. Held only on blocking threads: preparing a
 /// launch, sealing after a quit, and the password commands.
-fn copy_lock(profile_id: &uuid::Uuid) -> Arc<Mutex<()>> {
+pub(crate) fn copy_lock(profile_id: &uuid::Uuid) -> Arc<Mutex<()>> {
   let mut guard = COPY_LOCKS
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner);

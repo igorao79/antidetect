@@ -9,6 +9,7 @@
 //!
 //! The process itself is spawned by `camoufox_manager`.
 
+pub mod bookmarks;
 #[cfg(target_os = "macos")]
 pub mod bundled_fonts;
 pub mod config;

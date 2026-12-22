@@ -50,6 +50,7 @@ export interface BrowserProfile {
   dns_server?: string | null;
   status_id?: string | null;
   start_urls?: string[];
+  startup_mode?: "session" | "blank" | "pages";
   password_protected?: boolean;
 }
 
@@ -424,6 +425,7 @@ export interface TemplateSettings {
   dns_blocklist?: string | null;
   dns_server?: string | null;
   proxy_bypass_rules?: string[];
+  startup_mode?: BrowserProfile["startup_mode"] | null;
   start_urls?: string[];
   launch_hook?: string | null;
   ephemeral?: boolean;

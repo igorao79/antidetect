@@ -3334,7 +3334,8 @@
     "agentHookNotFound": "Esta rotina não tem webhook.",
     "agentHookBusy": "Muitas chamadas de webhook esperam por esta rotina.",
     "agentRoutineDisabled": "A rotina está desligada.",
-    "agentActionCap": "O limite diário de ações foi atingido."
+    "agentActionCap": "O limite diário de ações foi atingido.",
+    "localStorageOperationFailed": "Falha na operação · {{detail}}"
   },
   "rail": {
     "profiles": "Perfis",
@@ -3596,7 +3597,11 @@
       "window": "janela mostrar focar frente alternar",
       "zoomIn": "zoom ampliar maior tamanho escala",
       "zoomOut": "zoom reduzir menor tamanho escala",
-      "zoomReset": "zoom redefinir padrão tamanho real 100"
+      "zoomReset": "zoom redefinir padrão tamanho real 100",
+      "quickProfile": "perfil rápido",
+      "editSelection": "editar perfis selecionados",
+      "exportSelection": "exportar perfis em csv",
+      "bookmarkSelection": "editar favoritos da seleção"
     },
     "listLabel": "Comandos"
   },
@@ -3623,7 +3628,11 @@
     "goBack": "Voltar para Perfis",
     "zoomIn": "Interface maior",
     "zoomOut": "Interface menor",
-    "zoomReset": "Tamanho padrão da interface"
+    "zoomReset": "Tamanho padrão da interface",
+    "quickProfile": "Perfil rápido",
+    "editSelection": "Editar perfis selecionados",
+    "exportSelection": "Exportar perfis em CSV",
+    "bookmarkSelection": "Editar favoritos da seleção"
   },
   "closeConfirm": {
     "title": "Fechar Owl?",
@@ -6255,5 +6264,29 @@
       "stoppedLateKept": "{{name}} já estava criado e não pôde ser excluído",
       "downloadFailed": "O download do Wayfern parou, então {{name}} não foi criado"
     }
+  },
+  "localTools": {
+    "title": "Disco e backups",
+    "backups": "Backups locais",
+    "hint": "A restauração cria outro perfil e mantém o original. As cópias incluem dados do navegador e ocupam espaço.",
+    "auto": "Ao fechar, uma vez por dia · manter 3",
+    "daily": "Diário",
+    "create": "Criar backup",
+    "limit": "Alerta de tráfego mensal (MB)",
+    "limitHint": "Owl mede desde a ativação. A contagem reinicia a cada mês. Use 0 para desativar.",
+    "alert": "Limite de tráfego atingido",
+    "disk": "Espaço dos perfis",
+    "scan": "Calcular espaço",
+    "cache": "Limpar cache",
+    "empty": "Sem perfis permanentes",
+    "delete": "Excluir este backup local definitivamente?",
+    "restore": "Restaurar como outro perfil local e manter o original?",
+    "session": "Última sessão",
+    "blank": "Aba em branco",
+    "pages": "Sites específicos",
+    "replace": "Substituir",
+    "bookmarkHint": "Na próxima abertura, a pasta Owl terá uma lista própria em vez da herdada. Perfis protegidos serão ignorados.",
+    "applied": "{{count}} de {{total}} atualizados",
+    "select": "Selecione perfis"
   }
 }

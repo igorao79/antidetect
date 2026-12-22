@@ -485,6 +485,7 @@ export type BackendErrorCode =
   | "PROFILE_TASKS_SAVE_FAILED"
   | "PROFILES_EXPORT_PATH_INVALID"
   | "PROFILES_EXPORT_TOO_LARGE"
+  | "LOCAL_STORAGE_OPERATION_FAILED"
   | "PROFILES_EXPORT_FAILED"
   | "VPN_KEY_UNREADABLE"
   // Synchronised windows.
@@ -1600,6 +1601,10 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.profilesExportPathInvalid");
     case "PROFILES_EXPORT_TOO_LARGE":
       return t("backendErrors.profilesExportTooLarge");
+    case "LOCAL_STORAGE_OPERATION_FAILED":
+      return t("backendErrors.localStorageOperationFailed", {
+        detail: parsed.params?.detail ?? "",
+      });
     case "PROFILES_EXPORT_FAILED":
       return t("backendErrors.profilesExportFailed", {
         detail: parsed.params?.detail ?? "",

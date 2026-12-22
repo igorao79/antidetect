@@ -5,6 +5,7 @@ import {
   LuAppWindow,
   LuArrowLeft,
   LuBadgeInfo,
+  LuBookmark,
   LuBot,
   LuChevronRight,
   LuCircleStop,
@@ -96,6 +97,10 @@ type Icon = React.ComponentType<{ className?: string }>;
 
 const ICONS: Record<ShortcutId, Icon> = {
   newProfile: LuPlus,
+  quickProfile: LuPlus,
+  editSelection: LuSettings,
+  exportSelection: LuDownload,
+  bookmarkSelection: LuBookmark,
   stopAllRunning: LuCircleStop,
   focusSearch: LuSearch,
   goBack: LuArrowLeft,
@@ -590,6 +595,10 @@ export function CommandPalette({
     };
     const profileEntries = [
       createCommand,
+      ...profileShortcut("quickProfile"),
+      ...profileShortcut("editSelection"),
+      ...profileShortcut("exportSelection"),
+      ...profileShortcut("bookmarkSelection"),
       ...(stoppedProfiles.length > 0 ? [pageCommand("launch", LuPlay)] : []),
       ...(runningProfiles.length > 0
         ? [pageCommand("stop", LuCircleStop)]

@@ -3312,7 +3312,8 @@
     "agentHookNotFound": "Quy trình này không có webhook.",
     "agentHookBusy": "Có quá nhiều lệnh gọi webhook đang chờ quy trình này.",
     "agentRoutineDisabled": "Quy trình đang tắt.",
-    "agentActionCap": "Đã đạt giới hạn thao tác hằng ngày."
+    "agentActionCap": "Đã đạt giới hạn thao tác hằng ngày.",
+    "localStorageOperationFailed": "Thao tác thất bại · {{detail}}"
   },
   "rail": {
     "profiles": "Profile",
@@ -3574,7 +3575,11 @@
       "window": "cửa sổ hiện chuyển lên trước",
       "zoomIn": "phóng to lớn hơn cỡ thu phóng",
       "zoomOut": "thu nhỏ nhỏ hơn cỡ thu phóng",
-      "zoomReset": "thu phóng đặt lại mặc định cỡ 100"
+      "zoomReset": "thu phóng đặt lại mặc định cỡ 100",
+      "quickProfile": "hồ sơ nhanh",
+      "editSelection": "sửa hồ sơ đã chọn",
+      "exportSelection": "xuất hồ sơ csv",
+      "bookmarkSelection": "sửa dấu trang đã chọn"
     },
     "listLabel": "Lệnh"
   },
@@ -3601,7 +3606,11 @@
     "goBack": "Quay lại Profile",
     "zoomIn": "Giao diện lớn hơn",
     "zoomOut": "Giao diện nhỏ hơn",
-    "zoomReset": "Cỡ giao diện mặc định"
+    "zoomReset": "Cỡ giao diện mặc định",
+    "quickProfile": "Hồ sơ nhanh",
+    "editSelection": "Sửa hồ sơ đã chọn",
+    "exportSelection": "Xuất hồ sơ CSV",
+    "bookmarkSelection": "Sửa dấu trang đã chọn"
   },
   "closeConfirm": {
     "title": "Đóng Owl?",
@@ -6195,5 +6204,29 @@
       "stoppedLateKept": "{{name}} đã được tạo và không thể xóa",
       "downloadFailed": "Quá trình tải Wayfern đã dừng, nên {{name}} chưa được tạo"
     }
+  },
+  "localTools": {
+    "title": "Ổ đĩa và sao lưu",
+    "backups": "Bản sao lưu cục bộ",
+    "hint": "Khôi phục tạo hồ sơ riêng và giữ nguyên bản gốc. Bản sao gồm dữ liệu trình duyệt và chiếm dung lượng.",
+    "auto": "Sau khi đóng, mỗi ngày một lần · giữ 3 bản",
+    "daily": "Hằng ngày",
+    "create": "Sao lưu",
+    "limit": "Cảnh báo lưu lượng tháng (MB)",
+    "limitHint": "Owl đo từ lúc bật và đặt lại mỗi tháng. Nhập 0 để tắt.",
+    "alert": "Đã đạt ngưỡng lưu lượng",
+    "disk": "Dung lượng hồ sơ",
+    "scan": "Tính dung lượng",
+    "cache": "Xóa bộ nhớ đệm",
+    "empty": "Không có hồ sơ cố định",
+    "delete": "Xóa vĩnh viễn bản sao cục bộ này?",
+    "restore": "Khôi phục thành hồ sơ riêng và giữ bản gốc?",
+    "session": "Phiên trước",
+    "blank": "Thẻ trống",
+    "pages": "Trang chỉ định",
+    "replace": "Thay thế",
+    "bookmarkHint": "Lần mở tới, thư mục Owl dùng danh sách riêng thay cho danh sách kế thừa. Bỏ qua hồ sơ được bảo vệ.",
+    "applied": "Đã cập nhật {{count}} / {{total}}",
+    "select": "Chọn hồ sơ"
   }
 }

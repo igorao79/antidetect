@@ -37,6 +37,7 @@ import type { BrowserProfile, GroupBookmark } from "@/types";
 import { RippleButton } from "./ui/ripple";
 
 interface GroupBookmarksDialogProps {
+  profileIds?: string[];
   isOpen: boolean;
   onClose: () => void;
   /** The group whose bookmarks these are; `null` for every profile's. */
@@ -105,6 +106,7 @@ function RowButton({
 }
 
 export function GroupBookmarksDialog({
+  profileIds,
   isOpen,
   onClose,
   groupId,
@@ -121,9 +123,11 @@ export function GroupBookmarksDialog({
   const animate = useEntityMotion();
 
   const everyProfile = groupId === null;
+  const [replace, setReplace] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
+    if (profileIds) return;
     setError(null);
     setIsLoading(true);
     void (
@@ -141,7 +145,7 @@ export function GroupBookmarksDialog({
       .finally(() => {
         setIsLoading(false);
       });
-  }, [isOpen, groupId, t]);
+  }, [isOpen, groupId, t, profileIds]);
 
   const updateRow = useCallback(
     (key: string, field: keyof GroupBookmark, value: string) => {
@@ -192,6 +196,19 @@ export function GroupBookmarksDialog({
         url: row.url,
         folder: row.folder?.trim() ? row.folder.trim() : null,
       }));
+      if (profileIds) {
+        const count = await invoke<number>("bulk_profile_bookmarks", {
+          ids: profileIds,
+          bookmarks,
+          replace,
+        });
+        showSuccessToast(
+          t("localTools.applied", { count, total: profileIds.length }),
+        );
+        onBookmarksSaved();
+        onClose();
+        return;
+      }
       const saved = groupId
         ? await invoke<GroupBookmark[]>("set_group_bookmarks", {
             groupId,
@@ -226,23 +243,56 @@ export function GroupBookmarksDialog({
     } finally {
       setIsSaving(false);
     }
-  }, [groupId, everyProfile, rows, onBookmarksSaved, onClose, t]);
+  }, [
+    groupId,
+    everyProfile,
+    rows,
+    onBookmarksSaved,
+    onClose,
+    t,
+    profileIds,
+    replace,
+  ]);
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col">
         <DialogHeader>
           <DialogTitle>
-            {everyProfile
-              ? t("groupBookmarks.everyProfileTitle")
-              : t("groupBookmarks.title", { name: groupName })}
+            {profileIds
+              ? `${t("shortcuts.bookmarkSelection")} · ${profileIds.length}`
+              : everyProfile
+                ? t("groupBookmarks.everyProfileTitle")
+                : t("groupBookmarks.title", { name: groupName })}
           </DialogTitle>
           <DialogDescription>
-            {everyProfile
-              ? t("groupBookmarks.everyProfileDescription")
-              : t("groupBookmarks.description")}
+            {profileIds
+              ? t("localTools.bookmarkHint")
+              : everyProfile
+                ? t("groupBookmarks.everyProfileDescription")
+                : t("groupBookmarks.description")}
           </DialogDescription>
         </DialogHeader>
+        {profileIds && (
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant={replace ? "soft" : "default"}
+              aria-pressed={!replace}
+              onClick={() => setReplace(false)}
+            >
+              {t("common.buttons.add")}
+            </Button>
+            <Button
+              size="sm"
+              variant={replace ? "default" : "soft"}
+              aria-pressed={replace}
+              onClick={() => setReplace(true)}
+            >
+              {t("localTools.replace")}
+            </Button>
+          </div>
+        )}
 
         <div className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1">
           {isLoading ? (
@@ -425,6 +475,7 @@ export function GroupBookmarksDialog({
           <LoadingButton
             isLoading={isSaving}
             data-testid="group-bookmark-save"
+            disabled={!!profileIds && rows.length === 0}
             onClick={() => void handleSave()}
           >
             {t("common.buttons.save")}

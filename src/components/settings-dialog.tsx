@@ -18,6 +18,7 @@ import {
   LuCopy,
   LuEyeOff,
   LuGlobe,
+  LuHardDrive,
   LuLogIn,
   LuMic,
   LuMonitor,
@@ -36,6 +37,7 @@ import { DnsBlocklistDialog } from "@/components/dns-blocklist-dialog";
 import { LoadingButton } from "@/components/loading-button";
 import { LogViewer } from "@/components/log-viewer";
 import { EncryptionSettings } from "@/components/settings/encryption-settings";
+import { LocalStorageSettings } from "@/components/settings/local-storage-settings";
 import {
   ChoiceCard,
   ChoiceGroup,
@@ -197,6 +199,12 @@ const SECTIONS: Array<{
       "dnsBlocklist.settingsDescription",
       "settings.integrations",
     ],
+  },
+  {
+    id: "localStorage",
+    title: "localTools.title",
+    icon: <LuHardDrive />,
+    search: ["localTools"],
   },
   {
     id: "privacy",
@@ -1122,6 +1130,9 @@ export function SettingsDialog({
                 </SettingsCard>
               </SettingsSection>
 
+              <SettingsSection {...sectionProps("localStorage")}>
+                <LocalStorageSettings />
+              </SettingsSection>
               <SettingsSection {...sectionProps("privacy")}>
                 <SettingsCard>
                   <SwitchRow

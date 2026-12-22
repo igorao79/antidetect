@@ -82,7 +82,7 @@ impl BrowserRunner {
     &self,
     app_handle: tauri::AppHandle,
     profile: &BrowserProfile,
-    url: Option<String>,
+    startup: crate::profile::startup::Startup,
     remote_debugging_port: Option<u16>,
     headless: bool,
     gate: &crate::launch_gate::FingerprintGate,
@@ -133,6 +133,11 @@ impl BrowserRunner {
     let profile_data_path =
       crate::ephemeral_dirs::get_effective_profile_path(&updated_profile, &profiles_dir);
     std::fs::create_dir_all(&profile_data_path)?;
+    if let Some(bookmarks) = crate::group_bookmarks::bookmarks_for(profile) {
+      if let Err(e) = crate::group_bookmarks::apply_managed_folder(&profile_data_path, &bookmarks) {
+        log::warn!("Fury bookmarks not applied profile={} err={e}", profile.id);
+      }
+    }
     let profile_path = profile_data_path.to_string_lossy().to_string();
 
     emit_launch_stage(profile, "extensions", None);
@@ -164,7 +169,8 @@ impl BrowserRunner {
       config: &launch.core,
       ui_locale: &launch.ui_locale,
       proxy_url: &proxy_url,
-      url: url.as_deref(),
+      urls: &startup.urls,
+      restore: startup.restore && !profile.ephemeral,
       remote_debugging_port: port,
       headless,
       ephemeral: profile.ephemeral,

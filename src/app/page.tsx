@@ -106,6 +106,7 @@ import { useLaunchNotices } from "@/hooks/use-launch-notices";
 import type { PermissionType } from "@/hooks/use-permissions";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useProfileEvents } from "@/hooks/use-profile-events";
+import { useProfileMaintenance } from "@/hooks/use-profile-maintenance";
 import { useProfileStatuses } from "@/hooks/use-profile-statuses";
 import { useProfileTableFilters } from "@/hooks/use-profile-table-filters";
 import { useProfileTaskReminders } from "@/hooks/use-profile-task-reminders";
@@ -290,6 +291,7 @@ export default function Home() {
   const proxyOutages = useProxyOutages(profiles, runningProfiles);
   useProxyGeneratorReleaseNotices();
   useProfileTaskReminders(profiles);
+  useProfileMaintenance(profiles, runningProfiles);
   useSiteStorageNotices(profiles);
 
   // First-run tour: one coach mark on the first profile's Launch button,
@@ -1027,9 +1029,24 @@ export default function Home() {
     });
   }, [goToProfilesThen]);
 
+  const [quickProfileDialogOpen, setQuickProfileDialogOpen] = useState(false);
   const runShortcut = useCallback(
     (id: ShortcutId) => {
       switch (id) {
+        case "quickProfile":
+          setQuickProfileDialogOpen(true);
+          break;
+        case "editSelection":
+        case "exportSelection":
+        case "bookmarkSelection":
+          goToProfilesThen(() => {
+            requestAnimationFrame(() =>
+              window.dispatchEvent(
+                new CustomEvent("owl-selection-action", { detail: id }),
+              ),
+            );
+          });
+          break;
         case "newProfile":
           openCreateProfile();
           break;
@@ -1168,6 +1185,7 @@ export default function Home() {
       }
     },
     [
+      goToProfilesThen,
       interfaceZoom,
       setInterfaceZoom,
       t,
@@ -1239,6 +1257,20 @@ export default function Home() {
         ) {
           return;
         }
+        if (
+          [
+            "quickProfile",
+            "editSelection",
+            "exportSelection",
+            "bookmarkSelection",
+          ].includes(s.id) &&
+          (e.repeat ||
+            e.defaultPrevented ||
+            document.querySelector(
+              '[role="dialog"],[role="alertdialog"],[role="menu"]',
+            ))
+        )
+          return;
         if (s.id === "goBack") {
           // Escape leaves a sub-page only when nothing on it took the key:
           // an open dialog, popover, menu or table selection goes first.
@@ -2009,7 +2041,6 @@ export default function Home() {
   );
 
   const quickProfile = useQuickProfile(launchProfile);
-  const [quickProfileDialogOpen, setQuickProfileDialogOpen] = useState(false);
 
   const confirmLeaseTakeOver = useCallback(async () => {
     if (!leaseConflict) return;

@@ -95,6 +95,10 @@ pub struct BrowserProfile {
   /// Pages a launch opens, in order. An explicit launch URL replaces them.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub start_urls: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub startup_mode: Option<crate::profile::startup::Mode>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub managed_bookmarks: Option<Vec<crate::group_bookmarks::GroupBookmark>>,
   /// True when the on-disk profile dir is encrypted with a per-profile password.
   /// Decryption goes to a RAM-backed ephemeral dir, never to disk.
   #[serde(default)]

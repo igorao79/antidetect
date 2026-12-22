@@ -8276,6 +8276,86 @@ test("profile statuses start from a common set and are picked from the table", a
   });
 });
 
+test("bookmark shortcut adds a page to the selected profiles", async () => {
+  await withApp("ui-bookmark-selection", async (app) => {
+    await createUiProfile(app, "First bookmark profile");
+    await createUiProfile(app, "Second bookmark profile");
+    await app.waitForText("Second bookmark profile");
+    await app.clickSelector(`[aria-label="${en.common.aria.selectAll}"]`);
+    await app.pressShortcut({
+      key: "b",
+      shift: true,
+      ...(process.platform === "darwin" ? { meta: true } : { ctrl: true }),
+    });
+    await app.waitForText(en.localTools.bookmarkHint);
+    await app.clickSelector('[data-testid="group-bookmark-add"]');
+    await app.fillSelector('[data-testid="group-bookmark-title"]', "Docs");
+    await app.fillSelector(
+      '[data-testid="group-bookmark-url"]',
+      "https://docs.example",
+    );
+    await app.capture("bookmarks-for-selection");
+    await app.clickSelector('[data-testid="group-bookmark-save"]');
+    await app.waitFor(
+      async () =>
+        (await app.invoke("list_browser_profiles")).filter(
+          (p) => p.managed_bookmarks?.[0]?.title === "Docs",
+        ).length === 2,
+      { description: "both selected profiles updated" },
+    );
+  });
+});
+
+test("local storage settings save a limit, inspect disk usage and restore a copy", async () => {
+  await withApp("ui-local-storage", async (app) => {
+    const profile = await createUiProfile(app, "Offline Copy");
+    await app.waitForText(profile.name);
+    await app.clickSelector('[aria-label="Settings"]');
+    await app.clickSelector(
+      '[data-slot="settings-nav-item"][data-section="localStorage"]',
+    );
+    await app.fillSelector("#owl-mb", "128");
+    await app.clickText(en.common.buttons.save, { exact: true });
+    await app.waitFor(
+      () =>
+        app.execute(
+          "return JSON.parse(localStorage.getItem(arguments[0]))?.mb === 128;",
+          [`owl.limit.${profile.id}`],
+        ),
+      { description: "local traffic limit" },
+    );
+    await app.clickSelector('[data-slot="local-scan"]');
+    await app.waitFor(
+      () =>
+        app.execute(
+          `return !!document.querySelector('[data-slot="disk-report"]');`,
+        ),
+      { description: "disk report" },
+    );
+    await app.clickSelector('[data-slot="local-backup-create"]');
+    await app.waitFor(
+      () =>
+        app.execute(
+          `return !!document.querySelector('[data-slot="local-copy"]');`,
+        ),
+      { description: "backup entry" },
+    );
+    await app.capture("local-storage-settings");
+    await app.clickSelector('[data-slot="local-restore"]');
+    await app.waitForText(en.localTools.restore);
+    await app.clickSelector(
+      '[role="dialog"] [data-slot="dialog-footer"] button:last-child',
+    );
+    await app.waitFor(
+      async () =>
+        (await app.invoke("list_browser_profiles")).some(
+          (p) => p.id !== profile.id && p.name.startsWith(profile.name),
+        ),
+      { description: "restored copy" },
+    );
+  });
+});
+
 test("the start pages section saves one page per line and reports a bad page", async () => {
   await withApp("ui-start-pages", async (app) => {
     const profile = await createUiProfile(app, "Profile Start Pages");
@@ -8289,6 +8369,9 @@ test("the start pages section saves one page per line and reports a bad page", a
     );
     await app.clickSelector(
       '[data-slot="profile-info-section"][data-section="launch"]',
+    );
+    await app.clickSelector(
+      '[data-slot="profile-startup"] [data-mode="pages"]',
     );
     await app.waitForText(en.startPages.description);
     const field = '[data-slot="profile-start-pages-input"]';

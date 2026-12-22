@@ -3312,7 +3312,8 @@
     "agentHookNotFound": "此例程没有 Webhook。",
     "agentHookBusy": "等待此例程的 Webhook 调用过多。",
     "agentRoutineDisabled": "例程已关闭。",
-    "agentActionCap": "已达到每日操作上限。"
+    "agentActionCap": "已达到每日操作上限。",
+    "localStorageOperationFailed": "操作失败 · {{detail}}"
   },
   "rail": {
     "profiles": "配置文件",
@@ -3574,7 +3575,11 @@
       "window": "窗口 显示 前台 切换",
       "zoomIn": "放大 缩放 大小",
       "zoomOut": "缩小 缩放 大小",
-      "zoomReset": "缩放 重置 默认 实际大小 100"
+      "zoomReset": "缩放 重置 默认 实际大小 100",
+      "quickProfile": "快速配置",
+      "editSelection": "编辑选中配置",
+      "exportSelection": "导出配置到 csv",
+      "bookmarkSelection": "编辑所选配置的书签"
     },
     "listLabel": "命令"
   },
@@ -3601,7 +3606,11 @@
     "goBack": "返回配置文件",
     "zoomIn": "放大界面",
     "zoomOut": "缩小界面",
-    "zoomReset": "默认界面大小"
+    "zoomReset": "默认界面大小",
+    "quickProfile": "快速配置",
+    "editSelection": "编辑选中配置",
+    "exportSelection": "导出配置到 CSV",
+    "bookmarkSelection": "编辑所选配置的书签"
   },
   "closeConfirm": {
     "title": "关闭 Owl？",
@@ -6195,5 +6204,29 @@
       "stoppedLateKept": "{{name}} 已创建，且无法删除",
       "downloadFailed": "Wayfern 下载已停止，因此 {{name}} 未创建"
     }
+  },
+  "localTools": {
+    "title": "磁盘与备份",
+    "backups": "本地备份",
+    "hint": "恢复会在本机创建独立配置，原配置保持不变。备份包含浏览器数据并占用磁盘空间。",
+    "auto": "关闭后每天备份一次，保留 3 份",
+    "daily": "自动",
+    "create": "创建备份",
+    "limit": "每月流量提醒（MB）",
+    "limitHint": "Owl 从启用时开始计量，每月重置。设为 0 可关闭。",
+    "alert": "已达到流量阈值",
+    "disk": "配置磁盘用量",
+    "scan": "计算大小",
+    "cache": "清除缓存",
+    "empty": "没有持久配置",
+    "delete": "永久删除此本地备份？",
+    "restore": "恢复为独立本地配置并保留原配置？",
+    "session": "上次会话",
+    "blank": "空白标签页",
+    "pages": "指定网站",
+    "replace": "替换",
+    "bookmarkHint": "下次启动时，Owl 文件夹将使用独立列表替代继承列表。受批量操作保护的配置会跳过。",
+    "applied": "已更新 {{count}} / {{total}}",
+    "select": "选择配置"
   }
 }

@@ -3312,7 +3312,8 @@
     "agentHookNotFound": "This routine has no webhook.",
     "agentHookBusy": "Too many webhook calls wait for this routine.",
     "agentRoutineDisabled": "The routine is off.",
-    "agentActionCap": "The daily action cap was reached."
+    "agentActionCap": "The daily action cap was reached.",
+    "localStorageOperationFailed": "Could not complete the operation · {{detail}}"
   },
   "rail": {
     "profiles": "Profiles",
@@ -3574,7 +3575,11 @@
       "window": "window show focus front switch raise",
       "zoomIn": "zoom in larger bigger size scale",
       "zoomOut": "zoom out smaller size scale",
-      "zoomReset": "zoom reset default actual size 100"
+      "zoomReset": "zoom reset default actual size 100",
+      "quickProfile": "quick profile",
+      "editSelection": "edit selected profiles",
+      "exportSelection": "export profiles to csv",
+      "bookmarkSelection": "edit bookmarks for selected profiles"
     },
     "listLabel": "Commands"
   },
@@ -3601,7 +3606,11 @@
     "goBack": "Back to Profiles",
     "zoomIn": "Larger interface",
     "zoomOut": "Smaller interface",
-    "zoomReset": "Default interface size"
+    "zoomReset": "Default interface size",
+    "quickProfile": "Quick profile",
+    "editSelection": "Edit selected profiles",
+    "exportSelection": "Export profiles to CSV",
+    "bookmarkSelection": "Edit bookmarks for selected profiles"
   },
   "closeConfirm": {
     "title": "Close Owl?",
@@ -6195,5 +6204,29 @@
       "stoppedLateKept": "{{name}} was already made and could not be deleted",
       "downloadFailed": "The Wayfern download stopped, so {{name}} was not created"
     }
+  },
+  "localTools": {
+    "title": "Storage and backups",
+    "backups": "Local backups",
+    "hint": "Restore creates a separate profile on this computer. The original stays intact. Copies include browser data and need disk space.",
+    "auto": "After closing, once a day · keep 3",
+    "daily": "Daily",
+    "create": "Back up",
+    "limit": "Monthly traffic alert (MB)",
+    "limitHint": "Counts data measured by Owl from activation. Resets each month. Set 0 to disable.",
+    "alert": "Traffic threshold reached",
+    "disk": "Profile disk usage",
+    "scan": "Scan disk usage",
+    "cache": "Clear cache",
+    "empty": "No persistent profiles",
+    "delete": "Permanently delete this local backup?",
+    "restore": "Restore as a separate local profile? The original stays intact.",
+    "session": "Last session",
+    "blank": "Blank tab",
+    "pages": "Specific pages",
+    "replace": "Replace",
+    "bookmarkHint": "Changes apply to the Owl folder on next launch. Replaces the inherited list with a profile-specific list. Protected selections are skipped.",
+    "applied": "Updated {{count}} of {{total}}",
+    "select": "Select profiles"
   }
 }

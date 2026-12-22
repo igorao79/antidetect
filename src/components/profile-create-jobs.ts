@@ -41,6 +41,7 @@ export interface NewProfileInput {
   dnsBlocklist?: string;
   dnsServer?: string;
   startUrls?: string[];
+  startupMode?: BrowserProfile["startup_mode"];
   launchHook?: string;
   password?: string;
 }
@@ -299,6 +300,7 @@ export function useProfileCreateJobs(onReopen: (kind: CreateKind) => void) {
           dnsServer: input.dnsServer,
           launchHook: input.launchHook,
           startUrls: input.startUrls,
+          startupMode: input.startupMode,
         }),
       async (profile) => {
         if (input.furyLanguage) {

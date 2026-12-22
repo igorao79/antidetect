@@ -40,6 +40,7 @@ import { EphemeralStorageNotice } from "@/components/ephemeral-storage-notice";
 import { GenerateProxyCommandItem } from "@/components/generate-proxy-command-item";
 import type { ProfileCreateJob } from "@/components/profile-create-jobs";
 import { ProfileLanguageField } from "@/components/profile-language-field";
+import { StartupButtons, type StartupMode } from "@/components/profile-startup";
 import {
   checkHighlightedProxy,
   ProxyChoiceLabel,
@@ -174,6 +175,7 @@ interface ProfileDraft {
   dnsBlocklist: string;
   dnsServer: string;
   startPages: string;
+  startupMode: StartupMode;
   launchHook: string;
   /** Camoufox is the default: it is free, Wayfern needs a subscription. */
   engine: ProfileEngine;
@@ -197,6 +199,7 @@ const emptyProfileDraft = (name: string): ProfileDraft => ({
   dnsBlocklist: "",
   dnsServer: "",
   startPages: "",
+  startupMode: "session",
   launchHook: "",
   engine: "camoufox",
   camoufoxConfig: defaultCamoufoxConfig(),
@@ -287,6 +290,7 @@ export function CreateProfileForm({
       dnsBlocklist: field("dnsBlocklist"),
       dnsServer: field("dnsServer"),
       startPages: field("startPages"),
+      startupMode: field("startupMode"),
       launchHook: field("launchHook"),
       engine: field("engine"),
       camoufoxConfig: field("camoufoxConfig"),
@@ -353,6 +357,8 @@ export function CreateProfileForm({
       });
   }, []);
   const ephemeral = draft.ephemeral;
+  const startupMode =
+    ephemeral && draft.startupMode === "session" ? "blank" : draft.startupMode;
   const setEphemeral = set.ephemeral;
   const templates = useProfileTemplates();
   const { request: requestTemplateTrash, remove: removeTemplates } =
@@ -528,6 +534,7 @@ export function CreateProfileForm({
     count > allowance.remaining;
   const browserReady = Boolean(creatableVersion) && !downloading;
   const isCreateDisabled =
+    (startupMode === "pages" && !startPages.trim()) ||
     !profileName.trim() ||
     (!creatableVersion && !latestVersion && !downloading) ||
     // Creates that wait for a download follow Camoufox's; Fury's comes first.
@@ -611,6 +618,7 @@ export function CreateProfileForm({
       dns_blocklist: dnsBlocklist || null,
       dns_server: dnsServer.trim() || null,
       start_urls: linesFromText(startPages),
+      startup_mode: startupMode,
       launch_hook: launchHook.trim() || null,
       ephemeral,
       browser: engine,
@@ -655,6 +663,10 @@ export function CreateProfileForm({
     setDnsBlocklist(settings.dns_blocklist ?? "");
     setDnsServer(settings.dns_server ?? "");
     setStartPages((settings.start_urls ?? []).join("\n"));
+    set.startupMode(
+      settings.startup_mode ??
+        (settings.start_urls?.length ? "pages" : "session"),
+    );
     setLaunchHook(settings.launch_hook ?? "");
     setSelectedExtensionGroupId(settings.extension_group_id ?? undefined);
     setEphemeral(settings.ephemeral === true);
@@ -762,6 +774,7 @@ export function CreateProfileForm({
                 dnsBlocklist: dnsBlocklist || undefined,
                 dnsServer: dnsServer.trim() || undefined,
                 startUrls: linesFromText(startPages),
+                startupMode,
                 launchHook: launchHook.trim() || undefined,
                 password: withPassword ? password : undefined,
               },
@@ -1618,19 +1631,28 @@ export function CreateProfileForm({
                   >
                     {t("profileInfo.sections.startPages")}
                   </Label>
-                  <Textarea
-                    id="profile-start-pages"
-                    variant="soft"
-                    value={startPages}
-                    onChange={(event) => setStartPages(event.target.value)}
-                    placeholder={t("startPages.placeholder")}
-                    rows={3}
-                    spellCheck={false}
-                    className="font-mono text-xs"
+                  <StartupButtons
+                    mode={startupMode}
+                    setMode={set.startupMode}
+                    ephemeral={ephemeral}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t("startPages.description")}
-                  </p>
+                  {startupMode === "pages" && (
+                    <>
+                      <Textarea
+                        id="profile-start-pages"
+                        variant="soft"
+                        value={startPages}
+                        onChange={(event) => setStartPages(event.target.value)}
+                        placeholder={t("startPages.placeholder")}
+                        rows={3}
+                        spellCheck={false}
+                        className="font-mono text-xs"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {t("startPages.description")}
+                      </p>
+                    </>
+                  )}
                 </div>
                 <div className="space-y-4 pt-1">
                   {creatableVersion && (

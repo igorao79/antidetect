@@ -249,6 +249,19 @@ Fork-specific rules:
   Camoufox profile (a small dialog picks its proxy first, remembering the last one in
   `owl.quickProfileProxy`; it cannot start without one) and asks on stop whether to keep it (`profile/quick.rs`: temporary and not
   ephemeral, unlike the local API's one-time profiles; `quick-profile-prompt.tsx`).
+- Disk and backups in Settings (`local_backups.rs`, `local-storage-settings.tsx`) measures profile
+  data and clears only listed cache directories on stopped, unprotected profiles. Local copies
+  in `data/local-backups` include the stored profile and metadata, leaving password-protected
+  data sealed. Restoring verifies the digest before publishing a new, independent profile.
+  The automatic option keeps three copies, taken at most daily after a profile stops while
+  Owl is open. Manual copies stay until explicitly removed. `use-profile-maintenance.ts`
+  checks the profile traffic counters for a local monthly warning threshold.
+- `profile/startup.rs` resolves interactive startup for Camoufox and Fury. A profile or
+  template can request the last session, a blank tab or a list of sites. Older profiles
+  with start URLs keep opening those pages. Bulk bookmark actions save a per-profile list
+  for the next launch. Camoufox imports it through Places (`camoufox/bookmarks.js`), Fury
+  writes the managed folder in Default/Bookmarks. Mod+Shift+P/E/X/B open Quick profile,
+  bulk edit, CSV export and bookmarks respectively.
 - Profile tasks (`profile_tasks.rs`, `profile-tasks-section.tsx`, device only, not synced):
   to-dos with an optional due time in a profile's details, a system notification when one
   falls due while the app runs (`use-profile-task-reminders.ts`); purging a profile drops its

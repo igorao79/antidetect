@@ -3312,7 +3312,8 @@
     "agentHookNotFound": "이 루틴에는 웹훅이 없습니다.",
     "agentHookBusy": "이 루틴을 기다리는 웹훅 호출이 너무 많습니다.",
     "agentRoutineDisabled": "루틴이 꺼져 있습니다.",
-    "agentActionCap": "하루 작업 한도에 도달했습니다."
+    "agentActionCap": "하루 작업 한도에 도달했습니다.",
+    "localStorageOperationFailed": "작업 실패 · {{detail}}"
   },
   "rail": {
     "profiles": "프로필",
@@ -3574,7 +3575,11 @@
       "window": "창 표시 앞으로 전환 포커스",
       "zoomIn": "확대 크게 줌 크기",
       "zoomOut": "축소 작게 줌 크기",
-      "zoomReset": "줌 초기화 기본 크기 100"
+      "zoomReset": "줌 초기화 기본 크기 100",
+      "quickProfile": "빠른 프로필",
+      "editSelection": "선택한 프로필 편집",
+      "exportSelection": "csv로 내보내기",
+      "bookmarkSelection": "선택한 프로필의 북마크 편집"
     },
     "listLabel": "명령"
   },
@@ -3601,7 +3606,11 @@
     "goBack": "프로필로 돌아가기",
     "zoomIn": "인터페이스 크게",
     "zoomOut": "인터페이스 작게",
-    "zoomReset": "기본 인터페이스 크기"
+    "zoomReset": "기본 인터페이스 크기",
+    "quickProfile": "빠른 프로필",
+    "editSelection": "선택한 프로필 편집",
+    "exportSelection": "CSV로 내보내기",
+    "bookmarkSelection": "선택한 프로필의 북마크 편집"
   },
   "closeConfirm": {
     "title": "Owl를 닫으시겠습니까?",
@@ -6195,5 +6204,29 @@
       "stoppedLateKept": "{{name}}이(가) 이미 만들어졌고 삭제할 수 없었습니다",
       "downloadFailed": "Wayfern 다운로드가 중지되어 {{name}}이(가) 만들어지지 않았습니다"
     }
+  },
+  "localTools": {
+    "title": "디스크 및 백업",
+    "backups": "로컬 백업",
+    "hint": "복원하면 별도 프로필이 생성되고 원본은 유지됩니다. 복사본에는 브라우저 데이터가 포함되며 디스크 공간을 사용합니다.",
+    "auto": "종료 시 하루 한 번 · 3개 유지",
+    "daily": "자동",
+    "create": "백업 만들기",
+    "limit": "월간 트래픽 알림(MB)",
+    "limitHint": "Owl은 활성화 시점부터 측정하고 매월 초기화합니다. 0을 입력하면 꺼집니다.",
+    "alert": "트래픽 기준 도달",
+    "disk": "프로필 디스크 사용량",
+    "scan": "용량 계산",
+    "cache": "캐시 삭제",
+    "empty": "영구 프로필 없음",
+    "delete": "이 로컬 백업을 영구 삭제할까요?",
+    "restore": "원본을 유지하고 별도 프로필로 복원할까요?",
+    "session": "마지막 세션",
+    "blank": "빈 탭",
+    "pages": "지정 사이트",
+    "replace": "교체",
+    "bookmarkHint": "다음 실행 시 Owl 폴더는 상속 목록 대신 개별 목록을 사용합니다. 보호된 프로필은 건너뜁니다.",
+    "applied": "{{total}}개 중 {{count}}개 변경됨",
+    "select": "프로필 선택"
   }
 }

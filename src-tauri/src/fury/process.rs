@@ -37,7 +37,8 @@ pub struct LaunchRequest<'a> {
   pub ui_locale: &'a str,
   /// The local proxy worker, e.g. `socks5://127.0.0.1:1234`.
   pub proxy_url: &'a str,
-  pub url: Option<&'a str>,
+  pub urls: &'a [String],
+  pub restore: bool,
   pub remote_debugging_port: u16,
   pub headless: bool,
   pub ephemeral: bool,
@@ -115,9 +116,10 @@ fn launch_args(request: &LaunchRequest) -> Vec<String> {
     args.push(format!("--disable-extensions-except={list}"));
     args.push(format!("--load-extension={list}"));
   }
-  if let Some(url) = request.url {
-    args.push(url.to_string());
+  if request.restore {
+    args.push("--restore-last-session".into());
   }
+  args.extend_from_slice(request.urls);
   args
 }
 
@@ -136,7 +138,7 @@ pub async fn launch(request: LaunchRequest<'_>) -> Result<FuryProcess, String> {
 
   let mut args = launch_args(&request);
   // Among the switches, before the start page.
-  let slot = args.len() - usize::from(request.url.is_some());
+  let slot = args.len() - request.urls.len();
   args.insert(slot, carrier.switch("fury-fp"));
   let mut command = std::process::Command::new(request.executable);
   command
@@ -287,7 +289,8 @@ mod tests {
       config,
       ui_locale: "de",
       proxy_url: "socks5://127.0.0.1:4000",
-      url: Some("https://example.com"),
+      urls: &[],
+      restore: false,
       remote_debugging_port: 9333,
       headless: true,
       ephemeral: false,
@@ -296,10 +299,33 @@ mod tests {
   }
 
   #[test]
+  fn session_restore_and_explicit_tabs_are_separate() {
+    let config = serde_json::json!({});
+    let mut launch = request(&config, &[]);
+    launch.restore = true;
+    assert!(launch_args(&launch)
+      .iter()
+      .any(|arg| arg == "--restore-last-session"));
+    let sites = vec![
+      "https://first.example/".to_owned(),
+      "https://second.example/".to_owned(),
+    ];
+    launch.restore = false;
+    launch.urls = &sites;
+    let args = launch_args(&launch);
+    assert!(!args.iter().any(|arg| arg == "--restore-last-session"));
+    assert!(args.ends_with(&sites));
+  }
+
+  #[test]
   fn everything_goes_through_the_proxy_and_the_url_comes_last() {
     let config =
       serde_json::json!({ "screen": { "width": 1920, "height": 1080, "availHeight": 1040 } });
-    let args = launch_args(&request(&config, &[]));
+    let urls = vec!["https://example.com".to_string()];
+    let args = launch_args(&LaunchRequest {
+      urls: &urls,
+      ..request(&config, &[])
+    });
     assert!(args.contains(&"--proxy-server=socks5://127.0.0.1:4000".to_string()));
     assert!(args.contains(&"--proxy-bypass-list=<-loopback>".to_string()));
     assert!(args.contains(&"--disable-quic".to_string()));

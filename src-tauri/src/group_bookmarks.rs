@@ -550,7 +550,10 @@ fn checksum_node(node: &Value, md5: &mut Md5) {
 /// Every profile's bookmarks, then its group's. `None` when the profile is in
 /// no group and no shared list was ever saved, so its file stays untouched; an
 /// emptied shared list still clears the folder it once wrote.
-fn bookmarks_for(profile: &BrowserProfile) -> Option<Vec<GroupBookmark>> {
+pub(crate) fn bookmarks_for(profile: &BrowserProfile) -> Option<Vec<GroupBookmark>> {
+  if let Some(items) = &profile.managed_bookmarks {
+    return Some(items.clone());
+  }
   let shared = saved_shared_bookmarks();
   let group = profile.group_id.as_deref().and_then(|group_id| {
     let manager = crate::group_manager::GROUP_MANAGER.lock().ok()?;
@@ -641,6 +644,10 @@ pub fn sync_profile(profile: &BrowserProfile) -> Result<bool, String> {
   let Some(bookmarks) = bookmarks_for(profile) else {
     return Ok(false);
   };
+  if profile.browser == "camoufox" {
+    crate::camoufox::bookmarks::prepare(profile, &profile_user_data_dir(profile))?;
+    return Ok(true);
+  }
   apply_managed_folder(&profile_user_data_dir(profile), &bookmarks)
 }
 
@@ -822,6 +829,79 @@ impl Md5 {
     }
     hex
   }
+}
+
+#[tauri::command]
+pub async fn bulk_profile_bookmarks(
+  ids: Vec<uuid::Uuid>,
+  bookmarks: Vec<GroupBookmark>,
+  replace: bool,
+) -> Result<usize, String> {
+  let items = validate(bookmarks)?;
+  if items
+    .iter()
+    .any(|item| url::Url::parse(&item.url).map_or(true, |url| url.host_str().is_none()))
+  {
+    return Err(crate::backend_error("URL_SCHEME_NOT_ALLOWED"));
+  }
+  let fail = |e| crate::coded_failure("LOCAL_STORAGE_OPERATION_FAILED", e);
+  crate::profile::manager::run_blocking(move || {
+    let manager = crate::profile::ProfileManager::instance();
+    let mut count = 0;
+    let mut seen = std::collections::HashSet::new();
+    for id in ids {
+      if !seen.insert(id) {
+        continue;
+      }
+      // Group reads take their own lock. Keep them outside METADATA_WRITES.
+      let inherited = if replace {
+        Vec::new()
+      } else {
+        let current = manager
+          .find_profile(&id.to_string())
+          .map_err(|e| crate::coded_failure("LOCAL_STORAGE_OPERATION_FAILED", e))?;
+        bookmarks_for(&current).unwrap_or_default()
+      };
+      let mut applied = false;
+      let p = manager
+        .update_stored(&id, |p| {
+          if p.bulk_locked || p.temporary || p.ephemeral {
+            return false;
+          }
+          let mut list = if replace {
+            Vec::new()
+          } else {
+            p.managed_bookmarks.clone().unwrap_or(inherited)
+          };
+          for item in &items {
+            if let Some(current) = list
+              .iter_mut()
+              .find(|i| i.url == item.url && i.folder == item.folder)
+            {
+              *current = item.clone();
+            } else {
+              list.push(item.clone());
+            }
+          }
+          applied = true;
+          if p.managed_bookmarks.as_ref() == Some(&list) {
+            return false;
+          }
+          p.managed_bookmarks = Some(list);
+          p.updated_at = Some(crate::proxy_manager::now_secs());
+          true
+        })
+        .map_err(|e| crate::coded_failure("LOCAL_STORAGE_OPERATION_FAILED", e))?;
+      if applied {
+        crate::sync::queue_profile_sync_if_eligible(&p);
+        count += 1;
+      }
+    }
+    let _ = crate::events::emit_empty("profiles-changed");
+    Ok(count)
+  })
+  .await
+  .map_err(fail)?
 }
 
 #[cfg(test)]

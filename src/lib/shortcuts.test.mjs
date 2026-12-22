@@ -67,6 +67,26 @@ test("a letter shortcut matches the physical key on a Cyrillic layout", () => {
   assert.equal(matchesShortcut(palette, otherLatin), false);
 });
 
+test("profile actions use Mod+Shift on Latin and Cyrillic layouts", () => {
+  for (const [id, key, letter] of [
+    ["quickProfile", "P", "З"],
+    ["editSelection", "E", "У"],
+    ["exportSelection", "X", "Ч"],
+    ["bookmarkSelection", "B", "И"],
+  ]) {
+    const shortcut = SHORTCUTS.find((s) => s.id === id);
+    const mods = { mod: true, shift: true };
+    assert.ok(matchesShortcut(shortcut, keyEvent(key, mods)));
+    assert.ok(
+      matchesShortcut(shortcut, {
+        ...keyEvent(letter, mods),
+        code: `Key${key}`,
+      }),
+    );
+    assert.ok(!matchesShortcut(shortcut, keyEvent(key, { mod: true })));
+  }
+});
+
 test("no two shortcuts share a chord", () => {
   const seen = new Map();
   for (const s of SHORTCUTS) {

@@ -471,6 +471,8 @@ impl ProfileManager {
           updated_at: None,
           temporary: false,
           clear_on_close: false,
+          startup_mode: None,
+          managed_bookmarks: None,
           bulk_locked: false,
         };
 
@@ -571,6 +573,8 @@ impl ProfileManager {
           start_urls: Vec::new(),
           password_protected: false,
           clear_on_close: false,
+          startup_mode: None,
+          managed_bookmarks: None,
           bulk_locked: false,
           created_at: None,
           updated_at: None,
@@ -693,6 +697,8 @@ impl ProfileManager {
       start_urls: Vec::new(),
       password_protected: false,
       clear_on_close: false,
+      startup_mode: None,
+      managed_bookmarks: None,
       bulk_locked: false,
       created_at: Some(
         std::time::SystemTime::now()
@@ -1700,14 +1706,33 @@ impl ProfileManager {
     profile_id: &str,
     start_urls: Vec<String>,
   ) -> Result<BrowserProfile, Box<dyn std::error::Error>> {
+    self.update_startup(profile_id, start_urls, None)
+  }
+
+  fn update_startup(
+    &self,
+    profile_id: &str,
+    start_urls: Vec<String>,
+    mode: Option<super::startup::Mode>,
+  ) -> Result<BrowserProfile, Box<dyn std::error::Error>> {
     let start_urls = checked_start_urls(start_urls)?;
-    let mut profile = self.find_profile(profile_id)?;
-    if profile.start_urls == start_urls {
+    if mode == Some(super::startup::Mode::Pages) && start_urls.is_empty() {
+      return Err(crate::backend_error("START_URL_INVALID").into());
+    }
+    let mut changed = false;
+    let profile = self.update_stored(&uuid::Uuid::parse_str(profile_id)?, |p| {
+      if p.start_urls == start_urls && p.startup_mode == mode {
+        return false;
+      }
+      p.start_urls = start_urls;
+      p.startup_mode = mode;
+      p.updated_at = Some(crate::proxy_manager::now_secs());
+      changed = true;
+      true
+    })?;
+    if !changed {
       return Ok(profile);
     }
-    profile.start_urls = start_urls;
-    profile.updated_at = Some(crate::proxy_manager::now_secs());
-    self.save_profile(&profile)?;
     crate::sync::queue_profile_sync_if_eligible(&profile);
     report_team_edit(&profile, "profile.update", &["start_urls"]);
     if let Err(e) = events::emit_empty("profiles-changed") {
@@ -1976,6 +2001,8 @@ impl ProfileManager {
       start_urls: source.start_urls,
       password_protected: false,
       clear_on_close: false,
+      startup_mode: source.startup_mode,
+      managed_bookmarks: source.managed_bookmarks,
       bulk_locked: false,
       created_at: Some(
         std::time::SystemTime::now()
@@ -3797,10 +3824,11 @@ pub async fn bulk_update_profiles(
 pub async fn update_profile_start_urls(
   profile_id: String,
   start_urls: Vec<String>,
+  mode: Option<super::startup::Mode>,
 ) -> Result<BrowserProfile, String> {
   edit_off_main_thread(move || {
     ProfileManager::instance()
-      .update_profile_start_urls(&profile_id, start_urls)
+      .update_startup(&profile_id, start_urls, mode)
       .map_err(|e| crate::wrap_backend_error(e, "Failed to update start pages"))
   })
   .await
@@ -3862,10 +3890,16 @@ pub async fn create_browser_profile_new(
   dns_blocklist: Option<String>,
   dns_server: Option<String>,
   launch_hook: Option<String>,
+  startup_mode: Option<super::startup::Mode>,
   start_urls: Option<Vec<String>>,
 ) -> Result<BrowserProfile, String> {
   // Checked before anything is created, so a bad page leaves nothing behind.
   let start_urls = start_urls.map(checked_start_urls).transpose()?;
+  if startup_mode == Some(super::startup::Mode::Pages)
+    && start_urls.as_ref().is_none_or(Vec::is_empty)
+  {
+    return Err(crate::backend_error("START_URL_INVALID"));
+  }
   let fingerprint_os = camoufox_config
     .as_ref()
     .and_then(|c| c.os.as_deref())
@@ -3901,11 +3935,15 @@ pub async fn create_browser_profile_new(
     launch_hook,
   )
   .await?;
-  match start_urls.filter(|urls| !urls.is_empty()) {
-    Some(urls) => ProfileManager::instance()
-      .update_profile_start_urls(&profile.id.to_string(), urls)
-      .map_err(|e| crate::wrap_backend_error(e, "Failed to save start pages")),
-    None => Ok(profile),
+  if startup_mode.is_some() || start_urls.as_ref().is_some_and(|urls| !urls.is_empty()) {
+    update_profile_start_urls(
+      profile.id.to_string(),
+      start_urls.unwrap_or_default(),
+      startup_mode,
+    )
+    .await
+  } else {
+    Ok(profile)
   }
 }
 

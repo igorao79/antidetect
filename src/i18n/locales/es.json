@@ -3334,7 +3334,8 @@
     "agentHookNotFound": "Esta rutina no tiene webhook.",
     "agentHookBusy": "Demasiadas llamadas de webhook esperan a esta rutina.",
     "agentRoutineDisabled": "La rutina está desactivada.",
-    "agentActionCap": "Se alcanzó el límite diario de acciones."
+    "agentActionCap": "Se alcanzó el límite diario de acciones.",
+    "localStorageOperationFailed": "No se pudo completar la operación · {{detail}}"
   },
   "rail": {
     "profiles": "Perfiles",
@@ -3596,7 +3597,11 @@
       "window": "ventana mostrar enfocar frente cambiar",
       "zoomIn": "zoom ampliar más grande tamaño escala",
       "zoomOut": "zoom reducir más pequeño tamaño escala",
-      "zoomReset": "zoom restablecer predeterminado tamaño real 100"
+      "zoomReset": "zoom restablecer predeterminado tamaño real 100",
+      "quickProfile": "perfil rápido",
+      "editSelection": "editar selección",
+      "exportSelection": "exportar perfiles a csv",
+      "bookmarkSelection": "editar marcadores de la selección"
     },
     "listLabel": "Comandos"
   },
@@ -3623,7 +3628,11 @@
     "goBack": "Volver a Perfiles",
     "zoomIn": "Interfaz más grande",
     "zoomOut": "Interfaz más pequeña",
-    "zoomReset": "Tamaño de interfaz predeterminado"
+    "zoomReset": "Tamaño de interfaz predeterminado",
+    "quickProfile": "Perfil rápido",
+    "editSelection": "Editar selección",
+    "exportSelection": "Exportar perfiles a CSV",
+    "bookmarkSelection": "Editar marcadores de la selección"
   },
   "closeConfirm": {
     "title": "¿Cerrar Owl?",
@@ -6255,5 +6264,29 @@
       "stoppedLateKept": "{{name}} ya estaba creado y no se pudo eliminar",
       "downloadFailed": "La descarga de Wayfern se detuvo, así que {{name}} no se creó"
     }
+  },
+  "localTools": {
+    "title": "Espacio y copias",
+    "backups": "Copias locales",
+    "hint": "Al restaurar se crea otro perfil en este equipo y se conserva el original. Las copias incluyen datos del navegador y ocupan espacio.",
+    "auto": "Al cerrar, una vez al día · guardar 3",
+    "daily": "Diaria",
+    "create": "Crear copia",
+    "limit": "Alerta de tráfico mensual (MB)",
+    "limitHint": "Owl mide desde la activación. El contador se reinicia cada mes. Usa 0 para desactivar.",
+    "alert": "Umbral de tráfico alcanzado",
+    "disk": "Espacio de perfiles",
+    "scan": "Calcular espacio",
+    "cache": "Vaciar caché",
+    "empty": "No hay perfiles permanentes",
+    "delete": "¿Eliminar esta copia local definitivamente?",
+    "restore": "¿Restaurar como otro perfil local y conservar el original?",
+    "session": "Última sesión",
+    "blank": "Pestaña vacía",
+    "pages": "Sitios específicos",
+    "replace": "Reemplazar",
+    "bookmarkHint": "Al iniciar, la carpeta Owl recibirá una lista propia en lugar de la heredada. Se omiten perfiles protegidos.",
+    "applied": "{{count}} de {{total}} actualizados",
+    "select": "Selecciona perfiles"
   }
 }

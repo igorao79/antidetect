@@ -118,7 +118,8 @@ async fn start(config: &FuryConfig, profile_path: &str, place: &ExitPlace) -> (u
     ui_locale: &launch.ui_locale,
     // Nothing listens there: about:blank needs no network.
     proxy_url: "socks5://127.0.0.1:9",
-    url: Some("about:blank"),
+    urls: &["about:blank".to_string()],
+    restore: false,
     remote_debugging_port: port,
     headless: true,
     ephemeral: false,

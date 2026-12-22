@@ -199,6 +199,7 @@ impl ProfilePatch {
     }
     if let Some(start_urls) = &self.start_urls {
       profile.start_urls = start_urls.clone();
+      profile.startup_mode = None;
     }
     if let Some(hook) = &self.launch_hook {
       profile.launch_hook = hook.clone();
@@ -207,11 +208,18 @@ impl ProfilePatch {
       profile.clear_on_close = clear && !profile.ephemeral && !profile.password_protected;
     }
 
+    if let Some(restore) = self.restore_session {
+      profile.startup_mode = Some(if restore {
+        super::startup::Mode::Session
+      } else {
+        super::startup::Mode::Blank
+      });
+    }
     let touches_device = self.randomize_fingerprint_on_launch.is_some()
       || self.webrtc_mode.is_some()
       || self.block_images.is_some()
       || self.block_webgl.is_some()
-      || self.restore_session.is_some()
+      || (self.restore_session.is_some() && profile.browser == "wayfern")
       || self.new_device;
     if touches_device {
       let config = profile.wayfern_config.get_or_insert_with(Default::default);

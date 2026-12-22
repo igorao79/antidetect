@@ -364,7 +364,7 @@ impl CamoufoxManager {
     profile_path: &str,
     executable_path: &std::path::Path,
     config: &CamoufoxConfig,
-    url: Option<&str>,
+    urls: &[String],
     remote_debugging_port: Option<u16>,
     headless: bool,
   ) -> Result<CamoufoxLaunchResult, Box<dyn std::error::Error + Send + Sync>> {
@@ -430,7 +430,7 @@ impl CamoufoxManager {
     args.push("--remote-allow-system-access".to_string());
 
     // Add URL if provided
-    if let Some(url) = url {
+    for url in urls {
       args.push("-new-tab".to_string());
       args.push(url.to_string());
     }
@@ -442,9 +442,9 @@ impl CamoufoxManager {
     }
 
     log::info!(
-      "Launching Camoufox: {:?} with args: {:?}",
+      "Launching Camoufox: {:?} pages={}",
       executable_path,
-      args
+      urls.len()
     );
 
     // Spawn the browser process. Camoufox prints NSS/PSM and proxy failures
@@ -532,7 +532,7 @@ impl CamoufoxManager {
       id: instance_id.clone(),
       process_id,
       profile_path: Some(profile_path.to_string()),
-      url: url.map(String::from),
+      url: urls.first().cloned(),
       cdp_port: Some(cdp_port),
     };
 
@@ -540,7 +540,7 @@ impl CamoufoxManager {
       id: instance_id.clone(),
       processId: process_id,
       profilePath: Some(profile_path.to_string()),
-      url: url.map(String::from),
+      url: urls.first().cloned(),
       cdp_port: Some(cdp_port),
     };
 
@@ -867,7 +867,7 @@ impl CamoufoxManager {
     app_handle: AppHandle,
     profile: BrowserProfile,
     config: CamoufoxConfig,
-    url: Option<String>,
+    startup: crate::profile::startup::Startup,
     override_profile_path: Option<std::path::PathBuf>,
     remote_debugging_port: Option<u16>,
     headless: bool,
@@ -903,6 +903,7 @@ impl CamoufoxManager {
     let executable_path = match tokio::task::spawn_blocking(move || {
       crate::camoufox::profile_app::prepare_profile_app(&profile_for_app, &source_for_app, || {
         crate::camoufox::search::ensure_search_engines(&source_for_app);
+        crate::camoufox::bookmarks::install(&source_for_app);
         crate::camoufox::last_window::ensure_quit_with_last_window(&source_for_app);
         crate::camoufox::profile_identity::ensure_profile_identity_hook(&source_for_app);
         #[cfg(target_os = "macos")]
@@ -1008,9 +1009,16 @@ impl CamoufoxManager {
       // no-history prefs written above.
       if restores_session {
         for (key, value) in SESSION_RESTORE_PREFS {
+          let value = match (startup.restore, key) {
+            (false, "browser.startup.page") => "0",
+            (false, "browser.sessionstore.resume_from_crash") => "false",
+            _ => value,
+          };
           prefs.push_str(&format!("user_pref(\"{key}\", {value});\n"));
         }
-        resume_as_recovery(&profile_path);
+        if startup.restore {
+          resume_as_recovery(&profile_path);
+        }
         for (key, value) in PASSWORD_PREFS {
           prefs.push_str(&format!("user_pref(\"{key}\", {value});\n"));
         }
@@ -1091,6 +1099,7 @@ impl CamoufoxManager {
       }
     }
 
+    crate::camoufox::bookmarks::prepare(&profile, &profile_path)?;
     self
       .launch_camoufox(
         &app_handle,
@@ -1098,7 +1107,7 @@ impl CamoufoxManager {
         &profile_path_str,
         &executable_path,
         &config,
-        url.as_deref(),
+        &startup.urls,
         remote_debugging_port,
         headless,
       )

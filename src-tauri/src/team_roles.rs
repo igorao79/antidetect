@@ -45,6 +45,7 @@ const TEAM_DATA_COMMANDS: &[&str] = &[
   "update_profile_dns_blocklist",
   "update_profile_dns_server",
   "update_profile_start_urls",
+  "bulk_profile_bookmarks",
   "update_wayfern_config",
   "update_fury_language",
   "match_profile_fingerprint_to_exit",

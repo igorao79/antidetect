@@ -66,6 +66,7 @@ import { LockHeldBanner } from "@/components/profile-info/lock-held-banner";
 import { SiteStoragePanel } from "@/components/profile-info/site-storage";
 import { ProfileLaunchActivity } from "@/components/profile-launch-activity";
 import { ProfileMetadataCard } from "@/components/profile-metadata-card";
+import { ProfileStartup } from "@/components/profile-startup";
 import { ProfileTasksSection } from "@/components/profile-tasks-section";
 import { ExportProfileSection } from "@/components/profile-transfer";
 import { ProxyFormDialog } from "@/components/proxy-form-dialog";
@@ -1613,23 +1614,10 @@ function ProfileInfoLayout({
 
             {section === "launch" && (
               <div className="flex flex-col gap-8">
-                <LineListEditor
-                  id="start-pages"
-                  profileId={profile.id}
-                  lines={profile.start_urls ?? []}
-                  icon={<LuHouse className="size-4" />}
-                  title={t("profileInfo.sections.startPages")}
-                  description={t("startPages.description")}
-                  placeholder={t("startPages.placeholder")}
-                  isDisabled={isDisabled}
-                  onSave={async (startUrls) =>
-                    (
-                      await invoke<BrowserProfile>(
-                        "update_profile_start_urls",
-                        { profileId: profile.id, startUrls },
-                      )
-                    ).start_urls ?? []
-                  }
+                <ProfileStartup
+                  key={profile.id}
+                  profile={profile}
+                  disabled={isDisabled}
                 />
                 {showExtensions &&
                   (isEphemeral ? (
