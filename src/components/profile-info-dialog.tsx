@@ -42,6 +42,7 @@ import {
   LuX,
 } from "react-icons/lu";
 import { DnsServerField } from "@/components/dns-server-field";
+import { ProfileLastExit } from "@/components/last-exit";
 import { LogViewer } from "@/components/log-viewer";
 import { NetworkRequestsPanel } from "@/components/network-requests-panel";
 import { ProfileExitPreview } from "@/components/profile-exit-preview";
@@ -53,6 +54,7 @@ import {
   SectionHeader,
   useSavedFlash,
 } from "@/components/profile-info/draft-save-bar";
+import { EngineSettingsSection } from "@/components/profile-info/engine-settings-section";
 import {
   lockProfileNow,
   ProfileMoreMenu,
@@ -121,7 +123,7 @@ import { WindowDragArea } from "@/components/window-drag-area";
 import { useInputModality } from "@/hooks/use-input-modality";
 import { useMotionAllowed } from "@/hooks/use-motion-allowed";
 import { confirmLeave, useUnsavedChanges } from "@/hooks/use-unsaved-changes";
-import { useWorkspace } from "@/hooks/use-workspace";
+import { mayUnshare, useWorkspace } from "@/hooks/use-workspace";
 import { translateBackendError } from "@/lib/backend-errors";
 import {
   getProfileIcon,
@@ -175,6 +177,8 @@ interface ProfileInfoDialogProps {
   onClose: () => void;
   presentation?: "modal" | "inspector";
   openMethod?: "pointer" | "keyboard";
+  /** Set to go to the profile's earlier versions; a new object goes again. */
+  versionsRequest?: object | null;
   handoffState?: RemoteHandoffState | null;
   profile: BrowserProfile | null;
   storedProxies: StoredProxy[];
@@ -513,8 +517,11 @@ export function ProfileInfoDialog(props: ProfileInfoDialogProps) {
     profile,
     presentation = "modal",
     openMethod = inputModality,
+    versionsRequest = null,
   } = props;
-  const [section, setSection] = React.useState<ProfileSection>("overview");
+  const [section, setSection] = React.useState<ProfileSection>(
+    versionsRequest ? "data" : "overview",
+  );
   // Every way out of the panel, and every section switch, asks first when a
   // section keeps a draft that is not saved.
   const requestClose = React.useCallback(async () => {
@@ -527,6 +534,12 @@ export function ProfileInfoDialog(props: ProfileInfoDialogProps) {
     },
     [section],
   );
+  const answeredRequest = React.useRef(versionsRequest);
+  React.useEffect(() => {
+    if (answeredRequest.current === versionsRequest) return;
+    answeredRequest.current = versionsRequest;
+    if (versionsRequest) void requestSection("data");
+  }, [versionsRequest, requestSection]);
   const surfaceRef = React.useRef<HTMLDivElement>(null);
   const returnFocusRef = React.useRef<HTMLElement | null>(null);
   const titleId = React.useId();
@@ -750,6 +763,7 @@ function ProfileInfoContents({
   onRequestClose,
   section,
   onSectionChange,
+  versionsRequest = null,
 }: ProfileInfoDialogProps & {
   onRequestClose: () => Promise<void>;
   section: ProfileSection;
@@ -916,7 +930,8 @@ function ProfileInfoContents({
       // Viewing and editing fingerprints both require an active paid plan.
       disabled: isDisabled || !crossOsUnlocked,
       hidden:
-        !(isWayfern || profile.browser === "camoufox") || !onConfigureWayfern,
+        !(isWayfern || ["camoufox", "fury"].includes(profile.browser)) ||
+        !onConfigureWayfern,
     },
     {
       id: "synchronizer",
@@ -1038,6 +1053,7 @@ function ProfileInfoContents({
       visibleActions={visibleActions}
       section={section}
       onSectionChange={onSectionChange}
+      versionsRequest={versionsRequest}
       t={t}
     />
   );
@@ -1046,6 +1062,7 @@ function ProfileInfoContents({
 interface ProfileInfoLayoutProps {
   section: ProfileSection;
   onSectionChange: (section: ProfileSection) => void;
+  versionsRequest: object | null;
   profile: BrowserProfile;
   ProfileIcon: React.ComponentType<{ className?: string }>;
   isRunning: boolean;
@@ -1108,6 +1125,7 @@ function ProfileInfoLayout({
   isLaunching,
   isStopping,
   visibleActions,
+  versionsRequest,
   t,
 }: ProfileInfoLayoutProps) {
   const { i18n } = useTranslation();
@@ -1209,7 +1227,10 @@ function ProfileInfoLayout({
     {
       id: "fingerprint",
       icon: <LuFingerprint className="size-3.5" />,
-      label: t("profileInfo.sections.fingerprint"),
+      label:
+        profile.browser === "fury"
+          ? t("trafficSaver.browserSettings")
+          : t("profileInfo.sections.fingerprint"),
       badge: profile.password_protected
         ? t("profileInfo.badges.locked")
         : undefined,
@@ -1569,12 +1590,19 @@ function ProfileInfoLayout({
               </div>
             )}
 
-            {section === "fingerprint" && (
+            {section === "fingerprint" && isWayfernProfile && (
               <FingerprintSectionInline
                 profile={profile}
                 isDisabled={isDisabled}
                 crossOsUnlocked={crossOsUnlocked}
                 t={t}
+              />
+            )}
+            {section === "fingerprint" && !isWayfernProfile && (
+              <EngineSettingsSection
+                profile={profile}
+                isDisabled={isDisabled || runningHere}
+                crossOsUnlocked={crossOsUnlocked}
               />
             )}
 
@@ -1584,6 +1612,7 @@ function ProfileInfoLayout({
                   profile={profile}
                   storedProxies={storedProxies}
                   vpnConfigs={vpnConfigs}
+                  isRunning={runningHere}
                   isDisabled={isDisabled}
                   t={t}
                 />
@@ -1695,6 +1724,8 @@ function ProfileInfoLayout({
                       profile={profile}
                       serverName={workspace.name}
                       isDisabled={isDisabled}
+                      mayDeleteVersions={mayUnshare(workspace, profile)}
+                      versionsRequest={versionsRequest}
                       onChange={syncAction?.onClick}
                       t={t}
                     />
@@ -1704,6 +1735,7 @@ function ProfileInfoLayout({
                       syncMode={syncMode}
                       syncStatus={syncStatus}
                       isDisabled={isDisabled}
+                      versionsRequest={versionsRequest}
                       t={t}
                     />
                   ))}
@@ -1984,12 +2016,16 @@ function WorkspaceSectionInline({
   profile,
   serverName,
   isDisabled,
+  mayDeleteVersions,
+  versionsRequest,
   onChange,
   t,
 }: {
   profile: BrowserProfile;
   serverName: string;
   isDisabled: boolean;
+  mayDeleteVersions: boolean;
+  versionsRequest: object | null;
   onChange?: () => void;
   t: TFunction;
 }) {
@@ -2027,6 +2063,14 @@ function WorkspaceSectionInline({
           )}
         </Button>
       </div>
+      {shared && (
+        <RestorePoints
+          profile={profile}
+          isDisabled={isDisabled}
+          mayDelete={mayDeleteVersions}
+          request={versionsRequest}
+        />
+      )}
     </div>
   );
 }
@@ -2036,12 +2080,14 @@ function SyncSectionInline({
   syncMode,
   syncStatus,
   isDisabled,
+  versionsRequest,
   t,
 }: {
   profile: BrowserProfile;
   syncMode: string;
   syncStatus: { status: string; error?: string } | undefined;
   isDisabled: boolean;
+  versionsRequest: object | null;
   t: TFunction;
 }) {
   const [isSaving, setIsSaving] = React.useState(false);
@@ -2116,7 +2162,11 @@ function SyncSectionInline({
         </div>
       )}
       {syncMode !== "Disabled" && (
-        <RestorePoints profileId={profile.id} isDisabled={isDisabled} />
+        <RestorePoints
+          profile={profile}
+          isDisabled={isDisabled}
+          request={versionsRequest}
+        />
       )}
       {error && <p className="text-xs text-destructive-text">{error}</p>}
     </div>
@@ -2127,12 +2177,14 @@ function NetworkSectionInline({
   profile,
   storedProxies,
   vpnConfigs,
+  isRunning,
   isDisabled,
   t,
 }: {
   profile: BrowserProfile;
   storedProxies: StoredProxy[];
   vpnConfigs: VpnConfig[];
+  isRunning: boolean;
   isDisabled: boolean;
   t: TFunction;
 }) {
@@ -2337,6 +2389,7 @@ function NetworkSectionInline({
         )}
       </div>
       {assignedProxy && <ProfileExitPreview proxy={assignedProxy} />}
+      <ProfileLastExit profile={profile} running={isRunning} />
 
       <div className="flex items-center gap-2">
         <span className="w-12 shrink-0 text-xs font-medium text-muted-foreground">

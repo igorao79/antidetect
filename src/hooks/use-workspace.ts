@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
+import type { BrowserProfile } from "@/types";
 
 /** Mirror of `workspace::WorkspaceMember`. */
 export interface WorkspaceMember {
@@ -24,6 +25,20 @@ export interface WorkspaceInvite {
   link?: string | null;
   createdAt?: string | null;
   expiresAt: string;
+}
+
+/** Whether this member may take a shared profile, or a version of it, off the
+ * server. Mirror of `workspace::may_unshare`. */
+export function mayUnshare(
+  workspace: WorkspaceInfo | null,
+  profile: BrowserProfile,
+): boolean {
+  return (
+    !workspace ||
+    workspace.member.role === "owner" ||
+    !profile.shared_by ||
+    profile.shared_by.id === workspace.member.id
+  );
 }
 
 /** The joined Owl server, kept current through `workspace-changed`. */

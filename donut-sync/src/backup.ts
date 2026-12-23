@@ -39,7 +39,11 @@ function tar(
     });
     child.on("error", reject);
     if (input && child.stdin) {
-      child.stdin.on("error", reject);
+      // tar stops reading at the archive's end marker and may leave the padding
+      // after it unread; its exit code says whether it got what it needed.
+      child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EPIPE") reject(error);
+      });
       input.pipe(child.stdin);
     }
     if (output) child.stdout?.pipe(output, { end: false });

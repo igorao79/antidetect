@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import {
   type ExecutionContext,
+  ForbiddenException,
   Logger,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -227,5 +228,59 @@ describe("AuthGuard", () => {
     await expect(guard.canActivate(refused.context)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  describe("with an API key", () => {
+    const ask = (scope: "full" | "read", method: string, path: string) => {
+      const config = { get: () => undefined } as unknown as ConfigService;
+      const workspace = {
+        store: {
+          memberByToken: () => null,
+          apiKeyByToken: () => ({ id: "k1", name: "CRM", scope }),
+        },
+      } as unknown as WorkspaceService;
+      const { context, request } = contextFor("owlk_key");
+      Object.assign(request, { method, path });
+      return new AuthGuard(config, workspace)
+        .canActivate(context)
+        .then(() => request.user);
+    };
+
+    it.each([
+      "/v1/me",
+      "/v1/members",
+      "/v1/profiles",
+      "/v1/profile-locks",
+      "/V1/Members/",
+    ])("lets a read-only one see %s, with a member's role", async (path) => {
+      await expect(ask("read", "GET", path)).resolves.toMatchObject({
+        sub: "api:k1",
+        role: "member",
+        apiKey: "k1",
+      });
+    });
+
+    it.each([
+      ["DELETE", "/v1/me"],
+      ["DELETE", "/v1/members/m1"],
+      ["GET", "/v1/invites"],
+      ["POST", "/v1/invites"],
+      ["GET", "/v1/activity"],
+      ["GET", "/v1/api-keys"],
+      ["GET", "/v1/members/m1"],
+      ["GET", "//v1/members"],
+      ["POST", "/v1/profile-locks/p1"],
+      ["GET", "/v1/something-new"],
+    ])("refuses a read-only one %s %s", async (method, path) => {
+      await expect(ask("read", method, path)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it("gives a full one the owner's role", async () => {
+      await expect(ask("full", "GET", "/v1/invites")).resolves.toMatchObject({
+        role: "owner",
+      });
+    });
   });
 });

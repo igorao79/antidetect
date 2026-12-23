@@ -139,6 +139,10 @@ class ApiProfile(_ApiProfileRequired, total=False):
     extension_group_id: str
     host_os: str
     fingerprint_os: str
+    #: ``None`` for a browser without this switch: only Camoufox and Fury have it.
+    save_traffic: Optional[bool]
+    #: Whether the browser loads no pictures.
+    block_images: Optional[bool]
 
 
 class ApiProfilesResponse(TypedDict):
@@ -193,6 +197,7 @@ class ProfilePatch(TypedDict, total=False):
     clear_on_close: bool
     randomize_fingerprint_on_launch: bool
     webrtc_mode: Optional[str]
+    save_traffic: bool
     block_images: bool
     block_webgl: bool
     restore_session: bool

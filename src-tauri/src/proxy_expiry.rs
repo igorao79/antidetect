@@ -69,7 +69,7 @@ pub fn start_sweeper(app_handle: tauri::AppHandle) {
 async fn sweep(app_handle: &tauri::AppHandle) {
   let now = now_secs();
   for proxy_id in expired_ids(&PROXY_MANAGER.get_stored_proxies(), now) {
-    remove(app_handle, &proxy_id, now).await;
+    crate::workspace_activity::by_itself("expired", remove(app_handle, &proxy_id, now)).await;
   }
 }
 
@@ -124,8 +124,10 @@ async fn up_to_date(app_handle: &tauri::AppHandle, proxy_id: &str) -> bool {
 /// profile left pointing at a removed proxy could not launch at all
 /// (`PROFILE_PROXY_MISSING`), instead of letting the person pick another.
 async fn remove(app_handle: &tauri::AppHandle, proxy_id: &str, now: u64) {
-  let synced = stored(proxy_id).is_some_and(|proxy| proxy.sync_enabled);
-  if synced && !up_to_date(app_handle, proxy_id).await {
+  // One of another Owl server may be on the server in use as well.
+  let may_be_there = stored(proxy_id).is_some_and(|proxy| proxy.sync_enabled)
+    || crate::sync::companions::is_withheld("proxies", proxy_id);
+  if may_be_there && !up_to_date(app_handle, proxy_id).await {
     return;
   }
   // The person, or a colleague, may have moved the date since the store was

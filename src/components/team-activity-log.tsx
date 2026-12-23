@@ -17,15 +17,18 @@ import {
   ACTIVITY_TARGET_TYPES,
   type ActivityFilter,
   type ActivityPeriod,
+  type ActivityPerson,
+  type ActivitySource,
   actionKey,
   actorKind,
   exportTeamActivityCsv,
   fieldKeys,
   listTeamActivity,
   listTeamMembers,
+  mergePeople,
+  peopleIn,
   sinceFor,
   type TeamActivityItem,
-  type TeamMember,
   targetLabel,
 } from "@/lib/team-activity";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
@@ -64,8 +67,92 @@ async function loadLocalNames(): Promise<Map<string, string>> {
   return names;
 }
 
-export function TeamActivityLog() {
+/** The log of a team on Donut's cloud. */
+function useCloudActivity(): ActivitySource {
+  const { t } = useTranslation();
+  return React.useMemo(() => {
+    const roleLabel = (role: string) =>
+      role === "owner"
+        ? t("sync.team.roleOwner")
+        : role === "admin"
+          ? t("sync.team.roleAdmin")
+          : role === "launcher"
+            ? t("sync.team.roleLauncher")
+            : t("sync.team.roleMember");
+
+    /** "Member → Launcher" for a role change, or the groups an access change gave. */
+    const memberChange = (item: TeamActivityItem) => {
+      const { from, to, groups } = item.detail ?? {};
+      if (
+        item.action === "member.role_change" &&
+        typeof from === "string" &&
+        typeof to === "string"
+      ) {
+        return `${roleLabel(from)} → ${roleLabel(to)}`;
+      }
+      if (item.action === "member.access_change") {
+        if (groups === "all") return t("teamAccess.allGroups");
+        if (typeof groups === "number") {
+          return t("teamAccess.someGroups", { count: groups });
+        }
+      }
+      return null;
+    };
+
+    return {
+      title: t("teamActivity.title"),
+      description: t("teamActivity.description"),
+      targetTypes: ACTIVITY_TARGET_TYPES.map((value) => ({
+        value,
+        label: t(`teamActivity.types.${value}`),
+      })),
+      fileName: "team-activity",
+      list: listTeamActivity,
+      people: async () =>
+        (await listTeamMembers()).map(({ userId, email }) => ({
+          id: userId,
+          name: email ?? userId,
+        })),
+      exportCsv: exportTeamActivityCsv,
+      line: (item, localNames) => {
+        const target =
+          targetLabel(item.target, localNames) ?? t("teamActivity.noTarget");
+        const key = actionKey(item.action);
+        const fields = fieldKeys(item.detail);
+        const kind = actorKind(item.actor.kind);
+        return {
+          who:
+            item.actor.email ??
+            (item.actor.kind === "system"
+              ? t("teamActivity.system")
+              : t("teamActivity.formerMember")),
+          text: key
+            ? t(`teamActivity.actions.${key}`, { target })
+            : t("teamActivity.actions.other", { action: item.action, target }),
+          notes: [
+            memberChange(item),
+            fields.length > 0
+              ? t("teamActivity.changedFields", {
+                  fields: fields
+                    .map((field) => t(`teamActivity.fields.${field}`))
+                    .join(", "),
+                })
+              : null,
+            kind && kind !== "system" ? t(`teamActivity.via.${kind}`) : null,
+          ].filter((note) => note !== null),
+        };
+      },
+    };
+  }, [t]);
+}
+
+/** Who did what in the team. Reads Donut's cloud unless given another source. */
+export function TeamActivityLog({ source }: { source?: ActivitySource }) {
   const { t, i18n } = useTranslation();
+  const cloud = useCloudActivity();
+  const { title, description, targetTypes, fileName, line, ...log } =
+    source ?? cloud;
+  const { list, people: listPeople } = log;
   const [items, setItems] = React.useState<TeamActivityItem[]>([]);
   const [nextCursor, setNextCursor] = React.useState<string | null>(null);
   const [localNames, setLocalNames] = React.useState<Map<string, string>>(
@@ -75,7 +162,7 @@ export function TeamActivityLog() {
   const [isLoadingMore, setIsLoadingMore] = React.useState(false);
   const [isExporting, setIsExporting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [members, setMembers] = React.useState<TeamMember[]>([]);
+  const [people, setPeople] = React.useState<ActivityPerson[]>([]);
   const [actor, setActor] = React.useState(ANY);
   const [targetType, setTargetType] = React.useState(ANY);
   const [period, setPeriod] = React.useState<ActivityPeriod>("all");
@@ -90,20 +177,22 @@ export function TeamActivityLog() {
   );
 
   React.useEffect(() => {
-    void listTeamMembers()
-      .then(setMembers)
-      .catch(() => setMembers([]));
-  }, []);
+    void listPeople()
+      .then((listed) => setPeople((seen) => mergePeople(listed, seen)))
+      // Whoever is in the log can still be picked.
+      .catch(() => undefined);
+  }, [listPeople]);
 
   const load = React.useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
       const [page, names] = await Promise.all([
-        listTeamActivity(null, filter),
+        list(null, filter),
         loadLocalNames(),
       ]);
       setItems(page.items);
+      setPeople((known) => mergePeople(known, peopleIn(page.items)));
       setNextCursor(page.nextCursor);
       setLocalNames(names);
     } catch (err) {
@@ -111,7 +200,7 @@ export function TeamActivityLog() {
     } finally {
       setIsLoading(false);
     }
-  }, [t, filter]);
+  }, [t, filter, list]);
 
   React.useEffect(() => {
     void load();
@@ -119,13 +208,13 @@ export function TeamActivityLog() {
 
   const exportCsv = async () => {
     const path = await save({
-      defaultPath: `team-activity-${new Date().toISOString().slice(0, 10)}.csv`,
+      defaultPath: `${fileName}-${new Date().toISOString().slice(0, 10)}.csv`,
       filters: [{ name: "CSV", extensions: ["csv"] }],
     });
     if (!path) return;
     setIsExporting(true);
     try {
-      const rows = await exportTeamActivityCsv(path, filter);
+      const rows = await log.exportCsv(path, filter, localNames);
       showSuccessToast(t("teamActivity.exported", { count: rows }));
     } catch (err) {
       showErrorToast(translateBackendError(t, err));
@@ -138,8 +227,9 @@ export function TeamActivityLog() {
     if (!nextCursor) return;
     setIsLoadingMore(true);
     try {
-      const page = await listTeamActivity(nextCursor, filter);
+      const page = await list(nextCursor, filter);
       setItems((current) => [...current, ...page.items]);
+      setPeople((known) => mergePeople(known, peopleIn(page.items)));
       setNextCursor(page.nextCursor);
     } catch (err) {
       setError(translateBackendError(t, err));
@@ -158,51 +248,12 @@ export function TeamActivityLog() {
         });
   };
 
-  const roleLabel = (role: string) =>
-    role === "owner"
-      ? t("sync.team.roleOwner")
-      : role === "admin"
-        ? t("sync.team.roleAdmin")
-        : role === "launcher"
-          ? t("sync.team.roleLauncher")
-          : t("sync.team.roleMember");
-
-  /** "Member → Launcher" for a role change, or the groups an access change gave. */
-  const memberChange = (item: TeamActivityItem) => {
-    const { from, to, groups } = item.detail ?? {};
-    if (
-      item.action === "member.role_change" &&
-      typeof from === "string" &&
-      typeof to === "string"
-    ) {
-      return `${roleLabel(from)} → ${roleLabel(to)}`;
-    }
-    if (item.action === "member.access_change") {
-      if (groups === "all") return t("teamAccess.allGroups");
-      if (typeof groups === "number") {
-        return t("teamAccess.someGroups", { count: groups });
-      }
-    }
-    return null;
-  };
-
-  const describe = (item: TeamActivityItem) => {
-    const target =
-      targetLabel(item.target, localNames) ?? t("teamActivity.noTarget");
-    const key = actionKey(item.action);
-    return key
-      ? t(`teamActivity.actions.${key}`, { target })
-      : t("teamActivity.actions.other", { action: item.action, target });
-  };
-
   return (
     <div className="flex flex-col gap-3" data-testid="team-activity">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-medium">{t("teamActivity.title")}</h3>
-          <p className="text-xs text-muted-foreground">
-            {t("teamActivity.description")}
-          </p>
+          <h3 className="text-sm font-medium">{title}</h3>
+          <p className="text-xs text-muted-foreground">{description}</p>
         </div>
         <div className="flex shrink-0 gap-2">
           <Button
@@ -238,9 +289,9 @@ export function TeamActivityLog() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ANY}>{t("teamActivity.anyMember")}</SelectItem>
-            {members.map((member) => (
-              <SelectItem key={member.userId} value={member.userId}>
-                {member.email ?? member.userId}
+            {people.map((person) => (
+              <SelectItem key={person.id} value={person.id}>
+                {person.name}
               </SelectItem>
             ))}
           </SelectContent>
@@ -257,9 +308,9 @@ export function TeamActivityLog() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ANY}>{t("teamActivity.anyType")}</SelectItem>
-            {ACTIVITY_TARGET_TYPES.map((type) => (
-              <SelectItem key={type} value={type}>
-                {t(`teamActivity.types.${type}`)}
+            {targetTypes.map((type) => (
+              <SelectItem key={type.value} value={type.value}>
+                {type.label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -304,18 +355,7 @@ export function TeamActivityLog() {
       ) : (
         <ol className="flex flex-col gap-0.5">
           {items.map((item) => {
-            const fields = fieldKeys(item.detail);
-            const kind = actorKind(item.actor.kind);
-            const notes = [
-              memberChange(item),
-              fields.length > 0 &&
-                t("teamActivity.changedFields", {
-                  fields: fields
-                    .map((field) => t(`teamActivity.fields.${field}`))
-                    .join(", "),
-                }),
-              kind && kind !== "system" && t(`teamActivity.via.${kind}`),
-            ].filter(Boolean);
+            const { who, text, notes } = line(item, localNames);
             return (
               <li
                 key={item.id}
@@ -323,14 +363,8 @@ export function TeamActivityLog() {
                 data-action={item.action}
               >
                 <div className="flex items-baseline justify-between gap-3 text-sm">
-                  <span className="min-w-0 truncate">
-                    <span className="font-medium">
-                      {item.actor.email ??
-                        (item.actor.kind === "system"
-                          ? t("teamActivity.system")
-                          : t("teamActivity.formerMember"))}
-                    </span>{" "}
-                    {describe(item)}
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    <span className="font-medium">{who}</span> {text}
                   </span>
                   <time
                     className="shrink-0 text-xs tabular-nums text-muted-foreground"

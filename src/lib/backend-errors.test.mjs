@@ -51,6 +51,27 @@ const CREDENTIAL_CODES = [
 
 const REMOTE_CODES = [...BRIDGE_CODES, ...CREDENTIAL_CODES];
 
+/** The codes `profile_table` adds, with the params it sends. */
+const TABLE_ERRORS = [
+  { code: "TABLE_FILE_NOT_ALLOWED" },
+  { code: "TABLE_TOO_LARGE", params: { max: "16" } },
+  { code: "TABLE_TOO_MANY_ROWS", params: { max: "1000" } },
+  { code: "TABLE_UNREADABLE" },
+  { code: "TABLE_EMPTY" },
+  { code: "NAME_TOO_LONG", params: { max: "200" } },
+  { code: "NOTE_TOO_LONG", params: { max: "10000" } },
+  { code: "TAG_TOO_LONG", params: { max: "100" } },
+  { code: "TAGS_TOO_MANY", params: { max: "100" } },
+  { code: "LANGUAGE_INVALID", params: { language: "xx-yy" } },
+  { code: "PROXY_UNREADABLE" },
+  { code: "PROXY_AMBIGUOUS" },
+  { code: "PROXY_NAME_NOT_UNIQUE" },
+  { code: "ROTATION_URL_INVALID" },
+  { code: "TOTP_INVALID" },
+  { code: "COOKIES_UNREADABLE" },
+  { code: "COOKIES_NOT_KEPT" },
+];
+
 function localeFiles() {
   return readdirSync(LOCALES)
     .filter((name) => name.endsWith(".json"))
@@ -125,6 +146,21 @@ test("each remote MCP code says something DIFFERENT, in every locale", () => {
       REMOTE_CODES.length,
       `${locale} reuses one sentence for two different remote MCP failures: ${JSON.stringify(rendered)}`,
     );
+  }
+});
+
+test("every profile table error says its own sentence with its numbers in every locale", () => {
+  for (const [locale, bundle] of localeFiles()) {
+    const t = translatorFor(bundle, locale);
+    const rendered = TABLE_ERRORS.map((error) => {
+      const text = translateBackendError(t, JSON.stringify(error));
+      assert.ok(!text.includes("{"), `${locale}/${error.code}: ${text}`);
+      for (const value of Object.values(error.params ?? {})) {
+        assert.ok(text.includes(value), `${locale}/${error.code}: ${text}`);
+      }
+      return text;
+    });
+    assert.equal(new Set(rendered).size, TABLE_ERRORS.length, locale);
   }
 });
 

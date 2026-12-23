@@ -110,6 +110,23 @@ export type BackendErrorCode =
   | "TEMPLATE_LIMIT_REACHED"
   | "BULK_CREATE_COUNT_INVALID"
   | "BULK_CREATE_BUSY"
+  | "TABLE_FILE_NOT_ALLOWED"
+  | "TABLE_TOO_LARGE"
+  | "TABLE_TOO_MANY_ROWS"
+  | "TABLE_UNREADABLE"
+  | "TABLE_EMPTY"
+  | "NAME_TOO_LONG"
+  | "NOTE_TOO_LONG"
+  | "TAG_TOO_LONG"
+  | "TAGS_TOO_MANY"
+  | "LANGUAGE_INVALID"
+  | "PROXY_UNREADABLE"
+  | "PROXY_AMBIGUOUS"
+  | "PROXY_NAME_NOT_UNIQUE"
+  | "ROTATION_URL_INVALID"
+  | "TOTP_INVALID"
+  | "COOKIES_UNREADABLE"
+  | "COOKIES_NOT_KEPT"
   | "COOKIE_DB_LOCKED"
   | "DROPPED_FILE_NOT_ALLOWED"
   | "DROPPED_FILE_TOO_LARGE"
@@ -121,6 +138,13 @@ export type BackendErrorCode =
   | "COOKIE_IMPORT_PROFILE_PROTECTED"
   | "COOKIE_IMPORT_REMOTE_SESSION"
   | "COOKIE_IMPORT_NO_COOKIES"
+  | "COOKIE_FILES_TOO_MANY"
+  | "COOKIE_FILES_FILE_TOO_LARGE"
+  | "COOKIE_FILES_TOO_LARGE"
+  | "COOKIE_FILES_BUSY"
+  | "COOKIE_FILES_CANCELLED"
+  | "COOKIE_FILES_ENGINE_UNSUPPORTED"
+  | "COOKIE_FILES_PROFILE_KEEPS_NOTHING"
   | "SELF_HOSTED_REQUIRES_LOGOUT"
   | "SELF_HOSTED_TEAM_SEAT"
   | "ACCOUNT_SYNC_SIGN_IN_REQUIRED"
@@ -227,6 +251,15 @@ export type BackendErrorCode =
   | "RESTORE_POINTS_UNSUPPORTED"
   | "RESTORE_POINT_FAILED"
   | "RESTORE_POINTS_NEED_SYNC"
+  | "RESTORE_POINT_OTHER_KEY"
+  | "RESTORE_POINT_UNFINISHED"
+  | "RESTORE_POINT_COPY_NOT_KEPT"
+  | "RESTORE_POINT_NOT_YOURS"
+  | "RESTORE_UNFINISHED"
+  | "PROFILE_RESTORED"
+  | "PROFILE_BEING_RESTORED"
+  | "SNAPSHOT_TAKES_PASSWORD_OFF"
+  | "SNAPSHOT_DAMAGED"
   | "LOCAL_STORAGE_EPHEMERAL"
   | "LOCAL_STORAGE_PROFILE_PROTECTED"
   | "LOCAL_STORAGE_UNREADABLE"
@@ -552,6 +585,7 @@ export type BackendErrorCode =
   | "WORKSPACE_SAVED_NOT_FOUND"
   | "WORKSPACE_SAVED_IS_ACTIVE"
   | "WORKSPACE_API_KEY_NOT_STORED"
+  | "WORKSPACE_SERVER_OUTDATED"
   | "LOCATION_DATABASE_UNAVAILABLE"
   | "EXIT_LOCATION_UNKNOWN"
   | "PROFILE_SETTINGS_NOT_WRITTEN"
@@ -735,6 +769,7 @@ export function translateBackendError(t: TFunction, err: unknown): string {
     case "PROFILE_STATUS_LIMIT_REACHED":
       return t("backendErrors.profileStatusLimitReached");
     case "PROXY_ROTATION_URL_INVALID":
+    case "ROTATION_URL_INVALID":
       return t("backendErrors.proxyRotationUrlInvalid");
     case "PROXY_ROTATION_URL_MISSING":
       return t("backendErrors.proxyRotationUrlMissing");
@@ -757,6 +792,7 @@ export function translateBackendError(t: TFunction, err: unknown): string {
     case "START_URLS_TOO_MANY":
       return t("backendErrors.startUrlsTooMany");
     case "TOTP_KEY_INVALID":
+    case "TOTP_INVALID":
       return t("backendErrors.totpKeyInvalid");
     case "TOTP_LABEL_TOO_LONG":
       return t("backendErrors.totpLabelTooLong");
@@ -784,6 +820,50 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       });
     case "BULK_CREATE_BUSY":
       return t("backendErrors.bulkCreateBusy");
+    case "TABLE_FILE_NOT_ALLOWED":
+      return t("backendErrors.tableFileNotAllowed");
+    case "TABLE_TOO_LARGE":
+      return t("backendErrors.tableTooLarge", {
+        max: parsed.params?.max ?? "16",
+      });
+    case "TABLE_TOO_MANY_ROWS":
+      return t("backendErrors.tableTooManyRows", {
+        max: parsed.params?.max ?? "1000",
+      });
+    case "TABLE_UNREADABLE":
+      return t("backendErrors.tableUnreadable");
+    case "TABLE_EMPTY":
+      return t("backendErrors.tableEmpty");
+    case "NAME_TOO_LONG":
+      return t("backendErrors.nameTooLong", {
+        max: parsed.params?.max ?? "200",
+      });
+    case "NOTE_TOO_LONG":
+      return t("backendErrors.noteTooLong", {
+        max: parsed.params?.max ?? "10000",
+      });
+    case "TAG_TOO_LONG":
+      return t("backendErrors.tagTooLong", {
+        max: parsed.params?.max ?? "100",
+      });
+    case "TAGS_TOO_MANY":
+      return t("backendErrors.tagsTooMany", {
+        max: parsed.params?.max ?? "100",
+      });
+    case "LANGUAGE_INVALID":
+      return t("backendErrors.languageInvalid", {
+        language: parsed.params?.language ?? "",
+      });
+    case "PROXY_UNREADABLE":
+      return t("backendErrors.proxyUnreadable");
+    case "PROXY_AMBIGUOUS":
+      return t("backendErrors.proxyAmbiguous");
+    case "PROXY_NAME_NOT_UNIQUE":
+      return t("backendErrors.proxyNameNotUnique");
+    case "COOKIES_UNREADABLE":
+      return t("backendErrors.cookiesUnreadable");
+    case "COOKIES_NOT_KEPT":
+      return t("backendErrors.cookiesNotKept");
     case "COOKIE_DB_LOCKED":
       return t("backendErrors.cookieDbLocked");
     case "DROPPED_FILE_NOT_ALLOWED":
@@ -808,6 +888,26 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.cookieImportRemoteSession");
     case "COOKIE_IMPORT_NO_COOKIES":
       return t("backendErrors.cookieImportNoCookies");
+    case "COOKIE_FILES_TOO_MANY":
+      return t("backendErrors.cookieFilesTooMany", {
+        max: parsed.params?.max ?? "",
+      });
+    case "COOKIE_FILES_FILE_TOO_LARGE":
+      return t("backendErrors.cookieFilesFileTooLarge", {
+        max: parsed.params?.max ?? "",
+      });
+    case "COOKIE_FILES_TOO_LARGE":
+      return t("backendErrors.cookieFilesTooLarge", {
+        max: parsed.params?.max ?? "",
+      });
+    case "COOKIE_FILES_BUSY":
+      return t("backendErrors.cookieFilesBusy");
+    case "COOKIE_FILES_CANCELLED":
+      return t("backendErrors.cookieFilesCancelled");
+    case "COOKIE_FILES_ENGINE_UNSUPPORTED":
+      return t("backendErrors.cookieFilesEngineUnsupported");
+    case "COOKIE_FILES_PROFILE_KEEPS_NOTHING":
+      return t("backendErrors.cookieFilesProfileKeepsNothing");
     case "SELF_HOSTED_REQUIRES_LOGOUT":
       return t("backendErrors.selfHostedRequiresLogout");
     case "SELF_HOSTED_TEAM_SEAT":
@@ -1106,6 +1206,30 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       });
     case "RESTORE_POINTS_NEED_SYNC":
       return t("backendErrors.restorePointsNeedSync");
+    case "RESTORE_POINT_OTHER_KEY":
+      return t("backendErrors.restorePointOtherKey");
+    case "RESTORE_POINT_UNFINISHED":
+      return t("backendErrors.restorePointUnfinished", {
+        place: t("localTools.title"),
+      });
+    case "RESTORE_POINT_COPY_NOT_KEPT":
+      return t("backendErrors.restorePointCopyNotKept", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "RESTORE_POINT_NOT_YOURS":
+      return t("backendErrors.restorePointNotYours", {
+        name: parsed.params?.name ?? "",
+      });
+    case "RESTORE_UNFINISHED":
+      return t("backendErrors.restoreUnfinished");
+    case "PROFILE_RESTORED":
+      return t("backendErrors.profileRestored");
+    case "PROFILE_BEING_RESTORED":
+      return t("backendErrors.profileBeingRestored");
+    case "SNAPSHOT_TAKES_PASSWORD_OFF":
+      return t("backendErrors.snapshotTakesPasswordOff");
+    case "SNAPSHOT_DAMAGED":
+      return t("backendErrors.snapshotDamaged");
     case "MCP_TOOLSET_UNKNOWN":
       return t("backendErrors.mcpToolsetUnknown");
     case "MCP_AGENT_UNKNOWN":
@@ -1806,6 +1930,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.workspaceSavedIsActive");
     case "WORKSPACE_API_KEY_NOT_STORED":
       return t("backendErrors.workspaceApiKeyNotStored");
+    case "WORKSPACE_SERVER_OUTDATED":
+      return t("backendErrors.workspaceServerOutdated");
     case "WORKSPACE_DEPLOY_PORTS_BUSY":
       return t("backendErrors.workspaceDeployPortsBusy", {
         process: parsed.params?.process ?? "",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,6 +104,7 @@ describe("WorkspaceStore", () => {
     expect(store.apiKeyByToken(created.key)).toMatchObject({
       id: created.id,
       name: "CRM sync",
+      scope: "full",
     });
     expect(store.listApiKeys()).toEqual([
       expect.objectContaining({
@@ -128,6 +130,27 @@ describe("WorkspaceStore", () => {
     expect(store.listApiKeys()).toEqual([]);
   });
 
+  it("remembers which keys only read", () => {
+    const created = store.createApiKey("Report", "m1", "read");
+    expect(created.scope).toBe("read");
+    expect(store.apiKeyByToken(created.key)?.scope).toBe("read");
+    expect(store.listApiKeys().map((key) => key.scope)).toEqual(["read"]);
+  });
+
+  it("says whether a profile is on the server for the first time", () => {
+    expect(store.recordProfileOwner("p1", "m1")).toBe(true);
+    expect(store.recordProfileOwner("p1", "m2")).toBe(false);
+    store.forgetProfileOwner("p1");
+    expect(store.recordProfileOwner("p1", "m2")).toBe(true);
+  });
+
+  it("still names a member who was removed", () => {
+    const joined = store.join(store.createInvite("member", null).code, "Olga");
+    store.removeMember(joined?.member.id ?? "");
+    expect(store.memberName(joined?.member.id ?? "")).toBe("Olga");
+    expect(store.memberName("nobody")).toBeNull();
+  });
+
   describe("opening the database", () => {
     const { DatabaseSync } = require("node:sqlite");
     const versionOf = (path: string) => {
@@ -136,17 +159,73 @@ describe("WorkspaceStore", () => {
       db.close();
       return user_version;
     };
+    /** Makes the closed database one of version `version`, 0 or 1. */
+    const takeBackTo = (version: number) => {
+      const db = new DatabaseSync(join(dir, "owl.db"));
+      db.exec(
+        `DROP TABLE activity; ALTER TABLE api_keys DROP COLUMN scope; PRAGMA user_version = ${version}`,
+      );
+      db.close();
+    };
 
     it("adopts one from before versions, with its members", () => {
       const path = join(dir, "owl.db");
       store.join(store.createInvite("owner", null).code, "Ivan");
       store.close();
-      const db = new DatabaseSync(path);
-      db.exec("PRAGMA user_version = 0");
-      db.close();
+      takeBackTo(0);
       store = new WorkspaceStore(dir);
       expect(store.listMembers()).toHaveLength(1);
-      expect(versionOf(path)).toBe(1);
+      expect(versionOf(path)).toBe(2);
+    });
+
+    it("adds the journal to a server from before it, keys keeping their rights", () => {
+      const path = join(dir, "owl.db");
+      const { key } = store.createApiKey("CRM", "m1");
+      store.close();
+      takeBackTo(1);
+      store = new WorkspaceStore(dir);
+      expect(store.apiKeyByToken(key)?.scope).toBe("full");
+      expect(store.activity.list({ limit: 10 })).toEqual([]);
+      expect(versionOf(path)).toBe(2);
+    });
+
+    it("shares the update with another process opening it", () => {
+      store.close();
+      takeBackTo(1);
+      const run = DatabaseSync.prototype.exec;
+      const exec = jest
+        .spyOn(DatabaseSync.prototype, "exec")
+        .mockImplementation(function (this: unknown, sql: unknown) {
+          if (String(sql).startsWith("BEGIN")) {
+            // The other one gets there first.
+            exec.mockRestore();
+            new WorkspaceStore(dir).close();
+          }
+          return run.call(this, sql);
+        });
+      store = new WorkspaceStore(dir);
+      expect(store.activity.list({ limit: 10 })).toEqual([]);
+      expect(versionOf(join(dir, "owl.db"))).toBe(2);
+    });
+
+    it("hides read-only keys from the server it had before", () => {
+      const old = store.createApiKey("From before", "m1");
+      store.close();
+      takeBackTo(1);
+      store = new WorkspaceStore(dir);
+      const full = store.createApiKey("CRM", "m1");
+      const limited = store.createApiKey("Report", "m1", "read");
+      const db = new DatabaseSync(join(dir, "owl.db"));
+      // How Owl 0.34.7 looks a key up. Whatever it finds has full access.
+      const found = (key: string) =>
+        db
+          .prepare(
+            "SELECT id, name, created_at AS createdAt, last_used_at AS lastUsedAt FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL",
+          )
+          .get(createHash("sha256").update(key).digest("hex"))?.id;
+      const known = [old, full, limited].map(({ key }) => found(key));
+      db.close();
+      expect(known).toEqual([old.id, full.id, undefined]);
     });
 
     it("refuses one from a newer server", () => {

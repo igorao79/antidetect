@@ -438,6 +438,12 @@
       return { ...settings };
     },
     get_system_language: "en",
+    get_startup_report: {
+      crashed_run: null,
+      damaged_files: [],
+      damaged_profiles: [],
+      quick_profiles: [],
+    },
     get_window_decoration_layout: { client_side: false, layout: null },
     update_tray_menu: null,
     get_stored_proxies: () => demo.proxies,
@@ -831,6 +837,7 @@
     },
     get_profile_site_storage: null,
     get_profile_activity: null,
+    get_profile_last_exits: {},
     check_browser_status: (args) => running.has(args.profile?.id),
     is_profile_locked: false,
     launch_browser_profile: (args) => {

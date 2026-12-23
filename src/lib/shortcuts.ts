@@ -40,6 +40,7 @@ export interface ShortcutDef {
 
 export type ShortcutId =
   | "quickProfile"
+  | "profilesFromTable"
   | "editSelection"
   | "exportSelection"
   | "bookmarkSelection"
@@ -74,6 +75,14 @@ const ALL_SHORTCUTS: ShortcutDef[] = [
     labelKey: "shortcuts.quickProfile",
     group: "profiles",
     key: "p",
+    mod: true,
+    shift: true,
+  },
+  {
+    id: "profilesFromTable",
+    labelKey: "shortcuts.profilesFromTable",
+    group: "profiles",
+    key: "i",
     mod: true,
     shift: true,
   },

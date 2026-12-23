@@ -34,6 +34,10 @@ pub struct CamoufoxConfig {
   /// of the computer it launches on. See `interface_language`.
   #[serde(default)]
   pub language: Option<String>,
+  /// Download less: videos wait for a click on the page (fork). See
+  /// `camoufox::user_prefs`.
+  #[serde(default)]
+  pub save_traffic: Option<bool>,
 }
 
 impl Default for CamoufoxConfig {
@@ -53,6 +57,7 @@ impl Default for CamoufoxConfig {
       os: None,
       interface_language: None,
       language: None,
+      save_traffic: None,
     }
   }
 }
@@ -768,6 +773,7 @@ impl CamoufoxManager {
         block_images: config.block_images.unwrap_or(false),
         block_webrtc: config.block_webrtc.unwrap_or(false),
         block_webgl: config.block_webgl.unwrap_or(false),
+        save_traffic: config.save_traffic.unwrap_or(false),
       },
     };
     prefs.write(&profile_path)?;

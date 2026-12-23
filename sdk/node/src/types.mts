@@ -65,6 +65,10 @@ export interface ApiProfile {
    */
   is_cross_os: boolean;
   fingerprint_os?: string | null;
+  /** `null` for a browser without this switch: only Camoufox and Fury have it. */
+  save_traffic?: boolean | null;
+  /** Whether the browser loads no pictures. */
+  block_images?: boolean | null;
 }
 
 export interface ApiProfilesResponse {
@@ -124,6 +128,11 @@ export interface ProfilePatch {
   randomize_fingerprint_on_launch?: boolean;
   /** `auto`, `tcp_only` or `block`; `null` clears it. */
   webrtc_mode?: string | null;
+  /**
+   * Download less: Camoufox and Fury. In Camoufox videos wait for a click on
+   * the page, which a site can notice.
+   */
+  save_traffic?: boolean;
   block_images?: boolean;
   block_webgl?: boolean;
   restore_session?: boolean;

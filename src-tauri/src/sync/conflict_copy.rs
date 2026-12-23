@@ -15,7 +15,15 @@ use std::sync::Arc;
 use super::engine::SyncEngine;
 use super::manifest::{ManifestFileEntry, SyncManifest};
 use super::types::{SyncError, SyncResult};
+use crate::log_streak::KeyedStreak;
+use crate::profile::password::{give_up_copy, seal_error, SealError};
 use crate::profile::{BrowserProfile, ProfileManager};
+
+/// A sync asks again and again until the person unlocks the profile.
+static PUT_AWAY: KeyedStreak = KeyedStreak::new(
+  module_path!(),
+  "Putting the decrypted copy away before a sync",
+);
 
 /// Where the replaced copy is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +45,10 @@ fn kept_path(profile_dir: &Path) -> std::path::PathBuf {
   profile_dir.join(".donut-sync").join("kept")
 }
 
+fn owed_path(profile_dir: &Path) -> std::path::PathBuf {
+  profile_dir.join(".donut-sync").join("owed")
+}
+
 /// Whether the copy with these files was already put away by an earlier try:
 /// a sync that fails after that runs again, and would keep it once more every
 /// time.
@@ -56,9 +68,31 @@ pub(super) fn note_kept(profile_dir: &Path, copy: &SyncManifest) {
   }
 }
 
-/// The sync the copy was kept for is done.
-pub(super) fn forget_kept(profile_dir: &Path) {
-  if let Err(e) = fs::remove_file(kept_path(profile_dir)) {
+/// Notes that the files here may be the last whole copy of what the server is
+/// about to replace. Until that is settled no sync takes another copy over
+/// them without putting them away, also after Owl was quit in between.
+pub(super) fn owe_copy(profile_dir: &Path) -> io::Result<()> {
+  let path = owed_path(profile_dir);
+  path.parent().map_or(Ok(()), fs::create_dir_all)?;
+  fs::write(path, "")
+}
+
+pub(super) fn is_owed(profile_dir: &Path) -> bool {
+  owed_path(profile_dir).exists()
+}
+
+pub(super) fn forget_owed(profile_dir: &Path) {
+  remove_note(&owed_path(profile_dir));
+}
+
+/// The sync the copies were kept for is done.
+pub(super) fn settled(profile_dir: &Path) {
+  remove_note(&kept_path(profile_dir));
+  forget_owed(profile_dir);
+}
+
+fn remove_note(path: &Path) {
+  if let Err(e) = fs::remove_file(path) {
     if e.kind() != io::ErrorKind::NotFound {
       log::warn!("Kept copy note not removed err=\"{e}\"");
     }
@@ -77,7 +111,7 @@ fn not_kept(profile: &BrowserProfile, cause: impl std::fmt::Display) -> SyncErro
 
 /// Puts this device's copy in the local backups before the server's replaces
 /// it.
-async fn keep_local_copy(profile: &BrowserProfile) -> SyncResult<KeptAt> {
+pub(super) async fn keep_local_copy(profile: &BrowserProfile) -> SyncResult<KeptAt> {
   let profiles_dir = ProfileManager::instance().get_profiles_dir();
   crate::local_backups::keep_copy(profiles_dir, profile.clone())
     .await
@@ -100,6 +134,30 @@ pub(super) async fn give_way(
   Ok(())
 }
 
+/// The decrypted copy a password-protected profile can leave on this device is
+/// of the version that goes, and the next launch would seal its changes into
+/// the one that comes. They go whole into the local backups instead. While the
+/// profile is locked they cannot be sealed, and the sync waits.
+pub(super) async fn give_up_open_copy(profile: &BrowserProfile) -> SyncResult<()> {
+  let id = profile.id;
+  let key = format!("profile={id}");
+  let given_up = tokio::task::spawn_blocking(move || give_up_copy(&id))
+    .await
+    .map_err(|e| not_kept(profile, e))?;
+  let kept = given_up.map_err(|e| match e {
+    SealError::NoKey => {
+      PUT_AWAY.failed(&key, SyncError::WaitsForPassword);
+      SyncError::WaitsForPassword
+    }
+    e => not_kept(profile, seal_error(e)),
+  })?;
+  PUT_AWAY.succeeded(&key);
+  if kept {
+    super::conflicts::note_profile_conflict(profile, "remote", KeptAt::ThisComputer);
+  }
+  Ok(())
+}
+
 impl SyncEngine {
   /// Puts the server's copy away before this device's replaces it.
   #[allow(clippy::too_many_arguments)]
@@ -114,7 +172,7 @@ impl SyncEngine {
     cancel_flag: &Arc<AtomicBool>,
   ) -> SyncResult<KeptAt> {
     if !self.read_only {
-      match self.create_restore_point(profile, "auto").await {
+      match self.create_restore_point(profile, "auto", None).await {
         Ok(_) => return Ok(KeptAt::Server),
         Err(SyncError::Cancelled) => return Err(SyncError::Cancelled),
         // Servers from before restore points answer 404.
@@ -218,7 +276,7 @@ mod tests {
     assert!(is_kept(dir.path(), &theirs));
     // The other device went on: that copy is not kept yet.
     assert!(!is_kept(dir.path(), &manifest(&[("profile/a", "2")])));
-    forget_kept(dir.path());
+    settled(dir.path());
     assert!(!is_kept(dir.path(), &theirs));
   }
 

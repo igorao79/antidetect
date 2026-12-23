@@ -20,6 +20,14 @@ function safeEqual(a: string, b: string): boolean {
   return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 
+/** All a read-only API key may ask for. */
+const READ_KEY_ROUTES = new Set([
+  "/v1/me",
+  "/v1/members",
+  "/v1/profiles",
+  "/v1/profile-locks",
+]);
+
 type TeamScope = { ownerId: string; teamId: string; teamProfileLimit: number };
 
 @Injectable()
@@ -138,13 +146,18 @@ export class AuthGuard implements CanActivate {
       // Lower-cased: the router matches a route whatever the case it is asked
       // in, so `/V1/objects` reaches the same handler as `/v1/objects`.
       const path = (request.path ?? request.url ?? "").toLowerCase();
+      const readOnly = apiKey.scope !== "full";
+      const mayRead =
+        request.method === "GET" &&
+        READ_KEY_ROUTES.has(path.replace(/\/$/, ""));
       const readOnlyLocks =
         path.startsWith("/v1/profile-locks") && request.method !== "GET";
       if (
         path.startsWith("/v1/objects") ||
         path.startsWith("/v1/api-keys") ||
         path.startsWith("/v1/locks") ||
-        readOnlyLocks
+        readOnlyLocks ||
+        (readOnly && !mayRead)
       ) {
         throw new ForbiddenException("API keys cannot do this");
       }
@@ -153,7 +166,7 @@ export class AuthGuard implements CanActivate {
         prefix: "",
         profileLimit: 0,
         sub: `api:${apiKey.id}`,
-        role: "owner",
+        role: readOnly ? "member" : "owner",
         name: apiKey.name,
         apiKey: apiKey.id,
       } satisfies UserContext;

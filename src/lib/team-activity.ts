@@ -178,6 +178,65 @@ export function exportTeamActivityCsv(
   return invoke<number>("export_team_activity_csv", { path, filter });
 }
 
+/** An entry of the log in words. */
+export interface ActivityLine {
+  who: string;
+  /** What they did, read right after `who`. */
+  text: string;
+  notes: string[];
+}
+
+/** Someone the log can be narrowed to. */
+export interface ActivityPerson {
+  id: string;
+  name: string;
+}
+
+/**
+ * Where the log view reads from and how it words it: Donut's cloud, or the
+ * joined Owl server (fork).
+ */
+export interface ActivitySource {
+  title: string;
+  description: string;
+  targetTypes: readonly { value: string; label: string }[];
+  fileName: string;
+  list: (
+    cursor: string | null,
+    filter: ActivityFilter,
+  ) => Promise<TeamActivityPage>;
+  people: () => Promise<ActivityPerson[]>;
+  exportCsv: (
+    path: string,
+    filter: ActivityFilter,
+    localNames: ReadonlyMap<string, string>,
+  ) => Promise<number>;
+  line: (
+    item: TeamActivityItem,
+    localNames: ReadonlyMap<string, string>,
+  ) => ActivityLine;
+}
+
+/** Everyone in either list, those of `first` in front and by its names. */
+export function mergePeople(
+  first: readonly ActivityPerson[],
+  second: readonly ActivityPerson[],
+): ActivityPerson[] {
+  const known = new Set(first.map((person) => person.id));
+  return [...first, ...second.filter((person) => !known.has(person.id))];
+}
+
+/** Who acted in `items`: people who left are listed nowhere else. */
+export function peopleIn(items: readonly TeamActivityItem[]): ActivityPerson[] {
+  const names = new Map<string, string>();
+  for (const { actor } of items) {
+    if (actor.userId && actor.email && !names.has(actor.userId)) {
+      names.set(actor.userId, actor.email);
+    }
+  }
+  return [...names].map(([id, name]) => ({ id, name }));
+}
+
 /** A team member, as the cloud lists them. */
 export interface TeamMember {
   userId: string;

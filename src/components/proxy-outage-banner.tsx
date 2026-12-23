@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { LuMapPinned, LuUnplug } from "react-icons/lu";
 import { Button } from "@/components/ui/button";
 import { outageReason } from "@/hooks/use-proxy-outages";
+import { countryName } from "@/lib/country-name";
 import type { ElsewhereExit, ExitPlace, OutageRow } from "@/lib/proxy-outages";
 
 type Props = {
@@ -14,17 +15,6 @@ type Props = {
   onStop: (profileId: string) => Promise<void>;
   onRestart: (profileId: string) => Promise<void>;
 };
-
-function countryName(language: string, country: string): string {
-  try {
-    return (
-      new Intl.DisplayNames([language], { type: "region" }).of(country) ??
-      country
-    );
-  } catch {
-    return country;
-  }
-}
 
 function placeName(language: string, place: ExitPlace): string {
   return place.country

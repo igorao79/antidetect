@@ -9,6 +9,7 @@ use super::process::{self, LaunchRequest};
 use crate::cookie_manager::{CookieManager, CookieWriteMode, UnifiedCookie};
 use crate::profile::manager::ProfileManager;
 use crate::profile::BrowserProfile;
+use crate::traffic_bench::{self, Bench};
 use futures_util::{SinkExt, StreamExt};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -147,6 +148,7 @@ async fn start_with(
   let executable = executable().unwrap();
   let version = super::browser::core_version(&executable).expect("core version");
   let launch = launch_config(config, place, &version).expect("launch config");
+  super::settings::write(std::path::Path::new(profile_path), config).expect("settings");
   let port = std::net::TcpListener::bind("127.0.0.1:0")
     .unwrap()
     .local_addr()
@@ -164,6 +166,7 @@ async fn start_with(
     remote_debugging_port: port,
     headless: true,
     ephemeral: false,
+    save_traffic: config.save_traffic.unwrap_or(false),
     extension_paths: &[],
   })
   .await
@@ -391,15 +394,9 @@ fn went_out_directly(net_log: &std::path::Path) -> Vec<String> {
   let types = &log["constants"]["logEventTypes"];
   let number = |name: &str| types[name].as_u64();
   let connect = number("TCP_CONNECT_ATTEMPT").expect("a known event name");
-  let lookups: Vec<u64> = [
-    "DNS_TRANSACTION",
-    "HOST_RESOLVER_DNS_TASK",
-    "HOST_RESOLVER_SYSTEM_TASK",
-  ]
-  .into_iter()
-  .filter_map(number)
-  .collect();
-  assert!(!lookups.is_empty(), "no known lookup event");
+  let by_the_system = number("HOST_RESOLVER_SYSTEM_TASK").expect("a known event name");
+  // A secure one is DNS over HTTPS, which connects over TCP or not at all.
+  let by_the_core = number("HOST_RESOLVER_DNS_TASK").expect("a known event name");
   log["events"]
     .as_array()
     .unwrap()
@@ -407,8 +404,11 @@ fn went_out_directly(net_log: &std::path::Path) -> Vec<String> {
     .filter(|event| {
       let kind = event["type"].as_u64().unwrap();
       let address = event["params"]["address"].as_str();
-      lookups.contains(&kind)
-        || (kind == connect && address.is_some_and(|a| !a.starts_with("127.0.0.1:")))
+      kind == by_the_system
+        || (kind == by_the_core && event["params"]["secure"] == false)
+        // Port 1 is where the lookups are pointed: nothing may try even that.
+        || (kind == connect
+          && address.is_some_and(|a| !a.starts_with("127.0.0.1:") || a == "127.0.0.1:1"))
     })
     .map(|event| event["params"].to_string())
     .collect()
@@ -502,4 +502,73 @@ async fn a_core_looks_nothing_up_itself_and_keeps_its_cache_and_session_in_the_p
   stop(port, &path).await;
   assert_eq!(later, ["http://shop.test/later"]);
   assert_eq!(cookies["result"]["value"], "login=1", "the login stays");
+}
+
+async fn evaluate(port: u16, expression: &str, by_the_person: bool) -> serde_json::Value {
+  let params = serde_json::json!({
+    "expression": expression, "returnByValue": true, "awaitPromise": true,
+    "userGesture": by_the_person,
+  });
+  cdp(port, "Runtime.evaluate", params).await["result"]["value"].clone()
+}
+
+/// What a launch downloads with the switches off, on and without pictures, and
+/// that a switch turned off again brings the pictures back.
+#[tokio::test]
+#[serial_test::serial]
+#[ignore = "needs a Fury core and media: set OWL_FURY_CORE and OWL_TRAFFIC_MEDIA"]
+async fn what_the_traffic_switches_save() {
+  let version = super::browser::core_version(&executable().expect("set OWL_FURY_CORE"))
+    .expect("core version")
+    .full;
+  let bench = Bench::start().await;
+  let proxy = format!("socks5://127.0.0.1:{}", bench.port);
+  let place = ExitPlace::default();
+  let blank = ["about:blank".to_string()];
+  let home = || serde_json::json!({ "url": traffic_bench::HOME });
+  for (setting, save_traffic, block_images) in traffic_bench::cases() {
+    for run in 1..=traffic_bench::runs() {
+      let dir = tempfile::tempdir().unwrap();
+      let path = dir.path().to_string_lossy().to_string();
+      let config = FuryConfig {
+        save_traffic: Some(save_traffic),
+        block_images: Some(block_images),
+        ..FuryConfig::new_profile()
+      };
+      let (port, _) = start_with(&config, &path, &place, &proxy, false, &blank).await;
+      let idle = bench.idle().await;
+      cdp(port, "Page.navigate", home()).await;
+      let page = bench.page().await;
+      let players = evaluate(port, traffic_bench::PLAYERS, false).await;
+      let pictures = evaluate(port, traffic_bench::PICTURES_SHOWN, false).await;
+      println!(
+        "fury {version} | {setting} | run {run}\n  idle {}\n  page {}\n  {players}",
+        traffic_bench::shown(&idle),
+        traffic_bench::shown(&page),
+      );
+      let expected = if block_images {
+        0
+      } else {
+        traffic_bench::PICTURES
+      };
+      assert_eq!(pictures, expected, "{setting}");
+      let played = evaluate(port, traffic_bench::PRESS_PLAY, true).await;
+      assert_eq!(played, true, "{setting}");
+      stop(port, &path).await;
+
+      if block_images && run == 1 {
+        let config = FuryConfig {
+          save_traffic: None,
+          block_images: None,
+          ..config
+        };
+        let (port, _) = start_with(&config, &path, &place, &proxy, false, &blank).await;
+        cdp(port, "Page.navigate", home()).await;
+        bench.page().await;
+        let pictures = evaluate(port, traffic_bench::PICTURES_SHOWN, false).await;
+        stop(port, &path).await;
+        assert_eq!(pictures, traffic_bench::PICTURES, "after switching it off");
+      }
+    }
+  }
 }

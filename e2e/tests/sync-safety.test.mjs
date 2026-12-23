@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import en from "../../src/i18n/locales/en.json" with { type: "json" };
 import { appFromEnvironment } from "../lib/app.mjs";
 import { TEST_BROWSER_VERSION, TEST_IDENTITY_ID } from "../lib/fixtures.mjs";
 import { serverThatCanGo } from "../lib/sync-relay.mjs";
@@ -611,5 +612,417 @@ test("a password changed or set on one device outlives what the other did offlin
   } finally {
     await Promise.all([deviceA.close(), deviceB.close()]);
     await server.close();
+  }
+});
+
+test("the owner of an Owl server reads who tried to open a shared profile and nothing of a private one", async () => {
+  const owner = appFromEnvironment("sync-journal-owner");
+  // A launch stops at the route check, past the lock, so no browser starts.
+  const member = appFromEnvironment("sync-journal-member", {
+    extraEnv: { OWL_ALLOW_DIRECT_LAUNCH: "0" },
+  });
+  let owl;
+  try {
+    await Promise.all([owner.start(), member.start()]);
+    owl = await startOwlServer(path.join(owner.dataRoot, "owl-server"));
+    await owner.invoke("join_workspace", { link: owl.link, name: "Owner" });
+    const { link } = await owner.invoke("create_workspace_invite");
+    await member.invoke("join_workspace", { link, name: "Anna" });
+    const journal = async (filter = {}) =>
+      (
+        await owner.invoke("list_workspace_activity", {
+          cursor: null,
+          limit: 200,
+          filter,
+        })
+      ).items;
+
+    const shared = await createProfile(owner, "Shop 1");
+    const secret = await createProfile(owner, "Private 1");
+    await owner.invoke("rename_profile", {
+      profileId: secret.id,
+      newName: "Private 2",
+    });
+    await owner.invoke("set_profile_sync_mode", {
+      profileId: shared.id,
+      syncMode: "Regular",
+    });
+    await waitFor(
+      member,
+      async () => Boolean(await profileOn(member, shared.id)),
+      "the member gets the shared profile",
+    );
+    const refused = await member.invokeError("launch_browser_profile", {
+      profile: await profileOn(member, shared.id),
+      url: null,
+    });
+    assert.match(refused, /PROFILE_ROUTE_REQUIRED/);
+
+    await waitFor(
+      owner,
+      async () =>
+        (await journal()).some(
+          (item) => item.action === "profile.launch_failed",
+        ),
+      "the server writes the attempt down",
+    );
+    const members = await owner.invoke("list_workspace_members");
+    const anna = members.find((item) => item.name === "Anna");
+    const attempt = await journal({
+      actorUserId: anna.id,
+      targetType: "profile",
+    });
+    assert.deepEqual(
+      attempt.map((item) => [
+        item.actor.email,
+        item.action,
+        item.target.id,
+        item.target.name,
+      ]),
+      [["Anna", "profile.launch_failed", shared.id, "Shop 1"]],
+    );
+
+    // An edit only the app knows about is reported by it.
+    await owner.invoke("rename_profile", {
+      profileId: shared.id,
+      newName: "Shop 2",
+    });
+    await waitFor(
+      owner,
+      async () =>
+        (await journal({ action: "profile.rename" })).some(
+          (item) => item.target.name === "Shop 2",
+        ),
+      "the rename is reported",
+    );
+    const everything = JSON.stringify(await journal());
+    assert.ok(!everything.includes(secret.id), "a private profile stays out");
+    assert.ok(!everything.includes("Private"));
+
+    assert.match(
+      await member.invokeError("list_workspace_activity", { cursor: null }),
+      /"code":"WORKSPACE_OWNER_ONLY"/,
+    );
+  } catch (error) {
+    await Promise.all([owner.capture("failure"), member.capture("failure")]);
+    throw error;
+  } finally {
+    await Promise.all([owner.close(), member.close()]);
+    await owl?.close();
+  }
+});
+
+test("a shared profile restored from the trash under another Owl server waits for its own", async () => {
+  const app = appFromEnvironment("sync-trash-servers");
+  const servers = [];
+  try {
+    await app.start();
+    const joined = async (name) => {
+      const server = await startOwlServer(path.join(app.dataRoot, name));
+      servers.push(server);
+      await app.invoke("join_workspace", { link: server.link, name: "Owner" });
+      const { sync_token: token } = await app.invoke("get_sync_settings");
+      return (prefix) => remoteKeys(prefix, { url: server.url, token });
+    };
+    const keysOnFirst = await joined("owl-first");
+    const { server: first } = await app.invoke("get_workspace");
+    const { id } = await createProfile(app, "Shop 1");
+    await app.invoke("set_profile_sync_mode", {
+      profileId: id,
+      syncMode: "Regular",
+    });
+    const metadata = `profiles/${id}/metadata.json`;
+    const isOnFirst = async () =>
+      (await keysOnFirst(`profiles/${id}/`)).includes(metadata);
+    await waitFor(app, isOnFirst, "the profile is on its server");
+    await app.invoke("delete_profile", { profileId: id });
+    await waitFor(
+      app,
+      async () => !(await isOnFirst()),
+      "the deletion reaches the server",
+    );
+
+    const keysOnSecond = await joined("owl-second");
+    const [trashed] = await app.invoke("list_trashed_profiles");
+    assert.equal(trashed.syncs_elsewhere, true);
+    const restored = await app.invoke("restore_trashed_profile", {
+      profileId: id,
+    });
+    assert.equal(restored.sync_mode, "Disabled");
+
+    await app.invoke("switch_workspace", { server: first });
+    await waitFor(
+      app,
+      async () =>
+        (await isOnFirst()) &&
+        (await profileOn(app, id))?.sync_mode === "Regular",
+      "the profile syncs with its own server again",
+    );
+    assert.deepEqual(await keysOnSecond(`profiles/${id}/`), []);
+  } catch (error) {
+    await app.capture("failure");
+    throw error;
+  } finally {
+    await app.close();
+    for (const server of servers) await server.close();
+  }
+});
+
+test("a read-only key of an Owl server reads the team and changes nothing", async () => {
+  const app = appFromEnvironment("sync-read-key");
+  let owl;
+  try {
+    await app.start();
+    owl = await startOwlServer(path.join(app.dataRoot, "owl-server"));
+    await app.invoke("join_workspace", { link: owl.link, name: "Owner" });
+    const key = await app.invoke("create_workspace_api_key", {
+      name: "Report",
+      scope: "read",
+    });
+    const listed = await app.invoke("list_workspace_api_keys");
+    assert.deepEqual(
+      listed.map((item) => [item.name, item.scope, item.stored]),
+      [["Report", "read", true]],
+    );
+    const check = await app.invoke("check_workspace_api_key", {
+      id: listed[0].id,
+    });
+    assert.equal(check.authorized, true);
+
+    const ask = async (method, route) =>
+      (
+        await fetch(`${owl.url}${route}`, {
+          method,
+          headers: { authorization: `Bearer ${key}` },
+        })
+      ).status;
+    for (const route of ["me", "members", "profiles", "profile-locks"]) {
+      assert.equal(await ask("GET", `/v1/${route}`), 200, route);
+    }
+    for (const [method, route] of [
+      ["POST", "/v1/invites"],
+      ["DELETE", "/v1/members/someone"],
+      ["GET", "/v1/activity"],
+      ["GET", "/v1/api-keys"],
+      ["POST", "/v1/objects/list"],
+    ]) {
+      assert.equal(await ask(method, route), 403, `${method} ${route}`);
+    }
+    assert.deepEqual(await app.invoke("list_workspace_invites"), []);
+  } catch (error) {
+    await app.capture("failure");
+    throw error;
+  } finally {
+    await app.close();
+    await owl?.close();
+  }
+});
+
+test("an earlier version brought back in the interface reaches every member, and waits while one has the profile open", async () => {
+  const deviceA = appFromEnvironment("sync-versions-a");
+  const deviceB = appFromEnvironment("sync-versions-b");
+  let owl;
+  try {
+    await Promise.all([deviceA.start(), deviceB.start()]);
+    owl = await startOwlServer(path.join(deviceA.dataRoot, "owl-server"));
+    await deviceA.invoke("join_workspace", { link: owl.link, name: "Alma" });
+    const { link } = await deviceA.invoke("create_workspace_invite");
+    await deviceB.invoke("join_workspace", { link, name: "Bella" });
+    const { sync_token: tokenOfB } = await deviceB.invoke("get_sync_settings");
+
+    const { id } = await createProfile(deviceA, "Has Versions");
+    const reaches = (app, text, who) =>
+      waitFor(
+        app,
+        async () =>
+          (await readFile(preferencesOf(app, id), "utf8").catch(() => null)) ===
+          text,
+        who,
+      );
+    const change = async (app, text) => {
+      await writePreferences(app, id, text);
+      await app.invoke("request_profile_sync", { profileId: id });
+    };
+    const versions = () =>
+      deviceA.invoke("list_restore_points", { profileId: id });
+    const held = (method) =>
+      fetch(`${owl.url}/v1/profile-locks/${id}`, {
+        method,
+        headers: { Authorization: `Bearer ${tokenOfB}` },
+      });
+    const lease = async (action, body) => {
+      const answer = await fetch(`${owl.url}/v1/locks/${action}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tokenOfB}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ profileRoot: `profiles/${id}/`, ...body }),
+      });
+      assert.ok(answer.ok, `${action}: ${answer.status}`);
+      return answer.json();
+    };
+
+    await writePreferences(deviceA, id, "what A made");
+    await deviceA.invoke("set_profile_sync_mode", {
+      profileId: id,
+      syncMode: "Regular",
+    });
+    await waitFor(
+      deviceA,
+      async () => (await lastSync(deviceA, id)) != null,
+      "A shares the profile",
+    );
+    const version = await deviceA.invoke("create_restore_point", {
+      profileId: id,
+    });
+    await reaches(deviceB, "what A made", "B gets the profile");
+    await change(deviceB, "what B changed it to");
+    await reaches(deviceA, "what B changed it to", "A gets B's change");
+
+    const bringBack = async () => {
+      await deviceA.clickSelector(
+        `[data-point="${version.id}"] [data-slot="restore-point-restore"]`,
+      );
+      await deviceA.clickTextIn(
+        '[data-slot="dialog-content"]',
+        en.restorePoints.restore,
+      );
+    };
+    await deviceA.execute(
+      `document.querySelector('[data-table-row="${id}"]').dispatchEvent(
+         new MouseEvent("contextmenu", { bubbles: true, clientX: 200, clientY: 200 }),
+       );`,
+    );
+    await deviceA.clickSelector('[data-slot="profile-row-versions"]');
+    await deviceA.waitForText(en.restorePoints.kind.manual);
+
+    // B has it open.
+    assert.equal((await held("POST")).status, 200);
+    await bringBack();
+    await deviceA.waitForText(
+      en.backendErrors.profileLockedByMember.replace("{{email}}", "Bella"),
+    );
+    assert.equal(
+      (await versions()).some((item) => item.kind === "before"),
+      false,
+      "nothing was begun",
+    );
+    assert.equal(
+      await readFile(preferencesOf(deviceA, id), "utf8"),
+      "what B changed it to",
+    );
+
+    assert.equal((await held("DELETE")).status, 204);
+    await waitFor(
+      deviceA,
+      async () =>
+        !(await deviceA.invoke("get_team_locks")).some(
+          (lock) => lock.profileId === id,
+        ),
+      "A hears that B closed it",
+    );
+
+    // A computer that is still sending what its session changed.
+    const { token } = await lease("acquire", {
+      deviceId: "another-computer",
+      deviceName: "Bella's laptop",
+    });
+    await bringBack();
+    await deviceA.waitForText(
+      en.backendErrors.profileLeaseHeld
+        .split("{{time}}")[0]
+        .replace("{{device}}", "Bella's laptop"),
+    );
+    assert.equal(
+      await readFile(preferencesOf(deviceA, id), "utf8"),
+      "what B changed it to",
+    );
+    await lease("release", { token });
+
+    await bringBack();
+    await deviceA.waitForText(en.restorePoints.restored);
+    await deviceA.waitForText(en.restorePoints.kind.before);
+    await reaches(deviceA, "what A made", "A has the earlier version");
+    await reaches(deviceB, "what A made", "B gets the earlier version");
+
+    // B works on a copy of its own while the version is brought back again.
+    await deviceB.close();
+    await writePreferences(deviceB, id, "what B did offline");
+    await change(deviceA, "what A did next");
+    await deviceA.invoke("restore_restore_point", {
+      profileId: id,
+      id: version.id,
+    });
+    await deviceB.start();
+    await reaches(deviceB, "what A made", "B takes the version, not its copy");
+    assert.equal(
+      await filesSaying(
+        path.join(deviceB.dataRoot, "data", "local-backups"),
+        "what B did offline",
+      ),
+      1,
+      "B's own copy is put aside",
+    );
+    assert.equal(
+      await readFile(preferencesOf(deviceA, id), "utf8"),
+      "what A made",
+    );
+
+    // Five restores in a row, each over something new, and the work from
+    // before the first of them can still be brought back.
+    const goBackTo = (point) =>
+      deviceA.invoke("restore_restore_point", { profileId: id, id: point.id });
+    const replaced = async () =>
+      (await versions()).filter((item) => item.kind === "before");
+    const known = new Set((await replaced()).map((item) => item.id));
+    await change(deviceA, "work worth keeping");
+    await reaches(deviceB, "work worth keeping", "B gets A's work");
+    await goBackTo(version);
+    await reaches(deviceB, "what A made", "B follows the first restore");
+    const [work, ...more] = (await replaced()).filter(
+      (item) => !known.has(item.id),
+    );
+    assert.ok(work, "the work was kept");
+    assert.equal(more.length, 0, "one restore keeps one version");
+    // The files are those of a version that is kept already.
+    const count = (await replaced()).length;
+    await goBackTo(version);
+    assert.equal((await replaced()).length, count, "nothing new to keep");
+    for (const attempt of ["third", "fourth", "fifth"]) {
+      await change(deviceA, `the ${attempt} attempt`);
+      await reaches(deviceB, `the ${attempt} attempt`, `B gets the ${attempt}`);
+      await goBackTo(version);
+      await reaches(deviceB, "what A made", `B follows the ${attempt} restore`);
+    }
+    assert.ok(
+      (await replaced()).some((item) => item.id === work.id),
+      "the work is still offered",
+    );
+    await goBackTo(work);
+    await reaches(deviceA, "work worth keeping", "A has the work again");
+    await reaches(deviceB, "work worth keeping", "B has the work again");
+
+    // The one who shared it deletes versions; another member does not.
+    const refused = await deviceB.invokeError("delete_restore_point", {
+      profileId: id,
+      id: version.id,
+    });
+    assert.match(String(refused), /RESTORE_POINT_NOT_YOURS/);
+    await deviceA.invoke("delete_restore_point", {
+      profileId: id,
+      id: version.id,
+    });
+    assert.equal(
+      (await versions()).some((item) => item.id === version.id),
+      false,
+    );
+  } catch (error) {
+    await deviceA.capture("failure-a");
+    await deviceB.capture("failure-b");
+    throw error;
+  } finally {
+    await Promise.all([deviceA.close(), deviceB.close()]);
+    await owl?.close();
   }
 });

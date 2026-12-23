@@ -1,7 +1,8 @@
 //! Parsing for the single "paste your cookies here" textarea.
 //!
 //! Whatever a user has on the clipboard is one of three shapes: a JSON export
-//! (Cookie-Editor, CDP, Puppeteer, Playwright `storageState`, AdsPower), a
+//! (Cookie-Editor, CDP, Puppeteer, Playwright `storageState`, AdsPower, Cookie
+//! Quick Manager), a
 //! Netscape `cookies.txt` (curl, wget, yt-dlp, "Get cookies.txt"), or a raw
 //! `Cookie:` / `Set-Cookie:` header copied out of DevTools. This module detects
 //! which one it is and reports every repair and every rejection as a structured
@@ -30,6 +31,9 @@ const MAX_UNIT_SNIFF_STEPS: u32 = 3;
 /// i64 range, where an `f64` cast saturates to `i64::MIN` and arithmetic on the
 /// result stops behaving.
 const MAX_RAW_EXPIRY: i64 = MAX_PLAUSIBLE_EXPIRY_SECS * 1_000_000;
+
+/// The key a cookie's name has in Cookie Quick Manager's export.
+const QUICK_MANAGER_NAME: &str = "Name raw";
 
 /// RFC 2616 separators, plus HTAB. SP and the CTLs are handled separately.
 const TOKEN_SEPARATORS: &str = "()<>@,;:\\\"/[]?={}\t";
@@ -254,22 +258,104 @@ fn parse_http_date(raw: &str) -> Option<i64> {
 }
 
 /// Pull the cookie array out of whichever JSON wrapper the exporter used.
-fn json_cookie_array(value: &Value) -> Option<Vec<Value>> {
+pub(crate) fn json_cookie_array(value: &Value) -> Option<Vec<Value>> {
   match value {
     Value::Array(items) => Some(items.clone()),
+    // Multilogin's API puts the whole list in quotes.
+    Value::String(encoded) => encoded_cookie_array(encoded),
     Value::Object(map) => {
       for key in ["cookies", "Cookies"] {
-        if let Some(Value::Array(items)) = map.get(key) {
-          return Some(items.clone());
+        match map.get(key) {
+          Some(Value::Array(items)) => return Some(items.clone()),
+          Some(Value::String(encoded)) => {
+            if let Some(items) = encoded_cookie_array(encoded) {
+              return Some(items);
+            }
+          }
+          _ => {}
         }
       }
       // A single cookie object, which is what copying one row out of DevTools
       // gives you.
-      if map.get("name").and_then(Value::as_str).is_some() {
+      if is_cookie_object(value) {
         return Some(vec![value.clone()]);
       }
-      None
+      // AdsPower's API answer: `{"code":0,"data":{"cookies":"[...]"}}`.
+      map
+        .get("data")
+        .filter(|data| data.get("cookies").is_some())
+        .and_then(json_cookie_array)
     }
+    _ => None,
+  }
+}
+
+/// Whether a JSON value reads as one cookie: it has a name, in the usual key or
+/// in the one Cookie Quick Manager writes.
+pub(crate) fn is_cookie_object(value: &Value) -> bool {
+  ["name", QUICK_MANAGER_NAME]
+    .iter()
+    .any(|key| value.get(key).is_some_and(Value::is_string))
+}
+
+/// Cookie Quick Manager (Firefox) writes keys of its own, and Octo documents
+/// the same shape for its "Mozilla" cookies: `"Host raw"` is the cookie's
+/// address (`https://.example.com/`), `"Expires raw"` unix seconds with `"0"`
+/// for a session cookie, and flags are the words `true` and `false`. Rewritten
+/// into the usual keys; `None` for any other object.
+fn from_quick_manager(
+  object: &serde_json::Map<String, Value>,
+) -> Option<serde_json::Map<String, Value>> {
+  object.get(QUICK_MANAGER_NAME)?;
+  Some(
+    object
+      .iter()
+      .filter_map(|(key, value)| {
+        // Octo's own example spells one of them "Samesite raw".
+        let (usual, value) = match key.to_ascii_lowercase().as_str() {
+          "name raw" => ("name", value.clone()),
+          "content raw" => ("value", value.clone()),
+          "path raw" => ("path", value.clone()),
+          "expires raw" => ("expirationDate", value.clone()),
+          "samesite raw" => ("sameSite", value.clone()),
+          "host raw" => (
+            "domain",
+            value.as_str().map_or(value.clone(), host_of_address),
+          ),
+          "this domain only raw" => ("hostOnly", spelled_flag(value)),
+          "send for raw" => ("secure", spelled_flag(value)),
+          "http only raw" => ("httpOnly", spelled_flag(value)),
+          _ => return None,
+        };
+        Some((usual.to_string(), value))
+      })
+      .collect(),
+  )
+}
+
+/// `https://.example.com/path` as the cookie domain `.example.com`.
+fn host_of_address(address: &str) -> Value {
+  let rest = address
+    .split_once("://")
+    .map_or(address, |(_scheme, rest)| rest);
+  let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+  Value::from(host.split(':').next().unwrap_or(host))
+}
+
+/// The words `true` and `false` are how that export writes a flag, not a slip
+/// worth an issue on every cookie.
+fn spelled_flag(value: &Value) -> Value {
+  match value.as_str().map(str::trim) {
+    Some(word) if word.eq_ignore_ascii_case("true") => Value::Bool(true),
+    Some(word) if word.eq_ignore_ascii_case("false") => Value::Bool(false),
+    _ => value.clone(),
+  }
+}
+
+/// A cookie list written as a JSON string inside other JSON.
+fn encoded_cookie_array(encoded: &str) -> Option<Vec<Value>> {
+  match serde_json::from_str(encoded.trim()) {
+    Ok(Value::Array(items)) => Some(items),
     _ => None,
   }
 }
@@ -738,19 +824,31 @@ fn clamp_raw_expiry(seconds: f64) -> i64 {
   seconds.trunc().clamp(-bound, bound) as i64
 }
 
-/// Returns `None` for a session cookie. `session: true` wins outright;
-/// otherwise the first present expiry key decides, whichever dialect it came
-/// from, because reading only `expirationDate` turned every CDP, Puppeteer,
-/// Playwright and WebDriver export into session cookies.
+/// Returns `None` for a session cookie.
+///
+/// `session: true` does not settle it: AdsPower's API sets the flag on every
+/// cookie, long-lived logins included, next to an expiry a year ahead. A date
+/// that can be read is therefore kept, one that has passed included, and the
+/// flag decides only when there is none.
 fn read_expiry(
   object: &serde_json::Map<String, Value>,
   source: &str,
   issues: &mut Vec<CookieIssue>,
 ) -> Option<i64> {
   if read_bool(object, &["session"], source, issues) == Some(true) {
-    return None;
+    return written_expiry(object, source, &mut Vec::new()).filter(|raw| *raw > 0);
   }
+  written_expiry(object, source, issues)
+}
 
+/// The first present expiry key decides, whichever dialect it came from,
+/// because reading only `expirationDate` turned every CDP, Puppeteer,
+/// Playwright and WebDriver export into session cookies.
+fn written_expiry(
+  object: &serde_json::Map<String, Value>,
+  source: &str,
+  issues: &mut Vec<CookieIssue>,
+) -> Option<i64> {
   let (key, value) = ["expirationDate", "expires", "expiry"]
     .iter()
     .find_map(|key| object.get(*key).filter(|v| !v.is_null()).map(|v| (*key, v)))?;
@@ -850,6 +948,8 @@ fn parse_json(input: &str, issues: &mut Vec<CookieIssue>) -> Vec<CookieDraft> {
       ));
       continue;
     };
+    let rewritten = from_quick_manager(object);
+    let object = rewritten.as_ref().unwrap_or(object);
 
     let name = match object.get("name") {
       None | Some(Value::Null) => {
@@ -2169,5 +2269,135 @@ mod tests {
     );
     assert_eq!(parsed.cookies.len(), 1);
     assert!(cookie(&parsed, "sid").is_secure);
+  }
+
+  #[test]
+  fn a_session_flag_next_to_an_expiry_keeps_the_expiry() {
+    // The shape of AdsPower's documented answer: every cookie, `_ga` included,
+    // says session:true and carries an expiry in seconds.
+    let ahead = now_secs() + 86_400 * 200;
+    let past = now_secs() - 86_400;
+    let paste = format!(
+      r#"[
+        {{"name":"login","value":"v","domain":".a.com","path":"/","session":true,"expires":{ahead}}},
+        {{"name":"millis","value":"v","domain":".a.com","path":"/","session":true,"expirationDate":{}}},
+        {{"name":"past","value":"v","domain":".a.com","path":"/","session":true,"expires":{past}}},
+        {{"name":"past_millis","value":"v","domain":".a.com","path":"/","session":true,"expirationDate":{}}}
+      ]"#,
+      ahead * 1000,
+      past * 1000
+    );
+    let parsed = parse_paste(&paste, None);
+
+    assert_eq!(cookie(&parsed, "login").expires, ahead);
+    assert_eq!(cookie(&parsed, "millis").expires, ahead);
+    assert_eq!(cookie(&parsed, "past").expires, past);
+    assert_eq!(cookie(&parsed, "past_millis").expires, past);
+    assert_eq!(parsed.expired_count, 2, "an old export is not a live login");
+  }
+
+  #[test]
+  fn a_session_flag_stands_without_a_usable_expiry() {
+    let paste = r#"[
+      {"name":"none","value":"v","domain":"a.com","session":true},
+      {"name":"zero","value":"v","domain":"a.com","session":true,"expirationDate":0},
+      {"name":"minus","value":"v","domain":"a.com","session":true,"expires":-1},
+      {"name":"text","value":"v","domain":"a.com","session":true,"expires":"Session"}
+    ]"#;
+    let parsed = parse_paste(paste, None);
+
+    for name in ["none", "zero", "minus", "text"] {
+      assert_eq!(cookie(&parsed, name).expires, 0, "{name}");
+    }
+    assert_eq!(parsed.expired_count, 0);
+    assert!(!has_code(&parsed, "EXPIRY_INVALID"));
+  }
+
+  #[test]
+  fn an_adspower_answer_and_a_quoted_list_are_read_like_the_list() {
+    let list = r#"[{"name":"sid","value":"v","domain":".a.com","path":"/","secure":true,"sameSite":"no_restriction"}]"#;
+    let encoded = serde_json::to_string(list).unwrap();
+    let answer = format!(r#"{{"code":0,"data":{{"cookies":{encoded}}},"msg":"success"}}"#);
+
+    for paste in [answer.as_str(), encoded.as_str()] {
+      let parsed = parse_paste(paste, None);
+      assert_eq!(parsed.format, Some(PasteFormat::Json), "{paste}");
+      assert_eq!(parsed.cookies.len(), 1, "issues: {:?}", codes(&parsed));
+      assert_eq!(cookie(&parsed, "sid").value, "v");
+    }
+
+    let failed = parse_paste(r#"{"code":-1,"data":{},"msg":"failed"}"#, None);
+    assert!(has_code(&failed, "JSON_NOT_COOKIE_LIST"));
+  }
+
+  /// The row "MOZILLA JSON COOKIE" of Octo's sample table, with another value.
+  const QUICK_MANAGER_COOKIE: &str = r#"[{
+	"Host raw": "https://.example.com/",
+	"Name raw": "datr",
+	"Path raw": "/",
+	"Content raw": "a1-b2",
+	"Expires": "12-05-2084 13:11:41",
+	"Expires raw": "3608975501",
+	"Send for": "Encrypted connections only",
+	"Send for raw": "true",
+	"HTTP only raw": "true",
+	"SameSite raw": "no_restriction",
+	"This domain only": "Valid for subdomains",
+	"This domain only raw": "false",
+	"Store raw": "firefox-default",
+	"First Party Domain": ""
+}]"#;
+
+  #[test]
+  fn a_cookie_quick_manager_export_is_read() {
+    let parsed = parse_paste(QUICK_MANAGER_COOKIE, None);
+
+    assert_eq!(parsed.format, Some(PasteFormat::Json));
+    let datr = cookie(&parsed, "datr");
+    assert_eq!(datr.value, "a1-b2");
+    assert_eq!(datr.domain, ".example.com");
+    assert_eq!(datr.path, "/");
+    assert_eq!(datr.expires, 3_608_975_501);
+    assert!(datr.is_secure);
+    assert!(datr.is_http_only);
+    assert_eq!(datr.same_site, 0);
+    assert!(parsed.issues.is_empty(), "issues: {:?}", codes(&parsed));
+  }
+
+  #[test]
+  fn a_quick_manager_session_cookie_of_one_host_stays_one() {
+    // The key order and the spelling "Samesite raw" are those of the example
+    // in Octo's API reference.
+    let paste = r#"[{
+      "Path raw": "/app",
+      "Samesite raw": "lax",
+      "Name raw": "NID",
+      "Content raw": "",
+      "Expires raw": "0",
+      "Host raw": "http://www.example.com:8080/app",
+      "This domain only raw": "true",
+      "HTTP only raw": "false",
+      "Send for raw": "false"
+    }]"#;
+    let parsed = parse_paste(paste, None);
+
+    let nid = cookie(&parsed, "NID");
+    assert_eq!(nid.domain, "www.example.com");
+    assert_eq!(nid.path, "/app");
+    assert_eq!(nid.expires, 0);
+    assert_eq!(nid.same_site, 1);
+    assert!(!nid.is_secure);
+    assert!(!nid.is_http_only);
+    assert_eq!(parsed.expired_count, 0);
+  }
+
+  #[test]
+  fn a_quick_manager_cookie_without_a_host_is_reported() {
+    let parsed = parse_paste(r#"[{"Name raw":"a","Content raw":"b"}]"#, None);
+    assert!(parsed.cookies.is_empty());
+    assert!(has_code(&parsed, "DOMAIN_MISSING"));
+
+    let single = r#"{"Name raw":"a","Content raw":"b","Host raw":"https://a.com/"}"#;
+    assert_eq!(parse_paste(single, None).cookies.len(), 1);
   }
 }

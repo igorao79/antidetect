@@ -104,8 +104,27 @@ fn lock_path(profile_id: &str) -> String {
   format!("/{profile_id}")
 }
 
-async fn release_attempt(profile_id: &str) -> Option<Duration> {
-  match lock_request(reqwest::Method::DELETE, &lock_path(profile_id)).await {
+/// The path that takes a lock. By `for=edit` and `for=restore` an Owl server's
+/// journal tells an import into a stopped profile, and an earlier version
+/// brought back, from opening it.
+fn acquire_path(profile_id: &str) -> String {
+  let path = lock_path(profile_id);
+  match purpose_of(profile_id) {
+    Some(purpose) => format!("{path}?for={purpose}"),
+    None => path,
+  }
+}
+
+/// The path that gives a lock back. `started=0` keeps a browser that did not
+/// start from reading as opened and closed in the server's journal.
+fn release_path(profile_id: &str, started: bool) -> String {
+  let outcome = if started { "" } else { "?started=0" };
+  format!("{}{outcome}", lock_path(profile_id))
+}
+
+async fn release_attempt(profile_id: &str, started: bool) -> Option<Duration> {
+  let path = release_path(profile_id, started);
+  match lock_request(reqwest::Method::DELETE, &path).await {
     Ok(response) => match release_step(response.status().as_u16()) {
       ReleaseStep::Done => None,
       ReleaseStep::Retry => Some(Duration::ZERO),
@@ -126,7 +145,7 @@ async fn release_attempt(profile_id: &str) -> Option<Duration> {
   }
 }
 
-async fn release_with_retry(profile_id: String, mut pending: Option<Duration>) {
+async fn release_with_retry(profile_id: String, started: bool, mut pending: Option<Duration>) {
   let mut attempt = 0;
   while let Some(wait) = pending {
     let Some(delay) = release_retry_delay(attempt) else {
@@ -138,7 +157,7 @@ async fn release_with_retry(profile_id: String, mut pending: Option<Duration>) {
     if PROFILE_LOCK.holds(&profile_id).await {
       return;
     }
-    pending = release_attempt(&profile_id).await;
+    pending = release_attempt(&profile_id, started).await;
   }
 }
 
@@ -243,7 +262,7 @@ impl ProfileLockManager {
   }
 
   pub async fn acquire_lock(&self, profile_id: &str) -> Result<(), String> {
-    let response = lock_request(reqwest::Method::POST, &lock_path(profile_id))
+    let response = lock_request(reqwest::Method::POST, &acquire_path(profile_id))
       .await
       .map_err(|e| {
         self.note_failure(&e);
@@ -296,14 +315,15 @@ impl ProfileLockManager {
     Ok(())
   }
 
-  pub async fn release_lock(&self, profile_id: &str) {
+  /// `started` is false when the browser the lock was taken for did not start.
+  pub async fn release_lock(&self, profile_id: &str, started: bool) {
     self.forget(profile_id).await;
     emit_lock_change(Some(profile_id), "released");
 
-    let pending = release_attempt(profile_id).await;
+    let pending = release_attempt(profile_id, started).await;
     if pending.is_some() {
       let profile_id = profile_id.to_string();
-      tauri::async_runtime::spawn(release_with_retry(profile_id, pending));
+      tauri::async_runtime::spawn(release_with_retry(profile_id, started, pending));
     }
   }
 
@@ -323,8 +343,8 @@ impl ProfileLockManager {
     }
 
     let releases = held.into_iter().map(|profile_id| async move {
-      let pending = release_attempt(&profile_id).await;
-      release_with_retry(profile_id, pending).await;
+      let pending = release_attempt(&profile_id, true).await;
+      release_with_retry(profile_id, true, pending).await;
     });
     if tokio::time::timeout(limit, futures_util::future::join_all(releases))
       .await
@@ -483,7 +503,7 @@ impl ProfileLockManager {
 const VM_HOLDER_SEPARATOR: &str = ":vm:";
 
 /// The `{"code":…}` for a lock this caller could not take.
-fn lock_conflict_error(
+pub(crate) fn lock_conflict_error(
   profile_id: &str,
   holder: Option<&str>,
   holder_email: Option<&str>,
@@ -510,13 +530,15 @@ fn lock_conflict_error(
 /// `sync::lease`). A teammate's lock is checked first and is the one refusal
 /// shown; a refused lease gives the lock back.
 /// A download that was cut off while it changed the profile is finished first,
-/// shared or not any more, or the launch is refused.
+/// shared or not any more, or the launch is refused. So is one while the
+/// profile goes back to an earlier version here.
 /// Returns whether anything was taken, so a caller that unwinds a failed
 /// launch releases only what it acquired. Releasing unconditionally would drop
 /// a lock a REST handler up the stack still owns.
 pub async fn acquire_team_lock_if_needed(
   profile: &crate::profile::BrowserProfile,
 ) -> Result<bool, String> {
+  crate::sync::restore_points::refuse_restoring(&profile.id.to_string())?;
   crate::sync::finish_interrupted_download(&profile.id.to_string()).await?;
   crate::profile::password::refuse_unknown_seal(profile)?;
   if !profile.is_sync_enabled() {
@@ -527,7 +549,9 @@ pub async fn acquire_team_lock_if_needed(
     Ok(leased) => Ok(locked || leased),
     Err(e) => {
       if locked {
-        PROFILE_LOCK.release_lock(&profile.id.to_string()).await;
+        PROFILE_LOCK
+          .release_lock(&profile.id.to_string(), false)
+          .await;
       }
       Err(e)
     }
@@ -565,8 +589,16 @@ async fn acquire_cloud_lock(profile: &crate::profile::BrowserProfile) -> Result<
 }
 
 tokio::task_local! {
-  /// The profile whose files the current task is writing under `while_editing`.
-  static EDITING: String;
+  /// The profile whose files the current task is writing, and what for
+  /// (`while_editing`, `while_restoring`).
+  static EDITING: (String, &'static str);
+}
+
+fn purpose_of(profile_id: &str) -> Option<&'static str> {
+  EDITING
+    .try_with(|(id, purpose)| (id == profile_id).then_some(*purpose))
+    .ok()
+    .flatten()
 }
 
 /// Runs `edit`, which writes into a stopped profile's files (a cookie or
@@ -583,33 +615,93 @@ pub async fn while_editing<T, Fut>(
 where
   Fut: std::future::Future<Output = Result<T, String>>,
 {
+  under_lock(profile, "edit", edit).await
+}
+
+/// `while_editing` for an earlier version that takes the place of the files.
+pub async fn while_restoring<T, Fut>(
+  profile: &crate::profile::BrowserProfile,
+  restore: impl FnOnce() -> Fut,
+) -> Result<T, String>
+where
+  Fut: std::future::Future<Output = Result<T, String>>,
+{
+  under_lock(profile, "restore", restore).await
+}
+
+async fn under_lock<T, Fut>(
+  profile: &crate::profile::BrowserProfile,
+  purpose: &'static str,
+  edit: impl FnOnce() -> Fut,
+) -> Result<T, String>
+where
+  Fut: std::future::Future<Output = Result<T, String>>,
+{
   let profile_id = profile.id.to_string();
-  if EDITING.try_with(|id| *id == profile_id).unwrap_or(false) {
+  if purpose_of(&profile_id).is_some() {
     return edit().await;
   }
-  let taken = acquire_team_lock_if_needed(profile).await?;
-  let result = EDITING.scope(profile_id.clone(), edit()).await;
+  let editing = (profile_id.clone(), purpose);
+  let taken = EDITING
+    .scope(editing.clone(), acquire_team_lock_if_needed(profile))
+    .await?;
+  let result = EDITING.scope(editing, edit()).await;
   if result.is_ok() && profile.is_sync_enabled() {
     if let Some(scheduler) = crate::sync::get_global_scheduler() {
       scheduler.queue_profile_sync(profile_id).await;
     }
   }
   if taken {
-    release_team_lock_if_needed(profile).await;
+    release_after_edit(profile).await;
   }
   result
+}
+
+/// A launch pressed during the edit took the lock and lease as well, and they
+/// are its own from then on: it gives them back when it fails, its browser
+/// when it stops.
+async fn release_after_edit(profile: &crate::profile::BrowserProfile) {
+  let profile_id = profile.id.to_string();
+  if let Some(_launch) = crate::browser_runner::try_lock_profile_launch(&profile_id).await {
+    release_unless_running(profile).await;
+    return;
+  }
+  let profile = profile.clone();
+  tauri::async_runtime::spawn(async move {
+    let _launch = crate::browser_runner::lock_profile_launch(&profile_id).await;
+    release_unless_running(&profile).await;
+  });
+}
+
+async fn release_unless_running(profile: &crate::profile::BrowserProfile) {
+  if !crate::browser_runner::browser_is_running_for(&profile.id.to_string()) {
+    release_team_lock_if_needed(profile).await;
+  }
 }
 
 /// Gives back what `acquire_team_lock_if_needed` took once the browser
 /// stopped. The sync lease waits for the upload that follows.
 pub async fn release_team_lock_if_needed(profile: &crate::profile::BrowserProfile) {
+  release_held(profile, true).await;
+}
+
+/// The same after a launch whose browser did not start.
+pub async fn release_after_failed_launch(profile: &crate::profile::BrowserProfile) {
+  release_held(profile, false).await;
+}
+
+async fn release_held(profile: &crate::profile::BrowserProfile, started: bool) {
   let profile_id = profile.id.to_string();
+  // A restore holds them until it is done, whoever else is.
+  if crate::sync::restore_points::being_restored(&profile_id).is_some() {
+    return;
+  }
   crate::sync::lease::browser_stopped(&profile_id).await;
   if !PROFILE_LOCK.holds(&profile_id).await {
     return;
   }
 
-  PROFILE_LOCK.release_lock(&profile_id).await;
+  PROFILE_LOCK.release_lock(&profile_id, started).await;
 }
 
 // --- Tauri commands ---
@@ -700,6 +792,89 @@ pub async fn release_team_lock(profile_id: String) -> Result<(), String> {
 mod tests {
   use super::*;
 
+  /// The variable reaches the runtime a release waits on.
+  struct Isolated {
+    _data: tempfile::TempDir,
+    _guard: crate::app_dirs::TestDirGuard,
+  }
+
+  impl Isolated {
+    fn new() -> Self {
+      let data = tempfile::TempDir::new().unwrap();
+      std::env::set_var("DONUTBROWSER_DATA_DIR", data.path());
+      let guard = crate::app_dirs::set_test_data_dir(data.path().to_path_buf());
+      Self {
+        _data: data,
+        _guard: guard,
+      }
+    }
+  }
+
+  impl Drop for Isolated {
+    fn drop(&mut self) {
+      std::env::remove_var("DONUTBROWSER_DATA_DIR");
+    }
+  }
+
+  #[tokio::test]
+  #[serial_test::serial]
+  async fn an_edit_that_ends_beside_a_launch_leaves_the_lock_to_it() {
+    let _isolated = Isolated::new();
+    let profile = |process_id: Option<u32>| crate::profile::BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: "edited".to_string(),
+      browser: "camoufox".to_string(),
+      process_id,
+      ..Default::default()
+    };
+    let manager = crate::profile::ProfileManager::instance();
+
+    let starting = profile(None);
+    let id = starting.id.to_string();
+    PROFILE_LOCK.held.write().await.insert(id.clone());
+    let launch = crate::browser_runner::lock_profile_launch(&id).await;
+    release_after_edit(&starting).await;
+    assert!(PROFILE_LOCK.holds(&id).await, "the launch needs it");
+    // It opened, and then the launch was over.
+    manager
+      .save_profile(&crate::profile::BrowserProfile {
+        process_id: Some(std::process::id()),
+        ..starting
+      })
+      .unwrap();
+    drop(launch);
+    // The release that waited for the launch has its turn before this one.
+    drop(crate::browser_runner::lock_profile_launch(&id).await);
+    assert!(PROFILE_LOCK.holds(&id).await, "its browser is open");
+    PROFILE_LOCK.forget(&id).await;
+
+    let open = profile(Some(std::process::id()));
+    let id = open.id.to_string();
+    manager.save_profile(&open).unwrap();
+    PROFILE_LOCK.held.write().await.insert(id.clone());
+    release_after_edit(&open).await;
+    assert!(PROFILE_LOCK.holds(&id).await, "its browser is open");
+    PROFILE_LOCK.forget(&id).await;
+  }
+
+  #[tokio::test]
+  #[serial_test::serial]
+  async fn a_lock_is_not_let_go_while_the_profile_goes_back() {
+    let _isolated = Isolated::new();
+    let profile = crate::profile::BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      ..Default::default()
+    };
+    let id = profile.id.to_string();
+    PROFILE_LOCK.held.write().await.insert(id.clone());
+    let restoring = crate::sync::restore_points::begin_for_test(&id).await;
+    // A script's launch that was refused gives back what it did not take.
+    release_team_lock_if_needed(&profile).await;
+    assert!(PROFILE_LOCK.holds(&id).await);
+    drop(restoring);
+    PROFILE_LOCK.forget(&id).await;
+  }
+
   #[tokio::test]
   async fn a_nested_edit_runs_under_the_outer_one() {
     let profile = crate::profile::BrowserProfile {
@@ -716,6 +891,27 @@ mod tests {
     })
     .await;
     assert_eq!(refused, Err("COOKIE_DB_UNAVAILABLE".to_string()));
+  }
+
+  #[tokio::test]
+  async fn a_lock_says_when_it_is_not_taken_to_open_the_profile() {
+    let profile = crate::profile::BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      ..Default::default()
+    };
+    let id = profile.id.to_string();
+    let paths = || async { Ok::<_, String>((acquire_path(&id), acquire_path("p2"))) };
+    assert_eq!(acquire_path(&id), format!("/{id}"));
+    let import = while_editing(&profile, paths).await.unwrap();
+    assert_eq!(import, (format!("/{id}?for=edit"), "/p2".to_string()));
+    let restore = while_restoring(&profile, paths).await.unwrap();
+    assert_eq!(restore, (format!("/{id}?for=restore"), "/p2".to_string()));
+  }
+
+  #[test]
+  fn a_release_says_when_the_browser_did_not_start() {
+    assert_eq!(release_path("p1", true), "/p1");
+    assert_eq!(release_path("p1", false), "/p1?started=0");
   }
 
   #[test]
@@ -893,9 +1089,9 @@ mod tests {
   fn releasing_depends_on_what_this_process_took_and_not_on_the_plan() {
     let source = include_str!("team_lock.rs");
     let release = source
-      .split("pub async fn release_team_lock_if_needed(")
+      .split("async fn release_held(")
       .nth(1)
-      .expect("release_team_lock_if_needed must exist");
+      .expect("release_held must exist");
     let body = &release[..release.find("\n}").unwrap_or(release.len())];
     assert!(body.contains("PROFILE_LOCK.holds("));
     assert!(!body.contains("has_active_paid_subscription"));

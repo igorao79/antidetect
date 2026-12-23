@@ -1,6 +1,7 @@
-//! Writes the profiles table's CSV export to the file the person chose (fork).
+//! Writes the CSV exports of the profiles table and of the Owl server's journal
+//! to the file the person chose (fork).
 //!
-//! The table is turned into text in the webview, from what the person sees;
+//! They are turned into text in the webview, from what the person sees;
 //! this only puts it on disk. Excel reads a CSV as the system's legacy code
 //! page unless the file starts with a UTF-8 byte order mark, which turns
 //! Cyrillic into noise, so the mark is always written.
@@ -45,7 +46,7 @@ fn write_csv(path: &Path, content: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn write_profiles_csv(path: String, content: String) -> Result<(), String> {
   write_csv(Path::new(&path), &content)?;
-  log::info!("Profiles exported bytes={}", content.len());
+  log::info!("CSV exported bytes={}", content.len());
   Ok(())
 }
 

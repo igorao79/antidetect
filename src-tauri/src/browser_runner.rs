@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod camoufox;
 mod engine_common;
+pub(crate) mod exit_record;
 mod fury;
 mod launch_network;
 pub(crate) mod launch_route;
@@ -1708,6 +1709,7 @@ impl BrowserRunner {
       .profile_manager
       .find_profile(&profile_id)
       .map_err(|e| e.to_string())?;
+    crate::sync::restore_points::refuse_restoring(&profile_id)?;
     let _profile_launch_guard = lock_profile_launch(&profile.id.to_string()).await;
 
     // A profile already open on the leased fleet is driven, not launched. This
@@ -1855,7 +1857,7 @@ async fn unwind_launch(profile: &BrowserProfile, acquired_team_lock: bool) {
   }
 
   if acquired_team_lock {
-    crate::team_lock::release_team_lock_if_needed(profile).await;
+    crate::team_lock::release_after_failed_launch(profile).await;
   }
   // Otherwise this mark sticks for the rest of the session and silently defers
   // every sync of the profile. Safe here precisely because nothing is running.
@@ -1886,6 +1888,7 @@ pub async fn launch_browser_profile_impl(
   url: Option<String>,
   options: LaunchOptions,
 ) -> Result<BrowserProfile, String> {
+  crate::sync::restore_points::refuse_restoring(&profile.id.to_string())?;
   tauri::async_runtime::spawn(launch_to_the_end(app_handle, profile, url, options))
     .await
     .map_err(|e| crate::backend_error_with_detail("INTERNAL_ERROR", e))?

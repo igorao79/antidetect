@@ -98,6 +98,19 @@ export async function trashIsOff(): Promise<boolean> {
   }
 }
 
+/**
+ * The sentence that says why restored items of these kinds do not sync, and
+ * what puts them on the server again: the fork shows no sync switch of theirs.
+ */
+export function syncStayedOffKey(
+  kinds: readonly ("profile" | TrashEntityKind)[],
+): string {
+  if (kinds.every((kind) => kind === "profile")) return "trash.restoredSyncOff";
+  return kinds.every((kind) => kind === "template")
+    ? "trash.restoredSyncOffTemplate"
+    : "trash.restoredSyncOffEntity";
+}
+
 /** Bring entities back from the trash, and say how it went. */
 export async function restoreEntities(
   kind: TrashEntityKind,
@@ -129,9 +142,7 @@ export async function restoreEntities(
         ? t("trash.restored", { name: restored[0].name })
         : t("trash.restoredMany", { count: restored.length }),
       {
-        description: syncStayedOff
-          ? t("trash.restoredSyncOffEntity")
-          : undefined,
+        description: syncStayedOff ? t(syncStayedOffKey([kind])) : undefined,
         duration: syncStayedOff ? 10000 : undefined,
         sound: "restore",
       },

@@ -22,6 +22,12 @@ pub struct FuryConfig {
   /// the exit country's, a tag such as `ru-RU` stays whatever the exit.
   #[serde(default)]
   pub language: Option<String>,
+  /// The browser downloads less for itself (`fury::traffic`).
+  #[serde(default)]
+  pub save_traffic: Option<bool>,
+  /// Load no pictures.
+  #[serde(default)]
+  pub block_images: Option<bool>,
 }
 
 impl FuryConfig {
@@ -34,7 +40,32 @@ impl FuryConfig {
     Self {
       seed: Some(seed::to_hex(seed)),
       persona: Some(persona.id),
-      language: None,
+      ..Default::default()
+    }
+  }
+
+  /// Another machine for the same person: what they chose stays.
+  pub fn on_a_new_device(&self) -> Self {
+    let fresh = Self::new_profile();
+    Self {
+      seed: fresh.seed,
+      persona: fresh.persona,
+      ..self.clone()
+    }
+  }
+
+  /// This device with the language and the switches of `choices`.
+  pub fn with_choices_of(&self, choices: &Self) -> Self {
+    Self {
+      seed: self.seed.clone(),
+      persona: self.persona.clone(),
+      language: choices
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|language| !language.is_empty())
+        .map(str::to_string),
+      ..choices.clone()
     }
   }
 
@@ -51,7 +82,7 @@ impl FuryConfig {
         .filter(|s| seed::from_hex(s).is_some())
         .or(fresh.seed),
       persona: self.persona.clone().or(fresh.persona),
-      language: self.language.clone(),
+      ..self.clone()
     }
   }
 
@@ -247,12 +278,40 @@ mod tests {
       seed: Some("00000000000004d2".into()),
       persona: None,
       language: Some("ru-RU".into()),
+      save_traffic: Some(true),
+      block_images: Some(false),
     };
     let done = stored.completed();
     assert_eq!(done.seed, stored.seed);
     assert!(done.persona.is_some());
     assert_eq!(done.language, stored.language);
+    assert_eq!(done.save_traffic, stored.save_traffic);
+    assert_eq!(done.block_images, stored.block_images);
     assert_eq!(done.completed(), done);
+  }
+
+  #[test]
+  fn a_person_changes_their_choices_and_never_the_device() {
+    let device = FuryConfig {
+      language: Some("de-DE".into()),
+      ..FuryConfig::new_profile()
+    };
+    let asked = FuryConfig {
+      seed: Some("ffffffffffffffff".into()),
+      persona: Some("someone-elses".into()),
+      language: Some("  ".into()),
+      save_traffic: Some(true),
+      block_images: None,
+    };
+    let saved = device.with_choices_of(&asked);
+    assert_eq!(saved.seed, device.seed);
+    assert_eq!(saved.persona, device.persona);
+    assert_eq!(saved.language, None, "blank is this computer's language");
+    assert_eq!(saved.save_traffic, Some(true));
+
+    let other = saved.on_a_new_device();
+    assert_ne!(other.seed, saved.seed);
+    assert_eq!(other.save_traffic, Some(true));
   }
 
   #[test]

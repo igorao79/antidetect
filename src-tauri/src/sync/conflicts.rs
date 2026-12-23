@@ -68,6 +68,19 @@ pub(super) fn note_profile_conflict(
   }
 }
 
+/// Tell the app that a profile opens without a password from now on: another
+/// computer brought back a version from before it was set. The person who does
+/// that here has just confirmed it.
+pub(super) fn note_password_gone(id: &str, name: &str) {
+  if super::restore_points::being_restored(id).is_some() {
+    return;
+  }
+  let payload = serde_json::json!({ "id": id, "name": name });
+  if let Err(e) = crate::events::emit("profile-password-gone", payload) {
+    log::warn!("Event emit failed event=profile-password-gone err=\"{e}\"");
+  }
+}
+
 /// `last_sync` for a copy just downloaded: never behind the copy's own edit
 /// time. A clock ahead on the other device would otherwise leave
 /// `updated_at > last_sync`, and the next download would look like it

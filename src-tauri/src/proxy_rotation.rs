@@ -62,8 +62,14 @@ async fn call(client: &reqwest::Client, proxy_id: &str) -> RotationResult {
     .find(|proxy| proxy.id == proxy_id)
   {
     None => refused("PROXY_NOT_FOUND"),
-    Some(proxy) => match proxy.rotation_url {
-      Some(url) => request(client, proxy_id, &url).await,
+    Some(proxy) => match &proxy.rotation_url {
+      Some(url) => {
+        let result = request(client, proxy_id, url).await;
+        if result.error.is_none() {
+          crate::browser_runner::exit_record::after_rotation(&proxy);
+        }
+        result
+      }
       None => refused("PROXY_ROTATION_URL_MISSING"),
     },
   }

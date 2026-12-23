@@ -142,7 +142,7 @@ test("the welcome shows its recording whole on a tall window and drops it on a s
     "motion-first-run",
     async (app) => {
       await app.waitForText(en.welcome.title);
-      await resize(app, 1080, 900);
+      await resize(app, 1080, 760);
       const clip = () =>
         app.execute(`
           const panel = document.querySelector('[data-slot="welcome-clip-panel"]');
@@ -164,8 +164,20 @@ test("the welcome shows its recording whole on a tall window and drops it on a s
       }
       await app.capture("onboarding-intro-short");
       await app.clickText(en.welcome.next, { roles: ["button"] });
-      await app.waitForText(en.welcome.license.title);
-      await assertContained(app, '[role="dialog"]');
+      // The fork has no licence step: the system's permissions come next, and
+      // only where one is missing.
+      const next = await app.waitFor(
+        () =>
+          app.execute(`
+            const step = document.querySelector('[data-slot="welcome-dialog"]')?.dataset.step ?? "closed";
+            return step === "intro" ? null : step;
+          `),
+        { description: "the welcome goes on from its intro" },
+      );
+      if (next !== "closed") {
+        assert.equal(next, "permissions");
+        await assertContained(app, '[role="dialog"]');
+      }
     },
     { onboardingCompleted: false },
   );
@@ -490,7 +502,7 @@ test("synchronizer rehearsal targets selected profiles and waits for actual comm
   await withApp(
     "motion-synchronizer",
     async (app) => {
-      await resize(app, 1080, 900);
+      await resize(app, 1080, 760);
       const leader = await createProfile(app, "Motion rehearsal leader");
       const first = await createProfile(app, "Motion rehearsal follower one");
       const second = await createProfile(
@@ -744,7 +756,7 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
   await withApp(
     "motion-workspace",
     async (app) => {
-      await resize(app, 1480, 900);
+      await resize(app, 1440, 760);
 
       const group = await app.invoke("create_profile_group", {
         name: "Motion research group",
@@ -866,31 +878,28 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
       await app.waitFor(
         () =>
           app.execute(`
-          const popup = document.querySelector('[data-slot="select-content"]');
+          const popup = document.querySelector('[data-slot="popover-content"]');
           return popup?.contains(document.activeElement) && !popup.closest('[aria-hidden="true"]');
         `),
         {
           description: "focused, accessibility-visible inspector proxy picker",
         },
       );
-      // Radix Select intentionally closes on window.resize. Its ownership
-      // cleanup must restore the inspector's accessibility exposure.
+      // The fork's proxy picker is a searchable popover, so unlike a Select it
+      // stays open while the inspector turns into a dialog around it.
       await resize(app, 720, 600);
       await waitForSelector(app, slot("profile-inspector"), false);
-      await waitForSelector(app, slot("select-content"), false);
+      await assertPopupReadable(app, slot("popover-content"));
+      await app.clickText(proxy.name, { roles: ["option"] });
+      await waitForSelector(app, slot("popover-content"), false);
       const inspectorAccessible = () =>
         app.execute(`
         const content = document.querySelector('[data-slot="profile-info-content"]');
         return content && !content.closest('[aria-hidden="true"]');
       `);
       await app.waitFor(inspectorAccessible, {
-        description: "inspector is accessible after Select closes on resize",
+        description: "inspector is accessible after its proxy picker closes",
       });
-      await app.clickSelector(
-        `${slot("profile-info-content")}[data-section="network"] [role="combobox"]`,
-      );
-      await app.clickText(proxy.name, { roles: ["option"] });
-      await waitForSelector(app, slot("select-content"), false);
       await app.waitFor(
         async () =>
           (await app.invoke("list_browser_profiles")).find(
@@ -900,7 +909,7 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
       );
       // The proxy is an inert local fixture. Selecting it neither starts a
       // browser nor claims the endpoint is reachable.
-      await resize(app, 1480, 900);
+      await resize(app, 1440, 760);
       await waitForSelector(app, slot("profile-inspector"));
       await app.clickSelector(
         `${slot("profile-info-section")}[data-section="overview"]`,
@@ -1031,7 +1040,7 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
       } finally {
         await app.execute(`delete window.__donutMotionOwnedPopup;`);
       }
-      await resize(app, 1480, 900);
+      await resize(app, 1440, 760);
       await waitForSelector(app, slot("profile-inspector"));
       await app.clickSelector(
         `${slot("profile-info-section")}[data-section="launch"]`,
@@ -1074,7 +1083,7 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
           "compact inspector traps keyboard focus inside the modal",
         );
       }
-      await resize(app, 1480, 900);
+      await resize(app, 1440, 760);
       await waitForSelector(app, slot("profile-inspector"));
       assert.deepEqual(
         await app.execute(`
@@ -1102,7 +1111,7 @@ test("profile inspector, group gestures, and remote handoff preserve context", a
       await app.pressShortcut({ key: "Escape" });
       await waitForSelector(app, "[cmdk-input]", false);
 
-      await resize(app, 1480, 900);
+      await resize(app, 1440, 760);
       await app.execute(`document.querySelector(arguments[0]).scrollTop = 0;`, [
         tableScroll,
       ]);

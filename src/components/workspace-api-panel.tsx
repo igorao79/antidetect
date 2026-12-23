@@ -7,10 +7,18 @@ import { LuKeyRound, LuPlus, LuServer, LuTrash2 } from "react-icons/lu";
 import { DeleteConfirmationDialog } from "@/components/delete-confirmation-dialog";
 import { IntegrationDiagnostics } from "@/components/integration-diagnostics";
 import { LoadingButton } from "@/components/loading-button";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyToClipboard } from "@/components/ui/copy-to-clipboard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   FeatureIcon,
   SECTION_LABEL_CLASS,
@@ -24,20 +32,36 @@ import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 interface ApiKey {
   id: string;
   name: string;
+  scope: string;
   createdAt: string;
   lastUsedAt?: string | null;
   stored: boolean;
 }
 
-/** What a script can call with a key, as listed on the page. */
+const KEY_SCOPES = ["full", "read"] as const;
+type KeyScope = (typeof KEY_SCOPES)[number];
+
+/** What a script can call with a key, as listed on the page; `read` marks what
+ *  a read-only key may call too. */
 const ENDPOINTS = [
-  { method: "GET", path: "/v1/members", key: "members" },
-  { method: "DELETE", path: "/v1/members/{id}", key: "removeMember" },
-  { method: "POST", path: "/v1/invites", key: "createInvite" },
-  { method: "GET", path: "/v1/invites", key: "invites" },
-  { method: "DELETE", path: "/v1/invites/{id}", key: "revokeInvite" },
-  { method: "GET", path: "/v1/profiles", key: "profiles" },
-  { method: "GET", path: "/v1/profile-locks", key: "locks" },
+  { method: "GET", path: "/v1/members", key: "members", read: true },
+  { method: "GET", path: "/v1/profiles", key: "profiles", read: true },
+  { method: "GET", path: "/v1/profile-locks", key: "locks", read: true },
+  { method: "GET", path: "/v1/activity", key: "activity", read: false },
+  {
+    method: "DELETE",
+    path: "/v1/members/{id}",
+    key: "removeMember",
+    read: false,
+  },
+  { method: "POST", path: "/v1/invites", key: "createInvite", read: false },
+  { method: "GET", path: "/v1/invites", key: "invites", read: false },
+  {
+    method: "DELETE",
+    path: "/v1/invites/{id}",
+    key: "revokeInvite",
+    read: false,
+  },
 ] as const;
 
 /**
@@ -48,8 +72,10 @@ export function WorkspaceApiPanel() {
   const { t, i18n } = useTranslation();
   const { workspace, loaded } = useWorkspace();
   const nameId = useId();
+  const scopeId = useId();
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [name, setName] = useState("");
+  const [scope, setScope] = useState<KeyScope>("full");
   const [creating, setCreating] = useState(false);
   const [checkedKey, setCheckedKey] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
@@ -77,14 +103,17 @@ export function WorkspaceApiPanel() {
   const create = async () => {
     setCreating(true);
     try {
-      const key = await invoke<string>("create_workspace_api_key", { name });
+      const key = await invoke<string>("create_workspace_api_key", {
+        name,
+        scope,
+      });
       await navigator.clipboard.writeText(key).catch(() => undefined);
       showSuccessToast(t("integrations.server.keyCreated"));
       setName("");
-      await load();
     } catch (error) {
       showErrorToast(translateBackendError(t, error));
     } finally {
+      await load();
       setCreating(false);
     }
   };
@@ -112,6 +141,9 @@ export function WorkspaceApiPanel() {
       setRevoking(null);
     }
   };
+
+  const scopeLabel = (value: string) =>
+    t(`integrations.server.scopes.${value === "read" ? "read" : "full"}`);
 
   const formatDate = (iso: string) =>
     new Date(iso).toLocaleDateString(i18n.language, {
@@ -184,6 +216,7 @@ export function WorkspaceApiPanel() {
                         })}
                   </span>
                 </div>
+                <Badge variant="soft">{scopeLabel(key.scope)}</Badge>
                 {key.stored && (
                   <Button
                     variant="subtle"
@@ -224,6 +257,29 @@ export function WorkspaceApiPanel() {
               onChange={(event) => setName(event.target.value)}
             />
           </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={scopeId}>{t("integrations.server.keyScope")}</Label>
+            <Select
+              value={scope}
+              onValueChange={(value) => setScope(value as KeyScope)}
+            >
+              <SelectTrigger
+                id={scopeId}
+                variant="soft"
+                className="w-[160px]"
+                data-testid="workspace-key-scope"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {KEY_SCOPES.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {scopeLabel(value)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <LoadingButton
             type="submit"
             variant="soft"
@@ -234,6 +290,9 @@ export function WorkspaceApiPanel() {
             {t("integrations.server.createKey")}
           </LoadingButton>
         </form>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {t(`integrations.server.scopeHints.${scope}`)}
+        </p>
       </SettingsPanel>
 
       {checkedKey && (
@@ -261,6 +320,9 @@ export function WorkspaceApiPanel() {
               <span className="text-muted-foreground">
                 {t(`integrations.server.endpoint.${endpoint.key}`)}
               </span>
+              {endpoint.read && (
+                <Badge variant="soft">{scopeLabel("read")}</Badge>
+              )}
             </li>
           ))}
         </ul>

@@ -57,7 +57,7 @@ Fork-specific rules:
   sealed values as TEXT. A value that cannot be opened fails the read, export or copy
   (`COOKIE_DECRYPT_FAILED`) instead of coming out empty; one that opens to something other than
   text is left out and counted in the log. Existing profiles are not moved to it. The core
-  resolves no names itself (`--host-resolver-rules`), keeps its cache in the profile
+  resolves no names itself (`fury/lookups.rs`), keeps its cache in the profile
   (`--disk-cache-dir`; `fury/old_cache.rs` removes the older ones) and announces its IPv4 exit in
   WebRTC. `fury::live_test` (ignored; `OWL_FURY_CORE=<Fury.app>`) launches a real core headless
   and checks that. The Mac archive carries AppleDouble entries (`._*`, a Mac tar's extended
@@ -169,7 +169,11 @@ Fork-specific rules:
   harness and `scripts/scenarios` need it; a test of the refusal passes `0`). Each launch asks its
   route once (`browser_runner/launch_route.rs`): a profile placed by its exit proves the route by
   measuring the exit through its own local proxy, and the proxy or VPN itself is asked only when
-  that takes over 2 s or fails; a route no probe can judge passes. The checks the interface makes
+  that takes over 2 s or fails; a route no probe can judge passes. The local proxy follows the
+  profile's bypass rules, and one that covers a lookup host (`ip_utils::lookup_is_bypassed`) would
+  give this computer's own address, so such a launch measures through a throwaway worker of the
+  same upstream without them, never through the local proxy (`launch_route::launch_exit`; always
+  asked by name, so an IP range never covers it). The checks the interface makes
   before a launch use stored answers and no network. A launch that follows its exit is refused
   with `EXIT_LOCATION_UNKNOWN` when the exit cannot be measured or placed and the proxy has no
   valid earlier check (`engine_common::located_exit`). A profile's launch hook is called through
@@ -324,7 +328,10 @@ Fork-specific rules:
   block), never in `cookies.sqlite`. Reading, export, copy and the Cookie section's count merge
   them with the database's from the newer of the two files, so a transferred login keeps its
   session cookie; imports write them with the 30-day lifetime session cookies already get. A
-  profile that never ran shows no cookies instead of an unavailable store. The Cookie section's
+  profile that never ran shows no cookies instead of an unavailable store. Replacing a site's
+  cookies takes its session cookies out of the session files too (`remove_hosts`, the browser
+  stopped), or the resumed session would bring the old login back beside the new one; only the
+  `cookies` field is parsed, the tabs go back as the text they were. The Cookie section's
   "Copy" makes that profile the source and offers the others as targets
   (`fixedSourceProfileId` in `cookie-copy-dialog.tsx`); the row menu's "copy cookies to
   profile" keeps it the target. "Select all" there takes every target, and on the cookie list
@@ -366,7 +373,9 @@ Fork-specific rules:
   (`sync/change-feed.ts`; S3 is still listed every few seconds), a write takes turns per key and
   is refused with 507 when under 200 MB are free (`/readyz` then answers 503). Restore points
   (`sync/restore-points.ts`, upstream's `/v1/objects/snapshots/*`) are hard links on disk, the
-  newest three of each kind. `node dist/cli backup | restore | new-database` in the container
+  newest three `auto` and `manual` ones of each member, and `before`, which a restore makes
+  (below).
+  `node dist/cli backup | restore | new-database` in the container
   (README): a server refuses to start with a new members database beside stored profiles.
   `package-lock.json` and the base image's digest pin what `docker compose up --build` installs.
 - The Owl server has an API for scripts (`workspace_api.rs`, `workspace-api-panel.tsx`,
@@ -387,15 +396,28 @@ Fork-specific rules:
   switching back turns it on again, so nothing of one server reaches another. Leaving a server
   ends the membership there (`DELETE /v1/me`), forgets it and leaves its entities as local copies
   with sync off. A switch or a leave waits while a shared profile is open
-  (`WORKSPACE_PROFILES_RUNNING`).
+  (`WORKSPACE_PROFILES_RUNNING`). A profile of the server in use may name a proxy, VPN, group,
+  extension or extension group of another joined server: one listed in that server's entry, or
+  put there by this computer (`sync/shared_here.rs`). It is never shared for that
+  (`companions::is_withheld`, asked first by every record's sync and by the
+  `enable_*_sync_if_needed` helpers in `engine.rs`); the profile syncs without it, and other
+  members' launches answer `PROFILE_PROXY_MISSING`. The computer that sends such a profile says so
+  once (`companions-withheld`, `use-withheld-companion-notices.ts`). The notice's "Share here"
+  turns on the record's own sync (`set_*_sync_enabled`), which takes it off the other server's
+  list (`take_from_others`) and settles every open notice that names it; the fork's tables hide
+  those switches, so it is the only way there. A record the server in use has as well (shared on
+  both, or a member of both) is looked up there first (`updates_withheld`, a `stat` of the record
+  and its tombstone): a newer copy comes down with the local switch left off, the local one never
+  goes up over it, and there is no notice. There is one local copy for both servers, so what came
+  from one goes to the other after a switch when it is the newer one.
 - What a sync may not lose (fork; the rules of the Sync section below still hold). A download is
   staged beside the profile, every file checked against the manifest's hash and size, and put in
   place at once (`sync/incoming.rs`), so a transfer cut in the middle leaves the profile as it
   was; one cut while its files were being moved in is finished at the next start and before a
   launch, which answers `PROFILE_STILL_SYNCING` when it cannot be. A profile changed on both sides
   since its last sync keeps this computer's copy in use and the other one is kept first
-  (`sync/conflict_copy.rs`): as a restore point, or, on a server without them (the Owl server), in
-  this computer's local backups. A copy that cannot be kept is not overwritten
+  (`sync/conflict_copy.rs`): as a restore point, or, on a server without them (an older Owl
+  server), in this computer's local backups. A copy that cannot be kept is not overwritten
   (`SYNC_OTHER_COPY_NOT_KEPT`). A record read before a transfer is never written back after it
   (`sync/records.rs`), and fields a version does not know stay in the record (`unknown_fields.rs`;
   every struct that syncs carries `extra`, flattened). An edit stamps `updated_at` with
@@ -593,7 +615,9 @@ Fork-specific rules:
   the local network, so such links are refused when parsed. A proxy of type `https` is a plaintext
   hop, `httpstls` is TLS to the proxy; checks and launches agree on this (`reqwest_upstream_url`).
 - Text with proxies is read by `proxy_text.rs`. A line that reads in two ways is reported as
-  ambiguous, and a login is never changed to make a line fit.
+  ambiguous, and a login is never changed to make a line fit. An IP address with a port before
+  the `@` is the host unless another follows it; otherwise a line with a scheme is read as a URL,
+  login first. A word that is no proxy type before `://` is refused, never taken for a login.
 - Both local APIs are served through `local_api_guard.rs`: it raises the open-file limit, closes
   requests that are never finished, caps connections and refuses requests a web site sends. An
   edit through the REST or Octo API goes through `profile/edit.rs`: every value is checked first,
@@ -643,6 +667,179 @@ Fork-specific rules:
   The GeoIP database is looked up at GitHub at most once in 10 minutes and used only when its
   SHA-256 matches the release's `digest`. The Cloudflare page is offered only where its script
   exists (`cloudflare_available`).
+- Profiles from a table (`profile_table/`: `reader`, `delimited`, `xlsx`, `checks`, `names`,
+  `plan`, `preview`, `create`): `read_profile_table` turns a pasted text or a picked or dropped
+  file (CSV, TSV, TXT, XLSX through `calamine`, JSON as text; UTF-8, UTF-16, windows-1251; 16
+  MB, 1000 rows) into rows of text, the dialog maps columns to `TableRow`s, and `plan()` alone
+  decides what they make: `preview_profile_table` shows the plan, `create_profiles_from_table`
+  carries it out, so both give a row the same name, proxy and group. The checks are the app's
+  own (`profile::edit`, `cookie_paste`, `proxy_text`), called and not copied. Identical proxies
+  are stored once, none is tried, and a row that fails takes back the profile, proxy and group
+  made only for it. A proxy cell may also be the exact name of a stored proxy, as in Owl's CSV
+  export. `Shop;user:pass@host:80` also reads as one proxy, so `delimited.rs` decides whether the
+  delimiter divides cells or belongs to the logins: it divides when a cell before it is a proxy
+  with a login or a proxy type, or when what stands before the proxies differs from line to
+  line. Cookies, a 2FA key or a rotation link that cannot be written are warnings. The log gets
+  counts and codes only. The run shares `BulkRun` with template batches, and Fury's choices
+  reach a profile through `FuryConfig::with_choices_of` in both.
+- Profiles from a table (`src/components/profiles-from-table/`, `src/lib/profile-table/`;
+  backend `profile_table/`): New's menu, the palette, Mod+Shift+I or the empty list open a
+  dialog that takes pasted cells or a CSV, TSV, TXT, XLSX or JSON file, shows what each column
+  was taken for (`columns.ts`, names in `aliases.ts`, exports of Octo, Dolphin, AdsPower and
+  GoLogin among them; what neighbours decide, such as whose login it is, in `header-fields.ts`),
+  then every row with its problems, and only then makes the profiles. The frontend sends all
+  rows with the shared settings (a `TemplateSettings`) to `preview_profile_table` after every
+  change and to `create_profiles_from_table`; rows with an error are not made. Issue codes are
+  translated under `profileTable.issues`, with the preview row's final name as `{{name}}`. An
+  account login goes to the note, an account password is left out, since notes sync in the
+  clear. The dialog stays mounted once opened: closing it keeps the text and a creation under
+  way. A paste of 200,000 characters or more is opened like a file, without a text area.
+- Moving in from other products (`scripts/migrate/`, `src/lib/profile-table/{aliases,json}.ts`):
+  `export.mjs <octo|dolphin|adspower|gologin> --out file.json` reads the owner's profiles
+  through the product's API (key from `ANTIDETECT_API_KEY`) into `{ "owl_profiles": 1,
+  "profiles": [...] }`, mode 0600, at each product's pace; it converts with the same `json.ts`
+  the table import uses for raw API answers. GoLogin revokes a key on 429, so it is never
+  retried. Column names per product are in `aliases.ts` with the page each list comes from.
+- Cookie files for many profiles (`cookie_files.rs`, `cookie_files/{matching,reading}.rs`,
+  `cookie-files-dialog.tsx`, `use-cookie-file-import.ts`, `src/lib/cookie-files.ts`; "Import
+  cookies from files" in the selection bar's menu, the menu beside New and the command palette):
+  one file per profile, up to 500 files, 8 MB each and 64 MB in all. `match_cookie_files` writes
+  nothing and finds each file's profile: an Owl profile id in the name, then the name without
+  what exporters add (`dolphin-anty-cookies-<Name>-<Id>`, Owl's `<Name>_cookies`, `(1)`, a
+  timestamp; case, spaces and `_` for refused characters do not matter), then a unique common
+  start, which is only similar and not imported until the person accepts it (each row, or all at
+  once). A name is looked up at every length, from the full one to what is left without the
+  additions, in any spelling; when that leads to different profiles the person decides
+  (`Shop_cookies.json`, Owl's own export of `Shop`, with a profile `Shop cookies` beside it, or
+  `Shop (2).txt`, a browser's second download, with a profile `Shop (2)`). Two profiles of one
+  name or two files for one profile are left to the person as well. A JSON object of
+  `name -> cookies` is split when a key names a profile, or when there are several and none
+  looks like a host; an object keyed by site is one file. `import_cookie_files` writes through
+  `CookieManager::import_paste_after`, one file after another in the order shown, clears a site
+  of a profile once per run in replace mode (so a second file for the profile keeps what the
+  first wrote), one import at a time (`COOKIE_FILES_BUSY`), skips a profile protected from bulk
+  actions, reports every file and emits `cookie-files-progress`; `cancel_import_cookie_files`
+  stops before the next file and answers whether there was a run to stop. The dialog sends no
+  row it shows as blocked (running, sealed, open at another member by the lock list the app
+  already holds). Replacing cookies in a Firefox store is one transaction, as in a Chromium one.
+  The parser (`cookie_paste.rs`) also reads Cookie Quick Manager's "Host raw"/"Name raw"
+  objects, which Octo documents, and AdsPower's whole API answer, and keeps a readable expiry
+  beside `session: true`, which AdsPower puts on every cookie.
+- Last exit (`profile/last_exit.rs`, `browser_runner/exit_record.rs`, `last-exit.tsx`,
+  `use-exit-change-notices.ts`): `profile_exits.json` keeps, per device and never synced, each
+  profile's last exit and the one before (IP, country, time zone, time, proxy or VPN id, a
+  digest of what the proxy dials, password included, keyed with the install's vault key), and
+  the route of its latest launch (`session`): an exit belongs to the proxy the browser was
+  launched through, whatever the profile names by then.
+  Purged with the profile, never logged. Camoufox and Fury record the exit their launch measured
+  itself. When it measured none (automatic location off, an exit from a gate or the proxy's last
+  check) or the provider accepted an IP change (20 s later), it is measured in the background
+  through a throwaway worker without bypass rules
+  (`proxy_reconnect::exit_of_session`), never the session's own, whose failures would count
+  against its route; once per proxy, with one more try after 30 s. A country other than the last
+  known one through the same proxy or VPN sets `changed_from` and sends
+  `profile-last-exit-changed` with `warn`: one toast (`exit-change`) that later profiles join, a
+  mark on the row until it is dismissed or a launch comes out in the same country as the one
+  before. A reconnect is recorded silently, its banner tells it. No warning for generator
+  proxies whose login (`__cr.`) names no country or several, nor with
+  `exit_change_warning_disabled`. The "Last exit" column is opt-in (`OPT_IN_COLUMNS`).
+- The Owl server keeps a journal (`donut-sync/src/workspace/activity.*`, table `activity`, 90
+  days and at most 100 000 rows; `workspace_activity.rs`, `workspace-activity.tsx`,
+  `src/lib/workspace-activity.ts`; the Activity section of the Server tab, owner only). The
+  server records what it sees: members, invites, keys, profiles opened and closed (from the
+  profile locks, with the time held, only for a profile on the server; opened again within a
+  minute is one entry; released with `?started=0` it is a launch that failed), shared, no longer
+  shared, restore points. Above the row limit whoever wrote most loses the oldest first, and
+  each member has hourly limits (shared profiles count with the reported edits). Edits it cannot
+  see come from the apps: `team_activity::record`
+  also hands them to `workspace_activity`, which posts them to `POST /v1/activity` (members
+  only, 50 a call, actor from the token, fixed actions, field names and never values). Only call
+  `record` for what syncs to the server in use (`config_entities::report_edit` for templates and
+  statuses). What waits belongs to one server and is dropped on a switch or a leave; other
+  losses are counted and sent as `journal.missing`. Work the app does by itself runs inside
+  `workspace_activity::by_itself(reason, ..)` and is not written as the member's act (an expired
+  proxy). A 404 (older server) turns reporting off until the next join, switch or start. `GET
+  /v1/activity` answers in the shape of Donut's cloud, so `team-activity-log.tsx` shows both,
+  given an `ActivitySource`. Never recorded: sites, cookies, passwords, proxy addresses, notes. A
+  proxy or VPN whose name holds a host, an address or a port goes in without a name
+  (`holds_address` in the app, `ADDRESS_LIKE` on the server: change both).
+  An API key has a `scope`: `full`, or `read`, which may only GET `/v1/me`, `/v1/members`,
+  `/v1/profiles` and `/v1/profile-locks` (`READ_KEY_ROUTES` in `auth.guard.ts`: a new route is
+  closed to it until listed). An older server answers a key without `scope`; asked for a read
+  key it makes a full one, which the app revokes at once (`WORKSPACE_SERVER_OUTDATED`). Its hash
+  is stored with a `read:` prefix, so a server rolled back to an older version does not know it.
+- Earlier versions of a shared profile (`sync/restore_points.rs`, `restore-points.tsx`, the row
+  menu's "Earlier versions"; server side `donut-sync/src/sync/restore-points*.ts`). A restore
+  runs under `team_lock::while_restoring` (lock purpose `restore`, not in the journal): this
+  computer's copy is synced up, and `restore-files` keeps what the server has as a `before`
+  point (held 7 days, the first and the ten newest; none when a point already has the same
+  files) and swaps the files in one turn. No launch of the profile starts there meanwhile
+  (`PROFILE_BEING_RESTORED`). The server refuses it with 409 while another member's lock or
+  another device's lease is on the profile, takes the live manifest away first and writes it
+  back last, makes readers and writers of that profile wait, and finishes a restore it was
+  stopped in at its next start or the next request for that profile, or puts the `before` files
+  back under the manifest it took away, whose bytes are in its note (`snapshots/restoring/`): a
+  `before` that is an older version with the same files has no marker of the last restore. If
+  neither works the profile answers 503 `RESTORE_UNFINISHED` until it is taken off the server. A
+  version with a missing or changed file is refused first (`SNAPSHOT_DAMAGED`). The app sends
+  `restore-files` once, never again after a broken connection: the second answer would not say
+  that the first `before` was incomplete. The daily `auto` copy, made after an upload, is one a
+  day for the profile and not for each computer; an incomplete one does not count
+  (`newest_auto`). A sync tells the server which restore it began from (`lastRestore`,
+  `sync/begun.rs`); after a newer one its links, uploads and manifest get 409
+  `PROFILE_RESTORED`, and it starts over. On S3 only the app's second look at the manifest
+  protects that. The manifest carries `restoredAt` from then on: a device whose
+  `.donut-sync/restored` differs puts its own copy into local backups, a decrypted leftover
+  included (`password::give_up_copy`; while the profile is locked that sync waits,
+  `PROFILE_LOCKED`, and nothing is written out), and takes the server's, whatever it changed.
+  The password state follows the version (`password::adopt_open`, `adopt_seal`); a version
+  encrypted with another password is refused with `RESTORE_POINT_OTHER_KEY` before anything
+  changes, and a restore whose end is unknown answers `RESTORE_POINT_UNFINISHED` and queues a
+  sync, once this computer's copy is put away; if it cannot be, `RESTORE_POINT_COPY_NOT_KEPT`,
+  and `.donut-sync/owed` makes the next sync try first. Any member restores; deleting, and going
+  back to a version without a password or with an earlier one, are for the sharer or the owner,
+  and members cannot write under `snapshots/` themselves.
+- A trash entry notes the server its item synced with (`server` in `entity_trash.rs` and
+  `profile/trash.rs`). Restored under another server it stays off and waits in that server's
+  entry in `workspaces.json` (`restored`); `workspace_servers::resume_waiting` turns its sync
+  on, tombstone first, once that server is in use, which is looked at again right before. It
+  waits no longer once it was shared with another server (`claim`, on a switch or a leave). A
+  syncing profile uploads a private proxy, VPN or group whatever its own switch says, so a restored
+  one goes back only when all it uses syncs there already, or did when it was deleted
+  (`companions` in its trash manifest, `sync/companions.rs`) and is parked for no other server;
+  otherwise it stays local and `restored-left-out` says so in a toast. An entry without a server
+  note (from an older version) goes back by itself unless another Owl server than the one in use is
+  joined (`is_home`). One whose server the app has left stays local too. The toasts name what
+  puts it on the server again (`syncStayedOffKey`), never a sync switch: the fork shows none.
+- "Save traffic" and "Do not load pictures" (`save_traffic`, `block_images` in `CamoufoxConfig`
+  and `FuryConfig`; `traffic-saver-fields.tsx`; bulk edit, templates, clones, and flat fields of
+  the same names on the REST API's profiles). Camoufox (`SAVER_PREFS` in
+  `camoufox/user_prefs.rs`): "Block Audio and Video", and media read 30 s ahead. A site can
+  notice that videos wait, a click anywhere on the page lets it start them, and silent looping
+  clips stand still. The autoplay pref is written when the switch goes on and taken back when it
+  goes off, not at every launch, so the person's own choice in Firefox's settings stays
+  (`owl.<pref>` in `prefs.js` remembers which it was). `media.preload.auto` stays out: at 2
+  Firefox 159 fetches the whole of an `<audio preload="auto">`. Fury (`fury/traffic.rs`):
+  Chromium has no setting against muted autoplay, `preload` or `<link rel=prefetch>`, so the
+  switch only cuts what the browser downloads for itself: the address bar's on-device model
+  (`SAVER_DISABLED_FEATURES` in `fury/process.rs`) and component updates. Those wait only while
+  the profile has a version of Widevine and certificate lists less than 14 days old by the date
+  inside `PKIMetadata/<version>/ct_config.pb`, which a clone carries along; the folders alone
+  prove nothing, Chromium makes them at its first start. Never use `--disable-component-update`:
+  Widevine would not load. `what_the_traffic_switches_save` in both `live_test.rs` (ignored;
+  `OWL_TRAFFIC_MEDIA`, and `OWL_FURY_CORE` or `OWL_CAMOUFOX_APP`) measures it through the
+  counting proxy of `traffic_bench.rs`.
+- Chromium settings Owl makes for a Fury profile go through `fury/settings.rs`: written into
+  `Local State` and `Default/Preferences` before every launch, noted under `owl_settings`, and
+  taken back only while they are still Owl's. When they cannot be written the launch is refused
+  (`PROFILE_SETTINGS_NOT_WRITTEN`, as for Camoufox's `user.js`). `fury/lookups.rs` keeps the core
+  from asking this computer's resolver (names a page gives WebRTC as STUN or TURN servers):
+  "Use secure DNS" in strict mode with a provider on a port Chromium never connects to.
+  `--host-resolver-rules` does the same but shows Chromium's "unsupported command-line flag" bar,
+  so it is passed only on Windows computers in a domain or with Chromium policies, where Chromium
+  ignores the setting. `--component-updater=disable-background-downloads` keeps component
+  downloads on the browser's own network stack, and so on its proxy. Check a new switch against
+  `kBadFlags` in Chromium's `bad_flags_prompt.cc`.
 - Put fork code in its own modules and keep edits to upstream files small, so upstream merges stay
   easy. Fork modules:
   `browser_runner/{launch_network,launch_route,engine_common,camoufox,fury}.rs`,
@@ -653,16 +850,20 @@ Fork-specific rules:
   `plain_http.rs`, `domain_index.rs`, `proxy_text.rs`, `workspace_host_keys.rs`,
   `proxy_manager/adoption.rs`, `ephemeral_dirs/macos_ram_disk.rs`,
   `vpn_extension_detect/firefox_scan.rs`, `octo_compat_api/`,
-  `sync/{incoming,conflict_copy,records,retries,owed_deletes,shared_here,withdraw}.rs`,
+  `sync/{incoming,conflict_copy,records,retries,owed_deletes,shared_here,withdraw,companions}.rs`,
   `profile/{after_exit,camoufox,fury}.rs`, `ssh_upstream.rs`, `cookie_robot.rs`,
   `dropped_files.rs`, `octo_compat_api.rs`, `synchronizer_bidi.rs`, `profile_tasks.rs`,
   `profiles_export.rs`, `proxy_expiry.rs`, `proxy_replace.rs`, `proxy_reconnect.rs`,
   `profile/{quick,clone_copies,edit,bulk_lock,sealed_swap,seal_salt}.rs`, `proxy_generator/`,
   `workspace.rs`, `workspace_deploy.rs` (with `workspace_deploy.sh` and `build_owl_server.rs`),
-  `workspace_servers.rs`, `workspace_api.rs`, and on the frontend `camoufox-config-dialog.tsx`,
+  `workspace_servers.rs`, `workspace_api.rs`, `workspace_activity.rs`, `profile_table/`,
+  `cookie_files.rs` with `cookie_files/`, `profile/{last_exit,unfinished}.rs`,
+  `browser_runner/exit_record.rs`, `traffic_bench.rs` (tests), and on the frontend `camoufox-config-dialog.tsx`,
   `shared-camoufox-config-form.tsx`, `cookie-robot-dialog.tsx`, `interface-language-field.tsx`,
   `workspace-page.tsx`, `workspace-share-dialog.tsx`, `workspace-deploy-form.tsx`,
-  `workspace-server-list.tsx`, `workspace-api-panel.tsx`, `proxy-generator-*.tsx`; on the server
+  `workspace-server-list.tsx`, `workspace-api-panel.tsx`, `workspace-activity.tsx`,
+  `profiles-from-table/`, `cookie-files-dialog.tsx`, `last-exit.tsx`, `traffic-saver-fields.tsx`,
+  `fury-config-form.tsx`, `profile-info/engine-settings-section.tsx`, `proxy-generator-*.tsx`; on the server
   `donut-sync/src/storage/`, `donut-sync/src/workspace/` and `donut-sync/src/cli.ts`.
 - Keep the AGPL license and upstream copyright notices.
 - Commit only when the user asks.
@@ -719,10 +920,11 @@ running dev app):
   credentials. Their expectations follow the fork (rebranded strings, no paid gates, Wayfern
   picked in the create dialog because it is the engine the harness registers), and the fork's
   own surfaces have tests there (Cookie Robot, SSH proxy form, profile series, command
-  contracts). Three ui tests ask for a 900 px tall window and cannot pass on a 1280x832
-  display; `browser` needs `WAYFERN_TEST_TOKEN` and `network` needs Docker. `sync` starts the
-  fork's NestJS server over an rclone S3, without Docker, and its restore points, once only in
-  upstream's Rust server, are there now too (not run against the app yet).
+  contracts). The inspector test needs a window 1440 px wide, so it cannot pass on a 1280x832
+  display, and the ui suite needs the display on (`caffeinate -d -u`): with it asleep no frames
+  are drawn and tests time out. `browser` needs `WAYFERN_TEST_TOKEN` and `network` needs Docker.
+  `sync` starts the fork's NestJS server over an rclone S3, without Docker, and covers its
+  restore points.
 - After a browser exits, `profile/after_exit.rs` drops an ephemeral profile's data, applies
   clear-on-close and deletes a temporary profile, on a stop and when the user closes the
   window. Wayfern has the same steps inline in `browser_runner.rs`.

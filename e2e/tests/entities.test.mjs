@@ -1273,6 +1273,161 @@ test("extensions, extension groups, VPN storage, DNS rules, and event-backed ass
   });
 });
 
+test("cookie files go to the profiles they are named after, and a corrected one follows the correction", async () => {
+  await withApp("entities-cookie-files", async (app) => {
+    const cookies = (name, domain) =>
+      JSON.stringify([
+        { name, value: `${name}-value`, domain, expirationDate: 2_000_000_000 },
+      ]);
+    const alpha = await createProfile(app, "Shop Alpha");
+    const beta = await createProfile(app, "Shop Beta");
+    const gamma = await createProfile(app, "Shop Gamma");
+    const delta = await createProfile(app, "Shop Delta");
+    const sealed = await createProfile(app, "Shop Sealed");
+    await app.invoke("set_profile_password", {
+      profileId: sealed.id,
+      password: "correct horse battery staple",
+    });
+    const files = [
+      {
+        name: "dolphin-anty-cookies-Shop Alpha-123456.txt",
+        content: cookies("alpha", "alpha.example"),
+      },
+      {
+        name: "shop beta_cookies.json",
+        content: cookies("beta", "beta.example"),
+      },
+      { name: "export 7.json", content: cookies("gamma", "gamma.example") },
+      {
+        name: "Shop Sealed.json",
+        content: cookies("sealed", "sealed.example"),
+      },
+      {
+        name: "Shop Delta spring.json",
+        content: cookies("delta", "delta.example"),
+      },
+    ];
+
+    const matches = await app.invoke("match_cookie_files", {
+      files,
+      profileIds: null,
+    });
+    assert.deepEqual(
+      matches.map((match) => match.profileId),
+      [alpha.id, beta.id, null, sealed.id, delta.id],
+    );
+    assert.deepEqual(
+      matches.map((match) => match.approximate),
+      [false, false, false, false, true],
+    );
+    assert.equal(matches[0].matchedBy, "name");
+    assert.equal(matches[0].cookies, 1);
+    assert.deepEqual(matches[0].sites, ["alpha.example"]);
+    assert.match(matches[3].blockedBy, /COOKIE_IMPORT_PROFILE_PROTECTED/);
+    assert.equal(
+      (await app.invoke("read_profile_cookies", { profileId: alpha.id }))
+        .total_count,
+      0,
+      "matching writes nothing",
+    );
+    assert.equal(
+      await app.invoke("cancel_import_cookie_files"),
+      false,
+      "nothing runs, so nothing is stopped",
+    );
+
+    // The dialog: the same files. The similar name waits for a yes, the unknown
+    // one for a profile, and the profile with a password is left out.
+    await app.clickSelector('[data-slot="new-profile-menu"]');
+    await app.clickSelector('[data-slot="cookie-files-action"]');
+    await app.waitForText("Drag cookie files here");
+    await app.execute(
+      `const input = document.querySelector('[data-slot="cookie-files-input"]');
+       const data = new DataTransfer();
+       for (const file of arguments[0]) {
+         data.items.add(new File([file.content], file.name));
+       }
+       input.files = data.files;
+       return input.dispatchEvent(new Event("change", { bubbles: true }));`,
+      [files],
+    );
+    await app.waitForText("No profile has this name. Choose one.");
+    await app.waitForText("1 file is matched by a similar name only.");
+    await app.waitForText("Import into 2 profiles");
+    await app.clickText("Accept all similar", { roles: ["button"] });
+    await app.waitForText("Import into 3 profiles");
+    await app.clickSelector('[aria-label="Profile for export 7.json"]');
+    await app.clickText("Shop Gamma", { roles: ["option"] });
+    await app.clickText("Import into 4 profiles", { roles: ["button"] });
+    await app.waitForText("Cookies imported into 4 profiles");
+    await app.waitForText("1 file was left out.");
+
+    for (const [profile, name] of [
+      [alpha, "alpha"],
+      [beta, "beta"],
+      [gamma, "gamma"],
+      [delta, "delta"],
+    ]) {
+      const stored = await app.invoke("read_profile_cookies", {
+        profileId: profile.id,
+      });
+      assert.equal(stored.total_count, 1, profile.name);
+      assert.equal(stored.domains[0].cookies[0].name, name);
+      assert.equal(stored.domains[0].cookies[0].value, `${name}-value`);
+    }
+
+    // A file that cannot be written is reported and does not stop the rest.
+    const outcomes = await app.invoke("import_cookie_files", {
+      items: [
+        { ...files[3], profileId: sealed.id },
+        { ...files[2], profileId: "not-a-profile" },
+        { ...files[0], profileId: alpha.id },
+      ],
+      mode: "merge",
+      includeExpired: false,
+    });
+    assert.match(outcomes[0].error, /COOKIE_IMPORT_PROFILE_PROTECTED/);
+    assert.match(outcomes[1].error, /PROFILE_NOT_FOUND/);
+    assert.equal(outcomes[2].error, null);
+    assert.equal(outcomes[2].result.overwritten, 1);
+
+    // Two files for one profile: a replace clears the site once, so the second
+    // file keeps what the first one wrote.
+    const pair = await app.invoke("import_cookie_files", {
+      items: ["first", "second"].map((name) => ({
+        name: `${name}.json`,
+        content: cookies(name, "beta.example"),
+        profileId: beta.id,
+      })),
+      mode: "replaceMatchingSites",
+      includeExpired: false,
+    });
+    assert.deepEqual(
+      pair.map((outcome) => outcome.error),
+      [null, null],
+    );
+    const replaced = await app.invoke("read_profile_cookies", {
+      profileId: beta.id,
+    });
+    assert.deepEqual(
+      replaced.domains[0].cookies.map((cookie) => cookie.name).sort(),
+      ["first", "second"],
+    );
+
+    // The import is a bulk action, so a profile protected from those is left.
+    await app.invoke("update_profile_bulk_locked", {
+      profileId: alpha.id,
+      bulkLocked: true,
+    });
+    const [guarded] = await app.invoke("import_cookie_files", {
+      items: [{ ...files[0], profileId: alpha.id }],
+      mode: "merge",
+      includeExpired: false,
+    });
+    assert.match(guarded.error, /PROFILE_BULK_LOCKED/);
+  });
+});
+
 test("cookie import/copy/export, profile encryption, and traffic-stat read/clear paths", async () => {
   await withApp("entities-cookies-password", async (app) => {
     const source = await createProfile(app, "Cookie Source");
@@ -1966,6 +2121,64 @@ test("bulk edit changes only the ticked settings, checks every value first, and 
   });
 });
 
+test("the traffic switches are stored on Camoufox and Fury, by bulk edit, settings, template and clone", async () => {
+  await withApp("entities-traffic-saver", async (app) => {
+    const create = (name, browserStr, camoufoxConfig) =>
+      app.invoke("create_browser_profile_new", {
+        name,
+        browserStr,
+        version: TEST_BROWSER_VERSION,
+        releaseType: "stable",
+        camoufoxConfig,
+      });
+    const camoufox = await create("Saver Camoufox", "camoufox", {
+      fingerprint: '{"seed":1}',
+    });
+    const fury = await create("Saver Fury", "fury");
+    const stored = async (id) =>
+      (await app.invoke("list_browser_profiles")).find((p) => p.id === id);
+    const switches = (config) => [config.save_traffic, config.block_images];
+
+    const patch = { save_traffic: true, block_images: true };
+    const profileIds = [camoufox.id, fury.id];
+    const edit = () =>
+      app.invoke("bulk_update_profiles", { profileIds, patch });
+    assert.equal(await edit(), 2);
+    assert.equal(await edit(), 0, "the same again changes nothing");
+    await app.restart();
+    const saved = await stored(camoufox.id);
+    assert.deepEqual(switches(saved.camoufox_config), [true, true]);
+    assert.equal(saved.camoufox_config.fingerprint, '{"seed":1}');
+    const device = (await stored(fury.id)).fury_config;
+    assert.deepEqual(switches(device), [true, true]);
+    assert.equal(device.seed, fury.fury_config.seed);
+
+    // The settings form sends the person's choices; the device is not theirs.
+    await app.invoke("update_fury_config", {
+      profileId: fury.id,
+      config: { language: "de-DE", save_traffic: true, seed: "another" },
+    });
+    const edited = (await stored(fury.id)).fury_config;
+    assert.equal(edited.language, "de-DE");
+    assert.deepEqual(switches(edited), [true, null]);
+    assert.equal(edited.seed, device.seed);
+    assert.equal(edited.persona, device.persona);
+
+    const template = await app.invoke("save_profile_template_from_profile", {
+      profileId: fury.id,
+      name: "Thrifty",
+    });
+    assert.equal(template.settings.fury_config.save_traffic, true);
+    assert.equal(template.settings.fury_config.language, "de-DE");
+    assert.notEqual(template.settings.fury_config.seed, device.seed);
+
+    const copy = await app.invoke("clone_profile", { profileId: fury.id });
+    const cloned = (await stored(copy.id)).fury_config;
+    assert.equal(cloned.save_traffic, true);
+    assert.notEqual(cloned.seed, device.seed);
+  });
+});
+
 test("templates keep settings but never a device, and a batch stops at the hourly allowance", async () => {
   await withApp(
     "entities-templates",
@@ -2500,6 +2713,48 @@ test("proxies, VPNs, groups and templates go to the trash and come back as they 
   });
 });
 
+test("a profile's last exits are read from this device, dismissed and purged with the profile", async () => {
+  await withApp("entities-last-exits", async (app) => {
+    const kept = await createProfile(app, "Kept Exit");
+    const purged = await createProfile(app, "Purged Exit");
+    assert.deepEqual(await app.invoke("get_profile_last_exits"), {});
+    const exits = {
+      last: {
+        ip: "198.51.100.4",
+        country: "PL",
+        timezone: "Europe/Warsaw",
+        at: 1_800_000_000,
+        proxy_id: "proxy",
+        vpn_id: null,
+      },
+      previous: null,
+      changed_from: "DE",
+    };
+    await writeFile(
+      path.join(app.dataRoot, "data", "profile_exits.json"),
+      JSON.stringify({ [kept.id]: exits, [purged.id]: exits }),
+    );
+    const read = () => app.invoke("get_profile_last_exits");
+    assert.deepEqual((await read())[kept.id], exits);
+
+    await app.invoke("dismiss_profile_exit_change", { profileId: kept.id });
+    assert.deepEqual((await read())[kept.id], { ...exits, changed_from: null });
+
+    // The trash can still give the profile back, so its exits wait with it.
+    await app.invoke("delete_profile", { profileId: purged.id });
+    assert.deepEqual((await read())[purged.id], exits);
+    await app.invoke("empty_trash");
+    assert.deepEqual(Object.keys(await read()), [kept.id]);
+
+    // Device-only: the profile's own metadata never carries an address.
+    const metadata = await readFile(
+      path.join(app.dataRoot, "data", "profiles", kept.id, "metadata.json"),
+      "utf8",
+    );
+    assert.doesNotMatch(metadata, /198\.51\.100\.4/);
+  });
+});
+
 test("Delete at once erases a profile on the spot and keeps nothing in the trash", async () => {
   await withApp("entities-delete-at-once", async (app) => {
     const profilesDir = path.join(app.dataRoot, "data", "profiles");
@@ -2966,16 +3221,16 @@ test("the fork's engine settings and Cookie Robot answer with their contract", a
       /"code":"INVALID_PROFILE_ID"/,
     );
     assert.match(
-      await app.invokeError("update_fury_language", {
+      await app.invokeError("update_fury_config", {
         profileId: missing,
-        language: "de-DE",
+        config: { language: "de-DE" },
       }),
       /"code":"PROFILE_NOT_FOUND"/,
     );
     assert.match(
-      await app.invokeError("update_fury_language", {
+      await app.invokeError("update_fury_config", {
         profileId: "not-an-id",
-        language: null,
+        config: {},
       }),
       /"code":"INVALID_PROFILE_ID"/,
     );
@@ -2985,11 +3240,11 @@ test("the fork's engine settings and Cookie Robot answer with their contract", a
     assert.equal(await app.invoke("stop_cookie_robot"), false);
 
     const profile = await createProfile(app, "Robot Target");
-    // Only a Fury profile has a Fury language.
+    // Only a Fury profile has Fury settings.
     assert.match(
-      await app.invokeError("update_fury_language", {
+      await app.invokeError("update_fury_config", {
         profileId: profile.id,
-        language: "de-DE",
+        config: { language: "de-DE" },
       }),
       /"code":"PROFILE_NOT_FOUND"/,
     );
@@ -3165,7 +3420,10 @@ test("with no browser to ask, the profile creation allowance is unknown", async 
   });
 });
 
-/** The Owl server's member and invite calls, as small as the app needs them. */
+/**
+ * The Owl server's member and invite calls, as small as the app needs them. A
+ * server from before the journal and keys that only read.
+ */
 async function fakeOwlServer({ name = "Team", token = "member-token" } = {}) {
   const state = {
     revoked: false,
@@ -3380,8 +3638,8 @@ test("an Owl server is joined by invite, its members and invites are managed, an
       assert.equal(apiKey, "owlk_fake1");
       const keys = await app.invoke("list_workspace_api_keys");
       assert.deepEqual(
-        keys.map((k) => [k.id, k.name, k.stored]),
-        [["k1", "CRM", true]],
+        keys.map((k) => [k.id, k.name, k.scope, k.stored]),
+        [["k1", "CRM", "full", true]],
       );
       assert.equal(
         await app.invoke("get_workspace_api_key", { id: "k1" }),
@@ -3406,6 +3664,21 @@ test("an Owl server is joined by invite, its members and invites are managed, an
       assert.equal(
         (await app.invoke("check_workspace_api_key", { id: "k1" })).configured,
         false,
+      );
+
+      // This server knows no read-only keys and gives a full one: it does not
+      // stay. Nor does it keep a journal.
+      assert.match(
+        await app.invokeError("create_workspace_api_key", {
+          name: "Report",
+          scope: "read",
+        }),
+        /"code":"WORKSPACE_SERVER_OUTDATED"/,
+      );
+      assert.deepEqual(owl.state.apiKeys, []);
+      assert.match(
+        await app.invokeError("list_workspace_activity", { cursor: null }),
+        /"code":"WORKSPACE_SERVER_OUTDATED"/,
       );
 
       // Removed from the server: every call says so in a translatable code.

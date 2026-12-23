@@ -28,6 +28,12 @@ export interface SyncConflict {
   at: number;
 }
 
+/** Somebody brought back a version of a profile from before its password. */
+interface PasswordGone {
+  id: string;
+  name: string;
+}
+
 /** What the toast about a conflict says. */
 export function conflictMessage(
   t: Parameters<typeof translateBackendError>[0],
@@ -58,8 +64,8 @@ export function syncHealthReason(
 
 /**
  * Sync health for the header, or null when sync is not set up. Also tells
- * the person about conflicts (a toast) and about a failure while the window
- * is in the background (a system notification).
+ * the person about conflicts and passwords that went (a toast) and about a
+ * failure while the window is in the background (a system notification).
  */
 export function useSyncHealth(): SyncHealth | null {
   const { t } = useTranslation();
@@ -107,10 +113,23 @@ export function useSyncHealth(): SyncHealth | null {
       });
     });
 
+    const unlistenPassword = listen<PasswordGone>(
+      "profile-password-gone",
+      ({ payload: { id, name } }) => {
+        if (disposed) return;
+        showToast({
+          type: "info",
+          id: `profile-password-gone-${id}`,
+          title: tRef.current("syncHealth.passwordGone", { name }),
+        });
+      },
+    );
+
     return () => {
       disposed = true;
       void unlistenHealth.then((stop) => stop());
       void unlistenConflict.then((stop) => stop());
+      void unlistenPassword.then((stop) => stop());
     };
   }, []);
 

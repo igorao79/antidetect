@@ -98,10 +98,18 @@ const EXIT_PROBE_TIMEOUTS: [Duration; 2] = [Duration::from_secs(8), Duration::fr
 pub(super) struct Exit {
   pub ip: String,
   pub place: crate::geolocation::Geolocation,
+  source: Source,
 }
 
-/// The exit of this launch and where it is, measured through its local proxy
-/// unless a launch gate has measured it already.
+impl Exit {
+  /// The address, when this launch measured it for itself.
+  pub fn measured_ip(&self) -> Option<String> {
+    (self.source == Source::Measured).then(|| self.ip.clone())
+  }
+}
+
+/// The exit of this launch and where it is, measured (`launch_route`) unless a
+/// launch gate has measured it already.
 ///
 /// An exit that cannot be measured is taken from the last check of the same
 /// proxy, and one that is still unknown fails the launch: the browser would
@@ -109,11 +117,16 @@ pub(super) struct Exit {
 /// proxy's address. Only a direct connection may come back unlocated.
 pub(super) async fn located_exit(
   profile: &BrowserProfile,
-  local_proxy_url: &str,
+  local_proxy: &crate::browser::ProxySettings,
 ) -> Result<Option<Exit>, BoxError> {
-  let measured = match crate::fingerprint_consistency::cached_exit_ip(profile) {
-    Some(ip) => Some(ip),
-    None => measured_exit(local_proxy_url).await,
+  let measured = match super::launch_route::take_measured_exit(&profile.id) {
+    Some(ip) => Some((ip, Source::Measured)),
+    None => match crate::fingerprint_consistency::cached_exit_ip(profile) {
+      Some(ip) => Some((ip, Source::LaunchGate)),
+      None => measured_exit(profile, local_proxy)
+        .await
+        .map(|ip| (ip, Source::Measured)),
+    },
   };
   let last_check = || {
     let id = profile.proxy_id.as_deref()?;
@@ -125,12 +138,13 @@ pub(super) async fn located_exit(
   let routed = profile.proxy_id.is_some() || profile.vpn_id.is_some();
   let was_measured = measured.is_some();
   match choose_exit(measured, last_check, crate::geolocation::get_geolocation) {
-    Some((exit, Source::Measured)) => Ok(Some(exit)),
-    Some((exit, Source::LastCheck)) => {
-      log::warn!(
-        "Exit taken from the proxy's last check profile={} measured={was_measured}",
-        profile.id
-      );
+    Some(exit) => {
+      if exit.source == Source::LastCheck {
+        log::warn!(
+          "Exit taken from the proxy's last check profile={} measured={was_measured}",
+          profile.id
+        );
+      }
       Ok(Some(exit))
     }
     None if routed => {
@@ -147,11 +161,14 @@ pub(super) async fn located_exit(
   }
 }
 
-async fn measured_exit(local_proxy_url: &str) -> Option<String> {
+async fn measured_exit(
+  profile: &BrowserProfile,
+  local_proxy: &crate::browser::ProxySettings,
+) -> Option<String> {
   for timeout in EXIT_PROBE_TIMEOUTS {
-    let probe = crate::ip_utils::fetch_public_ip(Some(local_proxy_url));
-    if let Ok(Ok(ip)) = tokio::time::timeout(timeout, probe).await {
-      return Some(ip);
+    let exit = super::launch_route::launch_exit(profile, local_proxy, timeout).await;
+    if exit.is_some() {
+      return exit;
     }
   }
   None
@@ -159,26 +176,26 @@ async fn measured_exit(local_proxy_url: &str) -> Option<String> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
+  /// By this launch.
   Measured,
+  /// By a launch gate, for this launch or one shortly before it.
+  LaunchGate,
   LastCheck,
 }
 
 /// The first of the measured address and the last check's that has a place.
 fn choose_exit<E>(
-  measured: Option<String>,
+  measured: Option<(String, Source)>,
   last_check: impl FnOnce() -> Option<String>,
   place_of: impl Fn(&str) -> Result<crate::geolocation::Geolocation, E>,
-) -> Option<(Exit, Source)> {
-  let located = |ip: String| {
+) -> Option<Exit> {
+  let located = |ip: String, source: Source| {
     let place = place_of(&ip).ok()?;
-    Some(Exit { ip, place })
+    Some(Exit { ip, place, source })
   };
-  if let Some(exit) = measured.and_then(located) {
-    return Some((exit, Source::Measured));
-  }
-  last_check()
-    .and_then(located)
-    .map(|exit| (exit, Source::LastCheck))
+  measured
+    .and_then(|(ip, source)| located(ip, source))
+    .or_else(|| located(last_check()?, Source::LastCheck))
 }
 
 pub(super) fn process_is_gone(pid: u32) -> bool {
@@ -374,11 +391,11 @@ mod tests {
 
   fn choose(measured: Option<&str>, last_check: Option<&str>) -> Option<(String, Source)> {
     choose_exit(
-      measured.map(str::to_string),
+      measured.map(|ip| (ip.to_string(), Source::Measured)),
       || last_check.map(str::to_string),
       place,
     )
-    .map(|(exit, source)| (exit.place.timezone, source))
+    .map(|exit| (exit.place.timezone, exit.source))
   }
 
   #[test]
@@ -394,6 +411,21 @@ mod tests {
     let last = Some(("America/New_York".to_string(), Source::LastCheck));
     assert_eq!(choose(None, Some("198.51.100.4")), last);
     assert_eq!(choose(Some("192.0.2.1"), Some("198.51.100.4")), last);
+  }
+
+  #[test]
+  fn only_an_address_this_launch_measured_is_its_own() {
+    let own_address = |source| {
+      let known = Some(("203.0.113.7".to_string(), source));
+      let exit = choose_exit(known, || None, place).expect("a known place");
+      exit.measured_ip()
+    };
+    assert_eq!(
+      own_address(Source::Measured).as_deref(),
+      Some("203.0.113.7")
+    );
+    assert_eq!(own_address(Source::LaunchGate), None);
+    assert_eq!(own_address(Source::LastCheck), None);
   }
 
   #[test]

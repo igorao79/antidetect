@@ -329,6 +329,10 @@ pub struct AppSettings {
   /// Stop warning about VPN/proxy extensions found in a profile.
   #[serde(default)]
   pub vpn_extension_warning_disabled: bool,
+  /// Stop saying that a profile came out in another country than last time
+  /// (fork, `profile::last_exit`).
+  #[serde(default)]
+  pub exit_change_warning_disabled: bool,
   #[serde(default)]
   pub onboarding_completed: bool, // First-launch onboarding has been shown/handled (one-shot)
   #[serde(default)]
@@ -631,6 +635,7 @@ impl Default for AppSettings {
       window_resize_warning_dismissed: false,
       fingerprint_gate_disabled: false,
       vpn_extension_warning_disabled: false,
+      exit_change_warning_disabled: false,
       onboarding_completed: false,
       disable_auto_updates: false,
       keep_decrypted_profiles_in_ram: false,
@@ -2296,6 +2301,7 @@ mod tests {
       window_resize_warning_dismissed: false,
       fingerprint_gate_disabled: false,
       vpn_extension_warning_disabled: false,
+      exit_change_warning_disabled: false,
       onboarding_completed: false,
       disable_auto_updates: false,
       keep_decrypted_profiles_in_ram: false,

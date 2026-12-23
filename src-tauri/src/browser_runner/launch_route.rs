@@ -6,6 +6,9 @@
 //! own local proxy, answers all of it: a route that gives one is alive. The
 //! route itself is asked only when the address is slow to come or does not
 //! come at all.
+//!
+//! The local proxy follows the profile's bypass rules. When one of them covers
+//! the lookup, the address is asked for through a worker of its own.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -74,9 +77,45 @@ async fn with_route_check_after<T>(
   Ok(measured)
 }
 
+/// The address `profile`'s launch comes out at, or `None` when nothing told it
+/// within `timeout`.
+///
+/// It is asked for through the launch's local proxy, always by name, so of the
+/// profile's bypass rules only those that match a name can send the question
+/// around the route.
+pub(super) async fn launch_exit(
+  profile: &BrowserProfile,
+  local_proxy: &ProxySettings,
+  timeout: Duration,
+) -> Option<String> {
+  let local_url = crate::proxy_manager::ProxyManager::build_probe_proxy_url(local_proxy);
+  let through_local_proxy = async {
+    let lookup = crate::ip_utils::fetch_public_ip(Some(&local_url));
+    tokio::time::timeout(timeout, lookup).await.ok()?.ok()
+  };
+  let through_own_worker = crate::proxy_reconnect::exit_of_session(profile.id.to_string(), timeout);
+  exit_past_bypass_rules(profile, through_local_proxy, through_own_worker).await
+}
+
+/// Only one of the two is ever started. Where a bypass rule covers the lookup,
+/// the local proxy would answer with this computer's own address, which is
+/// worse than no answer: the browser would show this computer's place.
+async fn exit_past_bypass_rules(
+  profile: &BrowserProfile,
+  through_local_proxy: impl Future<Output = Option<String>>,
+  through_own_worker: impl Future<Output = Option<String>>,
+) -> Option<String> {
+  let routed = profile.proxy_id.is_some() || profile.vpn_id.is_some();
+  if routed && crate::ip_utils::lookup_is_bypassed(&profile.proxy_bypass_rules) {
+    through_own_worker.await
+  } else {
+    through_local_proxy.await
+  }
+}
+
 /// Prove the route of a launch whose place follows its exit, by measuring the
-/// exit through the launch's own local proxy. The address is kept for the
-/// engine, which places the profile by it.
+/// exit (`launch_exit`). The address is kept for the engine, which places the
+/// profile by it.
 pub(super) async fn prove_by_exit(
   profile: &BrowserProfile,
   local_proxy: &ProxySettings,
@@ -86,12 +125,7 @@ pub(super) async fn prove_by_exit(
     return Ok(());
   }
   let started = std::time::Instant::now();
-  let local_url = crate::proxy_manager::ProxyManager::build_probe_proxy_url(local_proxy);
-  let measuring = async {
-    let lookup = crate::ip_utils::fetch_public_ip(Some(&local_url));
-    let measured = tokio::time::timeout(EXIT_TIMEOUT, lookup).await;
-    Ok(measured.ok().and_then(Result::ok))
-  };
+  let measuring = async { Ok(launch_exit(profile, local_proxy, EXIT_TIMEOUT).await) };
   let route_check = crate::launch_gate::enforce_route_reachable(profile);
   let exit = with_route_check(measuring, route_check).await?;
   log::info!(
@@ -183,6 +217,100 @@ mod tests {
     let route_check = async { Ok(()) };
     let answer = with_route_check_after(HEAD_START, measuring, route_check).await;
     assert_eq!(answer, Ok(Some("203.0.113.7")));
+  }
+
+  const PROXY_EXIT: &str = "203.0.113.7";
+  const THIS_COMPUTER: &str = "198.51.100.4";
+
+  fn routed_profile(bypass_rules: &[&str]) -> BrowserProfile {
+    BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      proxy_id: Some("p1".to_string()),
+      proxy_bypass_rules: bypass_rules.iter().map(|rule| rule.to_string()).collect(),
+      ..BrowserProfile::default()
+    }
+  }
+
+  /// What a launch takes for its exit, and which of the two ways it started.
+  async fn exit_of(
+    profile: &BrowserProfile,
+    own_worker_says: Option<&str>,
+  ) -> (Option<String>, [usize; 2]) {
+    let (local_proxy, own_worker) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let exit = exit_past_bypass_rules(
+      profile,
+      async {
+        local_proxy.fetch_add(1, Ordering::SeqCst);
+        Some(THIS_COMPUTER.to_string())
+      },
+      async {
+        own_worker.fetch_add(1, Ordering::SeqCst);
+        own_worker_says.map(str::to_string)
+      },
+    )
+    .await;
+    (exit, [local_proxy.into_inner(), own_worker.into_inner()])
+  }
+
+  #[tokio::test]
+  async fn a_rule_that_covers_a_lookup_host_is_answered_through_a_worker_of_its_own() {
+    for rule in [
+      "api.ipify.org",
+      "amazonaws.com",
+      "*.icanhazip.com",
+      r".*ip.*\.(org|io|net)",
+    ] {
+      let profile = routed_profile(&["intranet.example", rule]);
+      let answer = exit_of(&profile, Some(PROXY_EXIT)).await;
+      assert_eq!(answer, (Some(PROXY_EXIT.to_string()), [0, 1]), "{rule}");
+      // No answer stays none: the local proxy's would be this computer's.
+      assert_eq!(exit_of(&profile, None).await, (None, [0, 1]), "{rule}");
+    }
+  }
+
+  #[tokio::test]
+  async fn without_such_a_rule_the_local_proxy_answers_and_no_worker_is_started() {
+    let through_local_proxy = (Some(THIS_COMPUTER.to_string()), [1, 0]);
+    // A range covers hosts given as addresses, and the lookup goes by name.
+    let harmless: [&[&str]; 3] = [
+      &[],
+      &["intranet.example", "*.api.ipify.org", r".*\.local"],
+      &["10.0.0.0/8", "0.0.0.0/0", "::/0"],
+    ];
+    for rules in harmless {
+      let answer = exit_of(&routed_profile(rules), Some(PROXY_EXIT)).await;
+      assert_eq!(answer, through_local_proxy, "{rules:?}");
+    }
+    // A direct connection has no other way out.
+    let mut direct = routed_profile(&["api.ipify.org"]);
+    direct.proxy_id = None;
+    assert_eq!(exit_of(&direct, None).await, through_local_proxy);
+  }
+
+  #[tokio::test]
+  async fn a_socks_proxy_is_asked_for_the_lookup_host_by_name() {
+    const BY_NAME: u8 = 3;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked_by = tokio::spawn(async move {
+      let (mut stream, _) = listener.accept().await.unwrap();
+      let mut greeting = [0; 2];
+      stream.read_exact(&mut greeting).await.unwrap();
+      let mut methods = vec![0; usize::from(greeting[1])];
+      stream.read_exact(&mut methods).await.unwrap();
+      stream.write_all(&[5, 0]).await.unwrap();
+      let mut request = [0; 4];
+      stream.read_exact(&mut request).await.unwrap();
+      request[3]
+    });
+    let local_proxy = ProxySettings {
+      proxy_type: "socks5".to_string(),
+      ..local_proxy(port)
+    };
+    let profile = routed_profile(&["0.0.0.0/0"]);
+    let lookup = launch_exit(&profile, &local_proxy, Duration::from_secs(5));
+    let (exit, asked_by) = tokio::join!(lookup, asked_by);
+    assert_eq!((exit, asked_by.unwrap()), (None, BY_NAME));
   }
 
   #[test]

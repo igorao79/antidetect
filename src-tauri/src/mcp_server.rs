@@ -5374,7 +5374,7 @@ impl McpServer {
             },
             "patch": {
               "type": "object",
-              "description": "The change. Keys: status_id, tags_add, tags_remove, note, group_id, extension_group_id, dns_blocklist, dns_server, proxy_bypass_rules, start_urls, launch_hook, clear_on_close, randomize_fingerprint_on_launch, webrtc_mode (auto|tcp_only|block), block_images, block_webgl, restore_session, new_device (true makes the next launch generate a new device)."
+              "description": "The change. Keys: status_id, tags_add, tags_remove, note, group_id, extension_group_id, dns_blocklist, dns_server, proxy_bypass_rules, start_urls, launch_hook, clear_on_close, randomize_fingerprint_on_launch, webrtc_mode (auto|tcp_only|block), save_traffic (Camoufox and Fury. Camoufox: videos and sound wait for a click on the page, which a site can notice; Fury: the browser downloads less for itself), block_images, block_webgl, restore_session, new_device (true makes the next launch generate a new device)."
             }
           },
           "required": ["profile_ids", "patch"]

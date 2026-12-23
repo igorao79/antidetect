@@ -36,11 +36,15 @@ const ENGINE_NAMES: Record<string, string> = {
 /** A spreadsheet runs a cell that starts with one of these as a formula. */
 const FORMULA_START = /^[=+\-@\t\r]/;
 
+/** Where a sheet that splits at semicolons would find one inside a cell. */
+const FORMULA_AFTER_SEMICOLON = /;(?=[=+\-@\t])/g;
+
 const pad = (value: number): string => String(value).padStart(2, "0");
 
 /** One CSV field: quoted when needed, and defused when a sheet would run it. */
 export function csvField(value: string): string {
-  const safe = FORMULA_START.test(value) ? `'${value}` : value;
+  const start = FORMULA_START.test(value) ? `'${value}` : value;
+  const safe = start.replace(FORMULA_AFTER_SEMICOLON, ";'");
   return /[",\n\r;]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 

@@ -550,9 +550,9 @@ enum WorkerStopReason {
   /// kill switch on. The route did not recover: its health streak is left
   /// open instead of being logged as a recovery.
   RouteDown,
-  /// The throwaway worker a reconnect measures the exit through (fork,
+  /// The throwaway worker an exit is measured through (fork,
   /// `proxy_reconnect.rs`).
-  ReconnectProbe,
+  ExitProbe,
 }
 
 impl WorkerStopReason {
@@ -560,7 +560,7 @@ impl WorkerStopReason {
     match self {
       Self::ProfileStop => "profile_stop",
       Self::RouteDown => "route_down",
-      Self::ReconnectProbe => "reconnect_probe",
+      Self::ExitProbe => "exit_probe",
     }
   }
 
@@ -1007,7 +1007,9 @@ impl ProxyManager {
   /// Xray-carried proxies keep their whole configuration in the share link
   /// (`vless_uri`, named before VMess, Trojan and Hysteria2 joined). The link
   /// decides the type, so a VMess link saved under "VLESS" is stored as VMess.
-  fn normalize_proxy_settings(mut proxy_settings: ProxySettings) -> Result<ProxySettings, String> {
+  pub(crate) fn normalize_proxy_settings(
+    mut proxy_settings: ProxySettings,
+  ) -> Result<ProxySettings, String> {
     if !crate::xray::is_xray_proxy_type(&proxy_settings.proxy_type) {
       let proxy_type = proxy_settings.proxy_type.trim().to_lowercase();
       if !SUPPORTED_PROXY_TYPES.contains(&proxy_type.as_str()) {
@@ -1108,7 +1110,10 @@ impl ProxyManager {
       crate::team_activity::record(
         "proxy.create",
         &stored_proxy.id,
-        Some(&stored_proxy.name),
+        crate::workspace_activity::proxy_name(
+          &stored_proxy.name,
+          &stored_proxy.proxy_settings.host,
+        ),
         None,
       );
       if let Some(scheduler) = crate::sync::get_global_scheduler() {
@@ -1537,7 +1542,10 @@ impl ProxyManager {
       crate::team_activity::record(
         "proxy.update",
         &updated_proxy.id,
-        Some(&updated_proxy.name),
+        crate::workspace_activity::proxy_name(
+          &updated_proxy.name,
+          &updated_proxy.proxy_settings.host,
+        ),
         None,
       );
       if let Some(scheduler) = crate::sync::get_global_scheduler() {
@@ -1726,7 +1734,8 @@ impl ProxyManager {
 
     // If sync was enabled, also delete from S3
     if was_sync_enabled {
-      crate::team_activity::record("proxy.delete", proxy_id, None, None);
+      let name = crate::workspace_activity::proxy_name(&removed.name, &removed.proxy_settings.host);
+      crate::team_activity::record("proxy.delete", proxy_id, name, None);
       let edited_at = removed.updated_at;
       crate::sync::owed_deletes::delete_remote(app_handle, "proxies", proxy_id, edited_at);
     }
@@ -2629,15 +2638,15 @@ impl ProxyManager {
       .await
   }
 
-  /// Stop the throwaway worker a reconnect measured the exit through.
-  pub(crate) async fn stop_reconnect_probe(
+  /// Stop the throwaway worker an exit was measured through.
+  pub(crate) async fn stop_exit_probe(
     &self,
     app_handle: tauri::AppHandle,
     probe_pid: u32,
   ) -> Result<(), String> {
     let _lifecycle = self.worker_lifecycle.lock().await;
     self
-      .stop_proxy_inner(app_handle, probe_pid, WorkerStopReason::ReconnectProbe)
+      .stop_proxy_inner(app_handle, probe_pid, WorkerStopReason::ExitProbe)
       .await
   }
 
@@ -3606,6 +3615,11 @@ static ROUTE_HEALTH_MONITOR: std::sync::atomic::AtomicBool =
 /// The app handle the health monitor stops a worker with. Set at the first
 /// worker start; the monitor needs it to run the stop command.
 static ROUTE_HEALTH_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// The handle workers are started with, once one has been (fork).
+pub(crate) fn worker_app_handle() -> Option<tauri::AppHandle> {
+  ROUTE_HEALTH_APP.get().cloned()
+}
 
 /// Profiles whose route just went Down and whose worker stop was already
 /// requested, so one outage stops a worker once.

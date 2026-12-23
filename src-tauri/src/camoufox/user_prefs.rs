@@ -176,9 +176,37 @@ impl LocalProxy {
   }
 }
 
+/// "Autoplay" in Firefox's settings, 5 being "Block Audio and Video".
+const AUTOPLAY: &str = "media.autoplay.default";
+
+/// What "Save traffic" sets, as (pref, saving, Firefox's own value): nothing
+/// plays before the person has clicked on the page, which a page can notice,
+/// and what plays is read ahead as far as on a mobile connection.
+///
+/// `media.preload.auto` is not here: told to read only the metadata, Firefox
+/// 159 fetches the whole file of an `<audio preload="auto">`.
+///
+/// What Firefox downloads for itself is off already in camoufox.cfg, except the
+/// first run's media plugins (`media.gmp-manager`), which a page can ask about.
+const SAVER_PREFS: [(&str, &str, &str); 3] = [
+  (AUTOPLAY, "5", "1"),
+  ("media.cache_readahead_limit", "30", "60"),
+  ("media.cache_resume_threshold", "10", "30"),
+];
+
+/// The value a `prefs.js` or `user.js` ends up giving a pref.
+fn stored<'a>(file: &'a str, key: &str) -> Option<&'a str> {
+  let start = format!("user_pref(\"{key}\", ");
+  file
+    .lines()
+    .rev()
+    .find_map(|line| line.strip_prefix(&start)?.strip_suffix(");"))
+}
+
 /// The parts of the browser a profile can be set to do without.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DeviceSwitches {
+  pub save_traffic: bool,
   pub block_images: bool,
   pub block_webrtc: bool,
   pub block_webgl: bool,
@@ -187,40 +215,74 @@ pub struct DeviceSwitches {
 /// The pref behind a switch.
 struct SwitchPref {
   key: &'static str,
-  /// Set along with it. Firefox keeps both in `prefs.js`, which syncs while
-  /// `user.js` does not: on another device it tells Owl's value from one the
-  /// person chose in the browser.
-  marker: &'static str,
   on: bool,
   blocked: &'static str,
   usual: &'static str,
+  /// Set when the switch is turned on and not again at every launch: the
+  /// person may choose otherwise in the browser's own settings.
+  once: bool,
+}
+
+impl SwitchPref {
+  /// Set along with it. Firefox keeps both in `prefs.js`, which syncs while
+  /// `user.js` does not: on another device it tells Owl's value from one the
+  /// person chose in the browser.
+  fn marker(&self) -> String {
+    format!("owl.{}", self.key)
+  }
+
+  /// What this launch has to say about it, given `user.js` and `prefs.js` as
+  /// the last one left them. Firefox keeps a value from `user.js` as the
+  /// profile's own, so a switch turned off again has to be said, once.
+  fn values(&self, existing: &str, own: &str) -> Vec<(String, String)> {
+    let marker = self.marker();
+    let marked = stored(own, &marker);
+    let is_blocked = stored(own, self.key) == Some(self.blocked);
+    let value = |value: &str| (self.key.to_string(), value.to_string());
+    if self.on {
+      let settled = marked == Some("true") || is_blocked;
+      return if self.once && settled {
+        Vec::new()
+      } else {
+        vec![value(self.blocked), (marker, "true".to_string())]
+      };
+    }
+    let ours = match marked {
+      Some("true") => is_blocked,
+      Some(_) => return Vec::new(),
+      // Written before there were markers, or never read by Firefox.
+      None if stored(existing, self.key) == Some(self.blocked) => true,
+      None => return Vec::new(),
+    };
+    ours
+      .then(|| value(self.usual))
+      .into_iter()
+      .chain([(marker, "false".to_string())])
+      .collect()
+  }
 }
 
 impl DeviceSwitches {
-  fn prefs(self) -> [SwitchPref; 3] {
-    [
-      SwitchPref {
-        key: "permissions.default.image",
-        marker: "owl.permissions.default.image",
-        on: self.block_images,
-        blocked: "2",
-        usual: "1",
-      },
-      SwitchPref {
-        key: "media.peerconnection.enabled",
-        marker: "owl.media.peerconnection.enabled",
-        on: self.block_webrtc,
-        blocked: "false",
-        usual: "true",
-      },
-      SwitchPref {
-        key: "webgl.disabled",
-        marker: "owl.webgl.disabled",
-        on: self.block_webgl,
-        blocked: "true",
-        usual: "false",
-      },
-    ]
+  fn prefs(self) -> Vec<SwitchPref> {
+    let of = |on, (key, blocked, usual)| SwitchPref {
+      key,
+      on,
+      blocked,
+      usual,
+      once: key == AUTOPLAY,
+    };
+    SAVER_PREFS
+      .iter()
+      .map(|pref| of(self.save_traffic, *pref))
+      .chain([
+        of(self.block_images, ("permissions.default.image", "2", "1")),
+        of(
+          self.block_webrtc,
+          ("media.peerconnection.enabled", "false", "true"),
+        ),
+        of(self.block_webgl, ("webgl.disabled", "true", "false")),
+      ])
+      .collect()
   }
 }
 
@@ -237,11 +299,11 @@ pub struct LaunchPrefs {
 }
 
 impl LaunchPrefs {
-  fn values(&self) -> Vec<(&'static str, String)> {
-    let text = |prefs: &[(&'static str, &str)]| -> Vec<(&'static str, String)> {
+  fn values(&self) -> Vec<(String, String)> {
+    let text = |prefs: &[(&str, &str)]| -> Vec<(String, String)> {
       prefs
         .iter()
-        .map(|(key, value)| (*key, value.to_string()))
+        .map(|(key, value)| (key.to_string(), value.to_string()))
         .collect()
     };
     let mut values = Vec::new();
@@ -254,7 +316,7 @@ impl LaunchPrefs {
           (false, "browser.sessionstore.resume_from_crash") => "false",
           _ => value,
         };
-        (*key, value.to_string())
+        (key.to_string(), value.to_string())
       }));
       values.extend(text(&PASSWORD_PREFS));
     }
@@ -269,7 +331,7 @@ impl LaunchPrefs {
         proxy
           .prefs()
           .into_iter()
-          .map(|(key, value)| (key, value.to_string())),
+          .map(|(key, value)| (key.to_string(), value.to_string())),
       );
     }
     values
@@ -280,20 +342,15 @@ impl LaunchPrefs {
   /// from nothing.
   pub fn render(&self, existing: &str, own: &str) -> String {
     let mut values = self.values();
-    // Firefox keeps a value from `user.js` as the profile's own, so a switch
-    // turned off again has to be said once it was ever on.
-    for pref in self.switches.prefs() {
-      if pref.on {
-        values.push((pref.key, pref.blocked.to_string()));
-        values.push((pref.marker, "true".to_string()));
-      } else if existing.contains(pref.key) || own.contains(pref.marker) {
-        values.push((pref.key, pref.usual.to_string()));
-      }
-    }
+    let switches = self.switches.prefs();
+    values.extend(switches.iter().flat_map(|pref| pref.values(existing, own)));
     // A proxy setting of an earlier launch never outlives it, whichever
     // `network.proxy.` pref it was.
-    let decided =
-      |line: &str| line.contains("network.proxy.") || values.iter().any(|(k, _)| line.contains(k));
+    let decided = |line: &str| {
+      line.contains("network.proxy.")
+        || switches.iter().any(|pref| line.contains(pref.key))
+        || values.iter().any(|(k, _)| line.contains(k.as_str()))
+    };
     let mut out = String::new();
     if !self.in_memory {
       for line in existing.lines().filter(|line| !decided(line)) {
@@ -317,7 +374,7 @@ impl LaunchPrefs {
       Err(e) => Err(e),
     }
     .and_then(|existing| {
-      // Without it only a switch turned off on another device is missed.
+      // Without it a switch counts as one Firefox has not seen yet.
       let own = std::fs::read(profile_path.join("prefs.js")).unwrap_or_default();
       super::write_atomically(
         &path,
@@ -343,14 +400,18 @@ mod tests {
     }
   }
 
-  /// The value Firefox ends up with: the last line that sets the pref.
   fn value(user_js: &str, key: &str) -> Option<String> {
-    let start = format!("user_pref(\"{key}\", ");
-    user_js
-      .lines()
-      .rev()
-      .find_map(|line| line.strip_prefix(&start))
-      .map(|rest| rest.trim_end_matches(");").to_string())
+    stored(user_js, key).map(str::to_string)
+  }
+
+  fn saving() -> LaunchPrefs {
+    LaunchPrefs {
+      switches: DeviceSwitches {
+        save_traffic: true,
+        ..Default::default()
+      },
+      ..through_worker()
+    }
   }
 
   #[test]
@@ -498,10 +559,14 @@ mod tests {
       ("permissions.default.image", "2", "1"),
       ("media.peerconnection.enabled", "false", "true"),
       ("webgl.disabled", "true", "false"),
+      ("media.autoplay.default", "5", "1"),
+      ("media.cache_readahead_limit", "30", "60"),
+      ("media.cache_resume_threshold", "10", "30"),
     ];
     let usual = through_worker().render("", "");
     let blocked = LaunchPrefs {
       switches: DeviceSwitches {
+        save_traffic: true,
         block_images: true,
         block_webrtc: true,
         block_webgl: true,
@@ -523,6 +588,58 @@ mod tests {
       assert_eq!(value(&elsewhere, key).as_deref(), Some(on));
       assert_eq!(value(&own_choice, key), None, "{key} stays the person's");
     }
+  }
+
+  #[test]
+  fn saving_traffic_leaves_pictures_and_the_media_plugins_alone() {
+    let saving = saving().render("", "");
+    assert_eq!(
+      value(&saving, "media.autoplay.default").as_deref(),
+      Some("5")
+    );
+    assert_eq!(value(&saving, "permissions.default.image"), None);
+    assert!(!saving.contains("media.gmp"));
+    // Prefetching and early connections stay as Firefox has them: a page can
+    // tell, and there is next to nothing to save.
+    for pref in ["network.prefetch", "speculative", "disablePrefetch"] {
+      assert!(!saving.contains(pref), "{pref}");
+    }
+  }
+
+  #[test]
+  fn an_autoplay_setting_changed_in_the_browser_stays() {
+    let first = saving().render("", "");
+    assert_eq!(value(&first, AUTOPLAY).as_deref(), Some("5"));
+
+    // Firefox has stored Owl's value: it is not said a second time.
+    let marker = "user_pref(\"owl.media.autoplay.default\", true);\n";
+    let kept = format!("user_pref(\"media.autoplay.default\", 5);\n{marker}");
+    assert_eq!(value(&saving().render(&first, &kept), AUTOPLAY), None);
+    // The person allows everything, or picks Firefox's default again, which
+    // Firefox does not store.
+    let allowed = format!("user_pref(\"media.autoplay.default\", 0);\n{marker}");
+    for own in [allowed.as_str(), marker] {
+      assert_eq!(value(&saving().render(&first, own), AUTOPLAY), None);
+      let off = through_worker().render(&first, own);
+      assert_eq!(value(&off, AUTOPLAY), None);
+      let mark = value(&off, "owl.media.autoplay.default");
+      assert_eq!(mark.as_deref(), Some("false"));
+    }
+
+    let off = through_worker().render(&first, &kept);
+    assert_eq!(value(&off, AUTOPLAY).as_deref(), Some("1"));
+    let done = "user_pref(\"owl.media.autoplay.default\", false);\n";
+    assert_eq!(value(&through_worker().render(&off, done), AUTOPLAY), None);
+    let on_again = saving().render(&off, done);
+    assert_eq!(value(&on_again, AUTOPLAY).as_deref(), Some("5"));
+  }
+
+  #[test]
+  fn blocking_autoplay_oneself_outlives_the_switch() {
+    let own = "user_pref(\"media.autoplay.default\", 5);\n";
+    let on = saving().render("", own);
+    assert!(!on.contains(AUTOPLAY));
+    assert!(!through_worker().render(&on, own).contains(AUTOPLAY));
   }
 
   #[test]

@@ -130,6 +130,8 @@ export interface BlobClaims {
   m?: string;
   /** The `updated-at` the upload was signed for. */
   u?: string;
+  /** When the profile had last been restored, for an upload into one. */
+  r?: string;
 }
 
 const SECRET_HEX = /^[0-9a-f]{64}$/;
@@ -169,10 +171,10 @@ export class BlobSigner {
     op: BlobOperation,
     key: string,
     exp: number,
-    { m = "", u = "" }: BlobClaims,
+    { m = "", u = "", r }: BlobClaims,
   ): string {
     return createHmac("sha256", this.secret)
-      .update(JSON.stringify([op, key, exp, m, u]))
+      .update(JSON.stringify([op, key, exp, m, u, ...(r ? [r] : [])]))
       .digest("hex");
   }
 
@@ -192,6 +194,7 @@ export class BlobSigner {
     });
     if (claims.m) query.set("m", claims.m);
     if (claims.u) query.set("u", claims.u);
+    if (claims.r) query.set("r", claims.r);
     return `${publicUrl.replace(/\/+$/, "")}/v1/blob/${path}?${query}`;
   }
 

@@ -1765,11 +1765,11 @@ impl ExtensionManager {
   ) -> Result<(), Box<dyn std::error::Error>> {
     let mut data = self.load_groups_data()?;
 
-    let (was_sync_enabled, edited_at) = data
+    let (was_sync_enabled, edited_at, name) = data
       .groups
       .iter()
       .find(|g| g.id == id)
-      .map(|g| (g.sync_enabled, Some(g.updated_at)))
+      .map(|g| (g.sync_enabled, Some(g.updated_at), g.name.clone()))
       .unwrap_or_default();
 
     let initial_len = data.groups.len();
@@ -1791,7 +1791,7 @@ impl ExtensionManager {
     }
 
     if was_sync_enabled {
-      crate::team_activity::record("extension.group_delete", id, None, None);
+      crate::team_activity::record("extension.group_delete", id, Some(&name), None);
       crate::sync::owed_deletes::delete_remote(app_handle, "extension_groups", id, edited_at);
     }
 

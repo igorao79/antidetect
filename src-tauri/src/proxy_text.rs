@@ -19,6 +19,7 @@ const NO_FORMAT: &str = "Not a known proxy format";
 const BAD_PORT: &str = "Invalid port number";
 const BAD_HOST: &str = "Invalid host";
 const BAD_ENCODING: &str = "The login is not valid percent-encoded text";
+const UNKNOWN_TYPE: &str = "Unknown proxy type";
 const SPACE_INSIDE: &str = "A space inside the line: put a note after #";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +89,7 @@ fn parse_line(line: &str) -> ProxyParseResult {
     None => ("", read_plain(text)),
     Some((_, body)) if body.contains(char::is_whitespace) => return invalid(SPACE_INSIDE),
     Some((scheme, body)) => match proxy_type_of(scheme) {
-      None => return invalid("Unknown proxy type"),
+      None => return invalid(UNKNOWN_TYPE),
       Some("ss") => (scheme, read_shadowsocks(body)),
       Some(_) => (scheme, read_url_body(body)),
     },
@@ -155,7 +156,7 @@ fn split_scheme(text: &str) -> Option<(&str, &str)> {
 /// The stored type a scheme stands for. `https` stays the plain CONNECT type:
 /// provider lists write it for endpoints that do no TLS at all, and the type
 /// with TLS to the proxy is written `httpstls`.
-fn proxy_type_of(scheme: &str) -> Option<&'static str> {
+pub(crate) fn proxy_type_of(scheme: &str) -> Option<&'static str> {
   Some(match scheme.to_ascii_lowercase().as_str() {
     "http" => "http",
     "https" => "https",
@@ -214,14 +215,14 @@ fn read_quad(fields: &[&str]) -> Reading {
   }
 }
 
-/// How much a host looks like an address and not like a user name.
-fn address_rank(host: &str) -> u8 {
+pub(crate) fn is_ip(host: &str) -> bool {
   let bare = host.trim_start_matches('[').trim_end_matches(']');
-  if bare.parse::<std::net::IpAddr>().is_ok() {
-    2
-  } else {
-    u8::from(host.contains('.'))
-  }
+  bare.parse::<std::net::IpAddr>().is_ok()
+}
+
+/// Whether a host looks like an address and not like a user name.
+pub(crate) fn is_plain_address(host: &str) -> bool {
+  is_ip(host) || host.contains('.')
 }
 
 /// `host:port@username:password`, which some providers print.
@@ -231,10 +232,30 @@ fn read_host_before_at(text: &str) -> Reading {
   host_and_port(address, Some(login))
 }
 
+/// The same, when the host is an IP address and none follows the `@`. No user is
+/// called by an IP address, so nobody has to be asked which side is the login.
+fn read_ip_before_at(text: &str) -> Option<Endpoint> {
+  let read = read_host_before_at(text).ok()?;
+  let (_, address) = text.rsplit_once('@')?;
+  let is_ip_after =
+    host_and_port(authority_end(address), None).is_ok_and(|after| is_ip(&after.host));
+  (is_ip(&read.host) && !is_ip_after).then_some(read)
+}
+
 /// A line without a scheme.
 fn read_plain(text: &str) -> Reading {
   if text.contains(char::is_whitespace) {
     return read_separated(text).unwrap_or(Err(Unread::Invalid(SPACE_INSIDE)));
+  }
+  if let Some(read) = read_ip_before_at(text) {
+    return Ok(read);
+  }
+  // A word in the place of the type, as in `4G://user:pass@host:80`, is no login.
+  if text
+    .split_once(':')
+    .is_some_and(|(_, rest)| rest.starts_with("//"))
+  {
+    return read_separated(text).unwrap_or(Err(Unread::Invalid(UNKNOWN_TYPE)));
   }
   let fields = split_proxy_fields(text);
   let first = match fields.len() {
@@ -249,7 +270,7 @@ fn read_plain(text: &str) -> Reading {
     .rsplit_once('@')
     .and_then(|(login, address)| host_and_port(address, Some(login.split_once(':')?)).ok());
   match (login_first, read_host_before_at(text).ok()) {
-    (Some(read), Some(other)) if address_rank(&other.host) > address_rank(&read.host) => {
+    (Some(read), Some(other)) if is_plain_address(&other.host) && !is_plain_address(&read.host) => {
       Err(Unread::Ambiguous {
         body: text.to_string(),
         formats: [HOST_BEFORE_AT, LOGIN_BEFORE_AT],
@@ -293,7 +314,7 @@ fn read_separated(text: &str) -> Option<Reading> {
 fn with_address_first(address: &str, login: Option<(&str, &str)>) -> Reading {
   let login = login.ok_or(Unread::Invalid(NO_FORMAT))?;
   host_and_port(address, Some(login)).and_then(|read| {
-    if address_rank(&read.host) > 0 {
+    if is_plain_address(&read.host) {
       Ok(read)
     } else {
       Err(Unread::Invalid(NO_FORMAT))
@@ -315,6 +336,9 @@ fn percent_decoded(text: &str) -> Result<String, Unread> {
 /// What follows `scheme://`: a URL's login and address, or the colon-separated
 /// fields some providers put behind a scheme.
 fn read_url_body(body: &str) -> Reading {
+  if let Some(read) = read_ip_before_at(body) {
+    return Ok(read);
+  }
   let Some((login, address)) = body.rsplit_once('@') else {
     let fields = split_proxy_fields(body);
     if fields.len() == 4 && fields.iter().all(|field| !field.is_empty()) {
@@ -438,6 +462,80 @@ mod tests {
   }
 
   #[test]
+  fn an_ip_address_before_the_at_is_the_host() {
+    for (line, expected) in [
+      ("203.0.113.1:8080@user:12345", "203.0.113.1 8080 user 12345"),
+      (
+        "203.0.113.1:8080@john.doe:12345",
+        "203.0.113.1 8080 john.doe 12345",
+      ),
+      (
+        "203.0.113.1:8080@user:pa@ss:12345",
+        "203.0.113.1 8080 user pa@ss:12345",
+      ),
+      (
+        "203.0.113.1:8080@user:pa:1234",
+        "203.0.113.1 8080 user pa:1234",
+      ),
+      (
+        "[2001:db8::1]:8080@user:12345",
+        "[2001:db8::1] 8080 user 12345",
+      ),
+      // Two addresses: the usual order.
+      (
+        "203.0.113.1:8080@203.0.113.2:9090",
+        "203.0.113.2 9090 203.0.113.1 8080",
+      ),
+    ] {
+      assert_eq!(read(line), format!("http {expected}"), "{line:?}");
+      let url = format!("socks5://{line}");
+      assert_eq!(read(&url), format!("socks5 {expected}"), "{url:?}");
+    }
+  }
+
+  #[test]
+  fn behind_a_scheme_a_name_before_the_at_is_the_login() {
+    for (line, expected) in [
+      ("http://user:12345@proxy:8080", "http proxy 8080 user 12345"),
+      (
+        "http://john.doe:12345@proxy:8080",
+        "http proxy 8080 john.doe 12345",
+      ),
+      (
+        "http://john.doe:12345@localhost:8080",
+        "http localhost 8080 john.doe 12345",
+      ),
+      (
+        "http://john.doe:12345@gate.example.com:7777",
+        "http gate.example.com 7777 john.doe 12345",
+      ),
+    ] {
+      assert_eq!(read(line), expected, "{line:?}");
+    }
+  }
+
+  #[test]
+  fn a_word_in_the_place_of_the_type_is_not_a_login() {
+    for word in [
+      "мобильный",
+      "4G",
+      "HTTP/SOCKS5",
+      "http,socks5",
+      "Residential",
+    ] {
+      for rest in [
+        "user:pass@1.2.3.4:8080",
+        "1.2.3.4:8080:user:pass",
+        "user:h.com:80",
+        "1.2.3.4:8080",
+      ] {
+        let line = format!("{word}://{rest}");
+        assert_eq!(refused(&line), UNKNOWN_TYPE, "{line:?}");
+      }
+    }
+  }
+
+  #[test]
   fn shadowsocks_links_are_read_in_each_of_their_forms() {
     let encode = |text: &str| URL_SAFE_NO_PAD.encode(text);
     let expected = "ss h.com 8388 aes-256-gcm p@ss:word";
@@ -466,6 +564,7 @@ mod tests {
       ("1.2.3.4:8080:user:p@ss", "p@ss"),
       ("1.2.3.4:8080:user:pass/", "pass/"),
       ("user:p://x@1.2.3.4:8080", "p://x"),
+      ("1.2.3.4;8080;user;p://x", "p://x"),
       ("user:p:ss@1.2.3.4:8080", "p:ss"),
       ("http://user:p%25ss+@1.2.3.4:8080", "p%ss+"),
       ("http://user:100%sure@1.2.3.4:8080", "100%sure"),
@@ -481,7 +580,7 @@ mod tests {
 
   #[test]
   fn what_is_no_proxy_is_refused() {
-    assert_eq!(refused("tuic://a@h.com:1"), "Unknown proxy type");
+    assert_eq!(refused("tuic://a@h.com:1"), UNKNOWN_TYPE);
     for line in ["1.2.3.4:0", "1.2.3.4:+80", "1.2.3.4:70000", "h:x"] {
       assert_eq!(refused(line), BAD_PORT, "{line}");
     }
@@ -499,9 +598,9 @@ mod tests {
       other => panic!("{line:?}: {other:?}"),
     };
     assert_eq!(
-      formats("1.2.3.4:8080@user:1234"),
+      formats("gate.example.com:1080@user:1234"),
       (
-        "1.2.3.4:8080@user:1234".into(),
+        "gate.example.com:1080@user:1234".into(),
         vec![HOST_BEFORE_AT.into(), LOGIN_BEFORE_AT.into()]
       )
     );

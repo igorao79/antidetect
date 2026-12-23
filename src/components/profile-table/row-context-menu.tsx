@@ -6,6 +6,7 @@ import {
   LuCloud,
   LuCopy,
   LuFolderInput,
+  LuHistory,
   LuInfo,
   LuLock,
   LuLockOpen,
@@ -39,6 +40,8 @@ export interface RowMenuActions {
   /** Brings the browser window forward; only while it runs here. */
   onShowWindow?: () => void;
   onOpenDetails: () => void;
+  /** Present only for a profile whose server keeps versions of it. */
+  onEarlierVersions?: () => void;
   onRename: () => void;
   onDuplicate?: () => void;
   onMoveToGroup?: () => void;
@@ -140,6 +143,15 @@ export function RowContextMenuContent({
         <LuInfo />
         {t("profileTable.menu.openDetails")}
       </ContextMenuItem>
+      {actions.onEarlierVersions && (
+        <ContextMenuItem
+          data-slot="profile-row-versions"
+          onSelect={actions.onEarlierVersions}
+        >
+          <LuHistory />
+          {t("restorePoints.title")}
+        </ContextMenuItem>
+      )}
       <ContextMenuItem
         disabled={!actions.canRename}
         onSelect={actions.onRename}

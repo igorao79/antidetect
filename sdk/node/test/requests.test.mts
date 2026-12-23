@@ -125,6 +125,22 @@ const CASES: Case[] = [
     operation: "PUT /v1/profiles/{id}",
   },
   {
+    method: "createProfile",
+    args: [{ name: "Lean", browser: "fury", save_traffic: true, block_images: false }],
+    verb: "POST",
+    path: "/v1/profiles",
+    body: { name: "Lean", browser: "fury", save_traffic: true, block_images: false },
+    operation: "POST /v1/profiles",
+  },
+  {
+    method: "updateProfile",
+    args: ["p1", { save_traffic: false, block_images: true }],
+    verb: "PUT",
+    path: "/v1/profiles/p1",
+    body: { save_traffic: false, block_images: true },
+    operation: "PUT /v1/profiles/{id}",
+  },
+  {
     method: "deleteProfile",
     args: ["p1"],
     verb: "DELETE",

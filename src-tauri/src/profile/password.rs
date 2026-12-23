@@ -42,10 +42,9 @@ fn err_internal(detail: impl std::fmt::Display) -> String {
   err_with("INTERNAL_ERROR", &[("detail", detail.to_string())])
 }
 
-/// The error a password command returns when the decrypted copy it must seal
-/// first cannot be sealed. The key is the one the command just verified, so
-/// `NoKey` cannot happen here.
-fn seal_error(error: SealError) -> String {
+/// The error a command returns when the decrypted copy it must seal first
+/// cannot be sealed.
+pub(crate) fn seal_error(error: SealError) -> String {
   match error {
     SealError::InUse(_) => err_code("PROFILE_RUNNING"),
     SealError::NoKey => err_code("PROFILE_LOCKED"),
@@ -440,6 +439,7 @@ fn set_password_blocking(id: uuid::Uuid, password: &str) -> Result<(), String> {
   let _copy = lock
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner);
+  refuse_restoring(&id)?;
   let profile = load_profile(&id)?;
 
   if profile.password_protected {
@@ -567,26 +567,118 @@ fn lock_blocking(id: uuid::Uuid) -> Result<(), String> {
   {
     return Err(err_code("PROFILE_RUNNING"));
   }
-  {
-    let lock = copy_lock(&id);
-    let _copy = lock
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let key = get_cached_key(&id);
-    match seal_copy(&id, &profile_data_dir(&profile), key.as_ref(), false) {
-      // Sealed and erased, or changes that wait for the next unlock.
-      Ok(Some(_)) | Err(SealError::NoKey) => {}
-      // Debris or nothing: either way there is nothing to keep.
-      Ok(None) => {
-        crate::ephemeral_dirs::remove_ephemeral_dir(&id.to_string());
-      }
-      Err(SealError::InUse(_)) => return Err(err_code("PROFILE_RUNNING")),
-      Err(SealError::Failed(e)) => return Err(err_internal(e)),
-    }
+  let lock = copy_lock(&id);
+  let _copy = lock
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  match put_copy_away(&id, &profile) {
+    // Sealed and erased, or changes that wait for the next unlock.
+    Ok(()) | Err(SealError::NoKey) => {}
+    Err(e) => return Err(seal_error(e)),
   }
   drop_cached_key(&id);
   emit_profiles_changed();
   Ok(())
+}
+
+/// Seals what the profile's decrypted copy has changed, and erases the copy.
+/// Hold the copy lock.
+fn put_copy_away(id: &uuid::Uuid, profile: &BrowserProfile) -> Result<(), SealError> {
+  let key = get_cached_key(id);
+  if seal_copy(id, &profile_data_dir(profile), key.as_ref(), false)?.is_none() {
+    // Debris or nothing: either way there is nothing to keep.
+    crate::ephemeral_dirs::remove_ephemeral_dir(&id.to_string());
+  }
+  Ok(())
+}
+
+/// Before other files take the place of a profile's own: changes that wait in
+/// its decrypted copy would come back over them at the next launch, so they
+/// are sealed now. Refused with `PROFILE_LOCKED` when that needs the password.
+/// A password command that began before the restore ends first; a later one is
+/// refused (`refuse_restoring`).
+pub fn close_for_replacing(id: &uuid::Uuid) -> Result<(), String> {
+  let lock = copy_lock(id);
+  let _copy = lock
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let profile = load_profile(id)?;
+  if !profile.password_protected {
+    return Ok(());
+  }
+  put_copy_away(id, &profile).map_err(seal_error)
+}
+
+fn refuse_restoring(id: &uuid::Uuid) -> Result<(), String> {
+  crate::sync::restore_points::refuse_restoring(&id.to_string())
+}
+
+/// Before another version of the profile takes the place of its files: the
+/// decrypted copy belongs to the one that goes. Changes that wait in it go
+/// whole and sealed into the local backups, and the copy is erased. Without
+/// the key it stays as it is (`SealError::NoKey`). Returns whether there were
+/// any. Blocks.
+pub(crate) fn give_up_copy(id: &uuid::Uuid) -> Result<bool, SealError> {
+  let lock = copy_lock(id);
+  let _copy = lock
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let profile = load_profile(id).map_err(SealError::Failed)?;
+  let id_str = id.to_string();
+  let Some(dir) = crate::ephemeral_dirs::get_ephemeral_dir(&id_str) else {
+    return Ok(false);
+  };
+  if profile.ephemeral {
+    return Ok(false);
+  }
+  let Some(record) = read_record(&dir) else {
+    // Debris: a launch decrypts afresh over it.
+    crate::ephemeral_dirs::remove_ephemeral_dir(&id_str);
+    return Ok(false);
+  };
+  wait_until_released(&dir).map_err(SealError::InUse)?;
+  let changed = has_changes(&dir, SEALED_EXCLUDE_PATTERNS, &record.files).unwrap_or(true);
+  if changed {
+    back_up_copy(&profile, &dir)?;
+  }
+  erase_copy(id, &dir);
+  if read_record(&dir).is_some() {
+    return Err(SealError::Failed(
+      "the decrypted copy could not be erased".to_string(),
+    ));
+  }
+  Ok(changed)
+}
+
+/// The files leave the memory sealed or not at all.
+fn back_up_copy(profile: &BrowserProfile, dir: &Path) -> Result<(), SealError> {
+  let store = profile_data_dir(profile);
+  let key = usable_key(&profile.id, &store).ok_or(SealError::NoKey)?;
+  let failed = |e: &dyn std::fmt::Display| SealError::Failed(e.to_string());
+  let backups = crate::local_backups::ready_root().map_err(|e| failed(&e))?;
+  let staging = tempfile::tempdir_in(backups).map_err(|e| failed(&e))?;
+  let sealed = staging.path().join("profile");
+  encrypt_profile_dir(&key, dir, &sealed, SEALED_EXCLUDE_PATTERNS).map_err(|e| failed(&e))?;
+  let as_kept = BrowserProfile {
+    password_protected: true,
+    ..profile.clone()
+  };
+  let root = store.parent().unwrap_or(&store);
+  crate::local_backups::keep_folder(&sealed, root, &as_kept).map_err(|e| failed(&e))
+}
+
+/// The key of an unlocked profile. One that no longer opens its files is
+/// forgotten: the password was changed on another device.
+fn usable_key(id: &uuid::Uuid, store: &Path) -> Option<[u8; 32]> {
+  let key = get_cached_key(id)?;
+  if matches!(
+    verify_key_against_dir(&key, store),
+    Err(PasswordError::WrongPassword)
+  ) {
+    drop_cached_key(id);
+    return None;
+  }
+  Some(key)
 }
 
 #[tauri::command]
@@ -636,6 +728,7 @@ fn change_password_blocking(
     let _copy = lock
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
+    refuse_restoring(&id)?;
     // A copy with changes the old key has not sealed yet would otherwise keep
     // them out of the sealed profile for good.
     seal_copy(&id, &dir, Some(&old_key), true).map_err(seal_error)?;
@@ -702,14 +795,11 @@ fn remove_password_blocking(
   let _copy = lock
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner);
+  refuse_restoring(&id)?;
   sealed_swap::settle(&profile, &encrypted_dir).map_err(err_internal)?;
   if contents(&encrypted_dir) == Contents::Plain {
-    // Removed on another device already: there is nothing left to open, and a
-    // copy decrypted before that is older than these files.
-    let profile = store_salt(&id, None)?;
-    crate::ephemeral_dirs::remove_ephemeral_dir(&id.to_string());
-    password_removed(&id, &profile);
-    return Ok(());
+    // Removed on another device already: there is nothing left to open.
+    return forget_password(&id);
   }
 
   let key = key_for(&profile, password)?;
@@ -739,6 +829,30 @@ fn remove_password_blocking(
   swapped.keep();
   password_removed(&id, &profile);
   Ok(())
+}
+
+/// The record of a profile whose files are readable. A copy decrypted before
+/// they came is older than they are. Hold the copy lock.
+fn forget_password(id: &uuid::Uuid) -> Result<(), String> {
+  let profile = store_salt(id, None)?;
+  crate::ephemeral_dirs::remove_ephemeral_dir(&id.to_string());
+  password_removed(id, &profile);
+  Ok(())
+}
+
+/// Takes the password off the record of a profile whose files are readable:
+/// they came back from a version made before it was set. An edit like taking
+/// it off by hand, so every device's record follows. Returns whether it did.
+pub fn adopt_open(id: &uuid::Uuid) -> Result<bool, String> {
+  let lock = copy_lock(id);
+  let _copy = lock
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let profile = load_profile(id)?;
+  if !profile.password_protected || contents(&profile_data_dir(&profile)) != Contents::Plain {
+    return Ok(false);
+  }
+  forget_password(id).map(|()| true)
 }
 
 fn password_removed(id: &uuid::Uuid, profile: &BrowserProfile) {
@@ -891,7 +1005,8 @@ pub fn discard_copy(profile_id: &uuid::Uuid) {
 }
 
 /// Why a copy was not sealed.
-enum SealError {
+#[derive(Debug)]
+pub(crate) enum SealError {
   /// The profile is locked, or its password changed on another device; the
   /// copy waits for the next unlock.
   NoKey,

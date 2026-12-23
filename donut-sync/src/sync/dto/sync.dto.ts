@@ -17,6 +17,9 @@ export class PresignUploadRequestDto {
   expiresIn?: number;
   // Object metadata to sign into the presigned PUT as `x-amz-meta-*`.
   metadata?: Record<string, string>;
+  // What `presign-download` said of the profile's manifest when the sync
+  // began. The upload is refused when the profile was restored since.
+  lastRestore?: number;
 }
 
 export class PresignUploadResponseDto {
@@ -35,12 +38,16 @@ export class PresignDownloadRequestDto {
 export class PresignDownloadResponseDto {
   url: string;
   expiresAt: string;
+  // With a profile's manifest: when the profile was last restored, 0 for never.
+  lastRestore?: number;
 }
 
 export class DeleteRequestDto {
   key: string;
   tombstoneKey?: string;
   deletedAt?: string;
+  // As with an upload.
+  lastRestore?: number;
 }
 
 export class DeleteResponseDto {
@@ -83,6 +90,8 @@ export class PresignUploadBatchItemDto {
 export class PresignUploadBatchRequestDto {
   items: PresignUploadBatchItemDto[];
   expiresIn?: number;
+  // As with a single upload, for every item.
+  lastRestore?: number;
 }
 
 export class PresignUploadBatchItemResponseDto {

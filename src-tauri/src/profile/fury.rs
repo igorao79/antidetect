@@ -14,15 +14,14 @@ fn load_profile(manager: &ProfileManager, profile_id: &str) -> Result<BrowserPro
 }
 
 impl ProfileManager {
-  /// Change a Fury profile's language. The seed and the machine it poses as
-  /// stay: they are the device, and a different one is a different profile.
-  pub async fn update_fury_language(
+  /// Change what a person chose for a stopped Fury profile.
+  pub async fn update_fury_config(
     &self,
     app_handle: tauri::AppHandle,
     profile_id: &str,
-    language: Option<String>,
+    choices: &FuryConfig,
   ) -> Result<BrowserProfile, String> {
-    let mut profile = load_profile(self, profile_id)?;
+    let profile = load_profile(self, profile_id)?;
     if profile.browser != "fury" {
       return Err(crate::backend_error("PROFILE_NOT_FOUND"));
     }
@@ -33,13 +32,19 @@ impl ProfileManager {
     {
       return Err(crate::backend_error("PROFILE_RUNNING"));
     }
-    let current = profile.fury_config.clone().unwrap_or_default().completed();
-    profile.fury_config = Some(FuryConfig {
-      language: language
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty()),
-      ..current
-    });
+    self.save_fury_choices(profile, choices)
+  }
+
+  /// Store the language and the switches of `choices`. The seed and the machine
+  /// the profile poses as stay: they are the device, and a different one is a
+  /// different profile.
+  pub fn save_fury_choices(
+    &self,
+    mut profile: BrowserProfile,
+    choices: &FuryConfig,
+  ) -> Result<BrowserProfile, String> {
+    let device = profile.fury_config.clone().unwrap_or_default().completed();
+    profile.fury_config = Some(device.with_choices_of(choices));
     profile.updated_at = Some(crate::proxy_manager::edit_stamp(profile.updated_at));
     self
       .save_profile(&profile)
@@ -126,13 +131,13 @@ impl ProfileManager {
 }
 
 #[tauri::command]
-pub async fn update_fury_language(
+pub async fn update_fury_config(
   app_handle: tauri::AppHandle,
   profile_id: String,
-  language: Option<String>,
+  config: FuryConfig,
 ) -> Result<(), String> {
   ProfileManager::instance()
-    .update_fury_language(app_handle, &profile_id, language)
+    .update_fury_config(app_handle, &profile_id, &config)
     .await
     .map(|_| ())
 }

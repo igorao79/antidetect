@@ -7,6 +7,7 @@ import {
   useLegacyTable as useReactTable,
 } from "@tanstack/react-table/legacy";
 import { invoke } from "@tauri-apps/api/core";
+import type { TFunction } from "i18next";
 import { motion } from "motion/react";
 import {
   type Dispatch,
@@ -76,7 +77,7 @@ import {
 import { useMotionAllowed } from "@/hooks/use-motion-allowed";
 import { useTablePreferences } from "@/hooks/use-table-preferences";
 import { useTableFilters } from "@/hooks/use-table-tools";
-import { useTrashEvents } from "@/hooks/use-trash-events";
+import { syncStayedOffKey, useTrashEvents } from "@/hooks/use-trash-events";
 import { translateBackendError } from "@/lib/backend-errors";
 import { getBrowserDisplayName } from "@/lib/browser-utils";
 import { formatBytes } from "@/lib/format-bytes";
@@ -115,7 +116,26 @@ interface TrashRow {
   expires_at: number;
   size_bytes: number;
   sync_enabled: boolean;
+  syncs_elsewhere: boolean;
   password_protected: boolean;
+}
+
+interface SyncOff {
+  /** It belongs to a server other than the one in use. */
+  elsewhere: boolean;
+  kind: TrashKind;
+}
+
+/** Why restored items do not sync, when there are any. */
+function syncOffNote(
+  items: readonly SyncOff[],
+  t: TFunction,
+): string | undefined {
+  if (items.length === 0) return undefined;
+  if (items.every((item) => item.elsewhere)) {
+    return t("trash.restoredElsewhere");
+  }
+  return t(syncStayedOffKey(items.map((item) => item.kind)));
 }
 
 const KINDS: TrashKind[] = [
@@ -316,6 +336,7 @@ export function TrashPage({ isOpen, onClose, subPage }: TrashPageProps) {
           expires_at: profile.expires_at,
           size_bytes: profile.size_bytes,
           sync_enabled: profile.sync_enabled,
+          syncs_elsewhere: profile.syncs_elsewhere,
           password_protected: profile.password_protected,
         })),
         ...entities.map<TrashRow>((entity) => ({
@@ -328,6 +349,7 @@ export function TrashPage({ isOpen, onClose, subPage }: TrashPageProps) {
           expires_at: entity.expires_at,
           size_bytes: entity.size_bytes,
           sync_enabled: entity.sync_enabled,
+          syncs_elsewhere: entity.syncs_elsewhere,
           password_protected: false,
         })),
       ].sort((a, b) => b.deleted_at - a.deleted_at),
@@ -380,7 +402,8 @@ export function TrashPage({ isOpen, onClose, subPage }: TrashPageProps) {
               return {
                 name: restored.name,
                 syncOff: row.sync_enabled && restored.sync_mode === "Disabled",
-                profile: true,
+                elsewhere: row.syncs_elsewhere,
+                kind: row.kind,
               };
             }
             const restored = await invoke<RestoredEntity>(
@@ -390,7 +413,8 @@ export function TrashPage({ isOpen, onClose, subPage }: TrashPageProps) {
             return {
               name: restored.name,
               syncOff: restored.sync_stayed_off,
-              profile: false,
+              elsewhere: row.syncs_elsewhere,
+              kind: row.kind,
             };
           }),
         );
@@ -415,12 +439,7 @@ export function TrashPage({ isOpen, onClose, subPage }: TrashPageProps) {
               ? t("trash.restored", { name: done[0].name })
               : t("trash.restoredMany", { count: done.length }),
             {
-              description:
-                syncOff.length === 0
-                  ? undefined
-                  : syncOff.every((item) => item.profile)
-                    ? t("trash.restoredSyncOff")
-                    : t("trash.restoredSyncOffEntity"),
+              description: syncOffNote(syncOff, t),
               duration: syncOff.length > 0 ? 10000 : undefined,
               sound: "restore",
             },

@@ -214,10 +214,23 @@ fn notify(kind: ConfigKind) {
   }
 }
 
+/// Whether `id` syncs with the server in use.
+pub(crate) fn syncs<T: ConfigEntity>(id: &str) -> bool {
+  crate::sync::is_sync_configured() && !T::store().is_local_only(id)
+}
+
+/// Note a person's edit in the team's log, unless the entity stays on this
+/// computer.
+pub fn report_edit<T: ConfigEntity>(action: &str, id: &str, name: &str) {
+  if syncs::<T>(id) {
+    crate::team_activity::record(action, id, Some(name), None);
+  }
+}
+
 /// After a local create or edit: tell the UI, and queue the upload.
 pub fn changed_locally<T: ConfigEntity>(id: &str) {
   notify(T::KIND);
-  if !crate::sync::is_sync_configured() || T::store().is_local_only(id) {
+  if !syncs::<T>(id) {
     return;
   }
   if let Some(scheduler) = crate::sync::get_global_scheduler() {
@@ -233,7 +246,7 @@ pub fn changed_locally<T: ConfigEntity>(id: &str) {
 /// the entity back. `edited_at` is the deleted copy's last edit.
 pub fn deleted_locally<T: ConfigEntity>(id: &str, edited_at: u64) {
   notify(T::KIND);
-  if !crate::sync::is_sync_configured() || T::store().is_local_only(id) {
+  if !syncs::<T>(id) {
     return;
   }
   super::owed_deletes::record(T::KIND.folder(), id, Some(edited_at));
@@ -277,6 +290,11 @@ pub fn part(kind: ConfigKind) -> Vec<String> {
     ConfigKind::Status => part_store::<crate::profile_statuses::ProfileStatus>(),
     ConfigKind::Template => part_store::<crate::profile_templates::ProfileTemplate>(),
   }
+}
+
+/// Keep one entity out of the sync with the server in use, or let it in.
+pub(crate) fn set_local_only<T: ConfigEntity>(id: &str, local: bool) -> Result<(), String> {
+  T::store().set_local_only(&[id.to_string()], local)
 }
 
 /// The app is back at the server `ids` belong to.
@@ -494,5 +512,22 @@ mod tests {
 
     rejoin(ConfigKind::Status, std::slice::from_ref(&of_a.id));
     assert_eq!(all_local_ids().len(), 2);
+  }
+
+  #[test]
+  fn an_edit_is_the_servers_business_only_while_it_syncs_there() {
+    use crate::profile_statuses::ProfileStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(dir.path().to_path_buf());
+    let status = crate::profile_statuses::create("Warming up", "#112233").unwrap();
+    assert!(!syncs::<ProfileStatus>(&status.id), "no server is joined");
+
+    crate::settings_manager::SettingsManager::instance()
+      .save_sync_server_url(Some("https://owl.example.com".to_string()))
+      .unwrap();
+    assert!(syncs::<ProfileStatus>(&status.id));
+
+    part(ConfigKind::Status);
+    assert!(!syncs::<ProfileStatus>(&status.id));
   }
 }

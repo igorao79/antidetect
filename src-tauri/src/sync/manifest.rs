@@ -125,6 +125,15 @@ pub struct SyncManifest {
   pub files: Vec<ManifestFileEntry>,
   #[serde(default)]
   pub encrypted: bool,
+  /// The restore this copy goes back to, by its time in milliseconds. A device
+  /// that has not taken it yet does so whatever it changed since: its copy
+  /// descends from the one the restore replaced.
+  #[serde(
+    rename = "restoredAt",
+    default,
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub restored_at: Option<u64>,
 }
 
 impl SyncManifest {
@@ -138,6 +147,7 @@ impl SyncManifest {
       exclude_globs,
       files: Vec::new(),
       encrypted: false,
+      restored_at: None,
     }
   }
 
@@ -480,9 +490,6 @@ pub enum DiffBias {
   /// the local clock genuinely is later; only the caller knows that the remote
   /// copy is the one that matters.
   PreferRemote,
-  /// Remote wins, for the pull that follows a restore point: the server now
-  /// holds the restored files, and the local copy is the one being replaced.
-  Restore,
   /// Local wins regardless of timestamps: only this copy changed since the
   /// last sync, or both did and this one is kept (`SyncedSide`).
   PreferLocal,
@@ -614,7 +621,39 @@ pub fn save_synced(
   fs::write(&part, text)?;
   fs::rename(part, path)?;
   fs::write(synced_seal_path(profile_dir), seals)?;
+  if let Some(at) = remote_manifest.restored_at {
+    fs::write(restored_path(profile_dir), at.to_string())?;
+  }
   note_seen(profile_dir, remote_manifest)
+}
+
+fn restored_path(profile_dir: &Path) -> std::path::PathBuf {
+  profile_dir.join(".donut-sync").join("restored")
+}
+
+/// The restore this device's copy goes back to.
+fn restore_taken(profile_dir: &Path) -> Option<u64> {
+  fs::read_to_string(restored_path(profile_dir))
+    .ok()?
+    .trim()
+    .parse()
+    .ok()
+}
+
+/// Whether the server's copy goes back to a restore this device has not taken
+/// yet. A copy it was level with is none, whoever noted it down.
+pub fn restored_since(profile_dir: &Path, remote: &SyncManifest) -> bool {
+  remote.restored_at.is_some()
+    && remote.restored_at != restore_taken(profile_dir)
+    && !server_went_back(profile_dir, remote)
+}
+
+/// The restore a copy published now goes back to. It stays named in every
+/// later copy, for a device that was away all that time.
+pub fn restore_behind(profile_dir: &Path, remote: Option<&SyncManifest>) -> Option<u64> {
+  remote
+    .and_then(|remote| remote.restored_at)
+    .or_else(|| restore_taken(profile_dir))
 }
 
 fn synced_seal_path(profile_dir: &Path) -> std::path::PathBuf {
@@ -761,7 +800,7 @@ pub fn is_key_material(path: &str) -> bool {
 }
 
 /// Whether the files of `manifest` are sealed with the profile's password.
-fn is_password_sealed(manifest: &SyncManifest) -> bool {
+pub fn is_password_sealed(manifest: &SyncManifest) -> bool {
   let marker = crate::profile::encryption::VERIFY_FILE_NAME;
   manifest
     .files
@@ -889,7 +928,7 @@ pub fn compute_diff_with_bias(
   let remote_updated = remote.updated_at_datetime();
 
   let local_is_newer = match bias {
-    DiffBias::PreferRemote | DiffBias::Restore => false,
+    DiffBias::PreferRemote => false,
     DiffBias::PreferLocal => true,
     DiffBias::Auto => match (local_updated, remote_updated) {
       (Some(l), Some(r)) => l > r,
@@ -1281,6 +1320,7 @@ mod tests {
         },
       ],
       encrypted: false,
+      restored_at: None,
     };
 
     let diff = compute_diff(&local, None);
@@ -1320,7 +1360,7 @@ mod tests {
     let mut remote = manifest_at("2026-02-01T00:00:00Z", &[("profile/Default/Cookies", "c2")]);
     remote.exclude_globs = older_excludes();
 
-    for bias in [DiffBias::Auto, DiffBias::PreferRemote, DiffBias::Restore] {
+    for bias in [DiffBias::Auto, DiffBias::PreferRemote] {
       let diff = compute_diff_with_bias(&local, Some(&remote), bias);
       assert_eq!(
         diff.files_to_delete_local,
@@ -1386,6 +1426,7 @@ mod tests {
         })
         .collect(),
       encrypted: false,
+      restored_at: None,
     }
   }
 
@@ -1629,6 +1670,7 @@ mod tests {
         },
       ],
       encrypted: false,
+      restored_at: None,
     };
 
     let remote = SyncManifest {
@@ -1658,6 +1700,7 @@ mod tests {
         },
       ],
       encrypted: false,
+      restored_at: None,
     };
 
     let diff = compute_diff(&local, Some(&remote));
@@ -1771,6 +1814,7 @@ mod tests {
       exclude_globs: vec![],
       files: vec![],
       encrypted: false,
+      restored_at: None,
     };
 
     let remote = SyncManifest {
@@ -1794,6 +1838,7 @@ mod tests {
         },
       ],
       encrypted: false,
+      restored_at: None,
     };
 
     let diff = compute_diff(&local, Some(&remote));
@@ -2029,6 +2074,63 @@ mod tests {
       changed_since_sync(dir.path(), &latest, &copy("04", "1")),
       Changed::Remote
     );
+  }
+
+  /// Two devices level with one copy; a restore of an earlier one follows.
+  #[test]
+  fn a_restore_is_taken_once_by_a_device_that_was_away() {
+    let copy = |day: &str, content: &str, restored_at: Option<u64>| SyncManifest {
+      restored_at,
+      ..manifest_at(
+        &format!("2026-02-{day}T00:00:00Z"),
+        &[("profile/a", content)],
+      )
+    };
+    let dir = TempDir::new().unwrap();
+    let level = copy("02", "2", None);
+    save_synced(dir.path(), &level, &level).unwrap();
+    assert!(!restored_since(dir.path(), &level));
+
+    // The restore, and what another device did with it before this one is back.
+    let restored = copy("03", "1", Some(7));
+    let used = copy("04", "3", Some(7));
+    assert!(restored_since(dir.path(), &restored));
+    assert!(restored_since(dir.path(), &used));
+    assert_eq!(restore_behind(dir.path(), Some(&used)), Some(7));
+
+    save_synced(dir.path(), &used, &used).unwrap();
+    assert!(!restored_since(dir.path(), &used), "taken");
+    assert!(!restored_since(dir.path(), &copy("05", "4", Some(7))));
+    // An app from before this drops the note, and the next copy has it again.
+    assert_eq!(restore_behind(dir.path(), Some(&level)), Some(7));
+    assert_eq!(restore_behind(dir.path(), None), Some(7));
+    // Another restore, by a clock behind the first one's.
+    assert!(restored_since(dir.path(), &copy("06", "1", Some(5))));
+  }
+
+  #[test]
+  fn a_restore_taken_by_an_earlier_app_is_not_taken_again() {
+    let dir = TempDir::new().unwrap();
+    let restored = SyncManifest {
+      restored_at: Some(7),
+      ..manifest_at("2026-02-03T00:00:00Z", &[("profile/a", "1")])
+    };
+    save_synced(dir.path(), &restored, &restored).unwrap();
+    fs::remove_file(restored_path(dir.path())).unwrap();
+    assert!(!restored_since(dir.path(), &restored));
+  }
+
+  #[test]
+  fn a_manifest_names_its_restore_only_when_there_was_one() {
+    let mut manifest = manifest_at("2026-02-03T00:00:00Z", &[]);
+    assert!(!serde_json::to_string(&manifest)
+      .unwrap()
+      .contains("restored"));
+    manifest.restored_at = Some(1_798_000_000_123);
+    let text = serde_json::to_string(&manifest).unwrap();
+    assert!(text.contains("\"restoredAt\":1798000000123"), "{text}");
+    let read: SyncManifest = serde_json::from_str(&text).unwrap();
+    assert_eq!(read.restored_at, manifest.restored_at);
   }
 
   #[test]

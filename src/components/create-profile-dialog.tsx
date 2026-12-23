@@ -37,9 +37,9 @@ import {
 import { nextProfileName } from "@/components/create-profile-wait";
 import { DnsServerField } from "@/components/dns-server-field";
 import { EphemeralStorageNotice } from "@/components/ephemeral-storage-notice";
+import { FuryConfigForm } from "@/components/fury-config-form";
 import { GenerateProxyCommandItem } from "@/components/generate-proxy-command-item";
 import type { ProfileCreateJob } from "@/components/profile-create-jobs";
-import { ProfileLanguageField } from "@/components/profile-language-field";
 import { StartupButtons, type StartupMode } from "@/components/profile-startup";
 import {
   checkHighlightedProxy,
@@ -111,6 +111,7 @@ import type {
   CamoufoxOS,
   Extension,
   ExtensionGroup,
+  FuryConfig,
   ProfileTemplate,
   ScreenSize,
   StoredProxy,
@@ -141,15 +142,15 @@ const getCurrentOS = (): WayfernOS => {
 /** Anti-detect engines a profile can be created on (fork). */
 export type ProfileEngine = "camoufox" | "fury" | "wayfern";
 
-const ENGINES: ProfileEngine[] = ["camoufox", "fury", "wayfern"];
+export const ENGINES: ProfileEngine[] = ["camoufox", "fury", "wayfern"];
 
-const ENGINE_LABELS: Record<ProfileEngine, string> = {
+export const ENGINE_LABELS: Record<ProfileEngine, string> = {
   camoufox: "Camoufox",
   fury: "Fury",
   wayfern: "Wayfern",
 };
 
-const defaultCamoufoxConfig = (): CamoufoxConfig => ({
+export const defaultCamoufoxConfig = (): CamoufoxConfig => ({
   // getCurrentOS never reports a mobile OS; only desktop OSes are detected.
   os: getCurrentOS() as CamoufoxOS,
   geoip: true,
@@ -181,8 +182,8 @@ interface ProfileDraft {
   engine: ProfileEngine;
   camoufoxConfig: CamoufoxConfig;
   wayfernConfig: WayfernConfig;
-  /** The language a Fury profile speaks; unset is this computer's (fork). */
-  furyLanguage?: string;
+  /** A Fury profile's language and switches (fork). */
+  furyConfig: FuryConfig;
   ephemeral: boolean;
   appliedTemplate: ProfileTemplate | null;
   count: number;
@@ -204,6 +205,7 @@ const emptyProfileDraft = (name: string): ProfileDraft => ({
   engine: "camoufox",
   camoufoxConfig: defaultCamoufoxConfig(),
   wayfernConfig: defaultWayfernConfig(),
+  furyConfig: {},
   ephemeral: false,
   appliedTemplate: null,
   count: 1,
@@ -295,7 +297,7 @@ export function CreateProfileForm({
       engine: field("engine"),
       camoufoxConfig: field("camoufoxConfig"),
       wayfernConfig: field("wayfernConfig"),
-      furyLanguage: field("furyLanguage"),
+      furyConfig: field("furyConfig"),
       ephemeral: field("ephemeral"),
       appliedTemplate: field("appliedTemplate"),
       count: field("count"),
@@ -628,6 +630,7 @@ export function CreateProfileForm({
           ? { ...camoufoxConfig, fingerprint: undefined }
           : null,
       wayfern_config: engine === "wayfern" ? wayfernConfig : null,
+      fury_config: engine === "fury" ? draft.furyConfig : null,
     };
   };
 
@@ -660,6 +663,7 @@ export function CreateProfileForm({
       ...defaultWayfernConfig(),
       ...(settings.wayfern_config ?? {}),
     });
+    set.furyConfig(settings.fury_config ?? {});
     setDnsBlocklist(settings.dns_blocklist ?? "");
     setDnsServer(settings.dns_server ?? "");
     setStartPages((settings.start_urls ?? []).join("\n"));
@@ -766,8 +770,7 @@ export function CreateProfileForm({
                 camoufoxConfig:
                   engine === "camoufox" ? camoufoxConfig : undefined,
                 wayfernConfig: engine === "wayfern" ? wayfernConfig : undefined,
-                furyLanguage:
-                  engine === "fury" ? draft.furyLanguage : undefined,
+                furyConfig: engine === "fury" ? draft.furyConfig : undefined,
                 groupId: groupIdForCreate ?? undefined,
                 extensionGroupId: effectiveExtensionGroupId,
                 ephemeral,
@@ -1699,9 +1702,14 @@ export function CreateProfileForm({
                       profileBrowser="camoufox"
                     />
                   ) : engine === "fury" ? (
-                    <ProfileLanguageField
-                      value={draft.furyLanguage}
-                      onChange={set.furyLanguage}
+                    <FuryConfigForm
+                      config={draft.furyConfig}
+                      onConfigChange={(key, value) =>
+                        set.furyConfig((previous) => ({
+                          ...previous,
+                          [key]: value,
+                        }))
+                      }
                     />
                   ) : (
                     <WayfernConfigForm
@@ -1938,7 +1946,7 @@ function ScreenPicker({
 }
 
 /** The group a list filter names, or none for "All". */
-function groupFromFilter(filter: string | undefined): string | null {
+export function groupFromFilter(filter: string | undefined): string | null {
   return filter && filter !== "__all__" ? filter : null;
 }
 
@@ -1949,10 +1957,10 @@ interface ProfileCreationAllowance {
   retry_after_secs: number | null;
 }
 
-const STATUS_CLASS =
+export const STATUS_CLASS =
   "flex items-center gap-2 rounded-lg bg-foreground/5 px-3 py-2 text-xs text-muted-foreground";
 
-const FIELD_LABEL_CLASS = "text-xs font-medium text-muted-foreground";
+export const FIELD_LABEL_CLASS = "text-xs font-medium text-muted-foreground";
 
 export function optionPill(on: boolean) {
   return cn(

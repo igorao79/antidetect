@@ -12,6 +12,7 @@ import {
   LuCloud,
   LuCookie,
   LuDownload,
+  LuFileUp,
   LuInfo,
   LuKeyboard,
   LuKeyRound,
@@ -26,6 +27,7 @@ import {
   LuSearch,
   LuSearchX,
   LuSettings,
+  LuTable,
   LuTrash2,
   LuUser,
   LuUsers,
@@ -88,6 +90,7 @@ interface CommandPaletteProps {
   onShowProfileWindow: (profile: BrowserProfile) => void;
   onShowProfileInfo: (profile: BrowserProfile) => void;
   onCreateProfile: () => void;
+  onImportCookieFiles: () => void;
   onOpenAbout: () => void;
   /** Opens a new chat with the agent; only with the agent. */
   onNewAgentChat?: () => void;
@@ -98,6 +101,7 @@ type Icon = React.ComponentType<{ className?: string }>;
 const ICONS: Record<ShortcutId, Icon> = {
   newProfile: LuPlus,
   quickProfile: LuPlus,
+  profilesFromTable: LuTable,
   editSelection: LuSettings,
   exportSelection: LuDownload,
   bookmarkSelection: LuBookmark,
@@ -257,6 +261,7 @@ export function CommandPalette({
   onShowProfileWindow,
   onShowProfileInfo,
   onCreateProfile,
+  onImportCookieFiles,
   onOpenAbout,
   onNewAgentChat,
 }: CommandPaletteProps) {
@@ -412,6 +417,18 @@ export function CommandPalette({
     run: onCreateProfile,
     sound: "open",
   };
+  const cookieFilesCommand: PaletteCommand = {
+    id: "action:cookieFiles",
+    label: t("cookieFiles.action"),
+    keywords: [
+      t("cookieFiles.keywords"),
+      english("cookieFiles.keywords"),
+      english("cookieFiles.action"),
+    ],
+    icon: LuFileUp,
+    run: onImportCookieFiles,
+    sound: "open",
+  };
   const aboutCommand: PaletteCommand = {
     id: "action:about",
     label: t("commandPalette.actions.about"),
@@ -451,6 +468,7 @@ export function CommandPalette({
         if (agentChatCommand && id === agentChatCommand.id) {
           return agentChatCommand;
         }
+        if (id === cookieFilesCommand.id) return cookieFilesCommand;
         return id === aboutCommand.id ? aboutCommand : null;
       case "profile":
       case "info": {
@@ -596,9 +614,11 @@ export function CommandPalette({
     const profileEntries = [
       createCommand,
       ...profileShortcut("quickProfile"),
+      ...profileShortcut("profilesFromTable"),
       ...profileShortcut("editSelection"),
       ...profileShortcut("exportSelection"),
       ...profileShortcut("bookmarkSelection"),
+      ...(profiles.length > 0 ? [cookieFilesCommand] : []),
       ...(stoppedProfiles.length > 0 ? [pageCommand("launch", LuPlay)] : []),
       ...(runningProfiles.length > 0
         ? [pageCommand("stop", LuCircleStop)]

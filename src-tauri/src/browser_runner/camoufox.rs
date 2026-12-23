@@ -4,7 +4,7 @@
 //! current launch pipeline via [`super::launch_network`].
 
 use super::engine_common::{force_kill, located_exit, process_is_gone, require_location_database};
-use super::{emit_launch_stage, BrowserRunner};
+use super::{emit_launch_stage, exit_record, BrowserRunner};
 use crate::camoufox_manager::{CamoufoxConfig, CamoufoxManager};
 use crate::profile::manager::run_blocking;
 use crate::profile::BrowserProfile;
@@ -83,6 +83,7 @@ impl BrowserRunner {
     // Firefox's QUIC stack bypasses a configured proxy, so Camoufox keeps the
     // local HTTP proxy (QUIC is disabled in user.js) and HTTP CONNECT carries
     // everything.
+    let network_started = crate::proxy_manager::now_secs();
     let mut network = self
       .prepare_launch_network(&app_handle, profile, gate, "http")
       .await?;
@@ -101,9 +102,13 @@ impl BrowserRunner {
     // Left as stored when the user turned automatic location off or named an
     // address.
     let exit = if camoufox_config.location_follows_exit() {
-      located_exit(profile, &local_proxy_url).await?
+      located_exit(profile, &network.local_proxy).await?
     } else {
       None
+    };
+    let measured_exit = match &exit {
+      Some(exit) => exit.measured_ip(),
+      None => exit_record::measured_by_gate(profile, network_started),
     };
 
     let mut updated_profile = profile.clone();
@@ -244,6 +249,7 @@ impl BrowserRunner {
     }
 
     self.record_launch(profile, &mut updated_profile, process_id)?;
+    exit_record::after_launch(profile, updated_profile.last_launch, measured_exit);
     Ok(updated_profile)
   }
 

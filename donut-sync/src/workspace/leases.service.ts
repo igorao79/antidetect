@@ -26,14 +26,14 @@ export type Renewed =
   | { renewed: true; token: string; expiresAt: string }
   | { renewed: false; holder?: LeaseHolder; expiresAt?: string };
 
-export type LeaseStatus =
-  | { held: false }
-  | {
-      held: true;
-      holder: LeaseHolder;
-      expiresAt: string;
-      sameAccount: boolean;
-    };
+export interface HeldLease {
+  held: true;
+  holder: LeaseHolder;
+  expiresAt: string;
+  sameAccount: boolean;
+}
+
+export type LeaseStatus = { held: false } | HeldLease;
 
 function holderOf(lease: LeaseRecord): LeaseHolder {
   return { deviceId: lease.deviceId, deviceName: lease.deviceName };
@@ -133,5 +133,18 @@ export class LeasesService {
       expiresAt: iso(held.expiresAt),
       sameAccount: held.account === account,
     };
+  }
+
+  /** The lease on a profile, unless `token` is the one that holds it. */
+  heldByAnother(
+    root: string,
+    token: unknown,
+    account: string | null,
+  ): Omit<HeldLease, "held"> | null {
+    if (token !== undefined && this.live(root)?.token === token) return null;
+    const status = this.status(root, account);
+    if (!status.held) return null;
+    const { held: _, ...lease } = status;
+    return lease;
   }
 }

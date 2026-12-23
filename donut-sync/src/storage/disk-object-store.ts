@@ -18,6 +18,8 @@ import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Subject } from "rxjs";
+import { Blake3 } from "./blake3.js";
+import { Turns } from "./turns.js";
 
 /** What a stored object says about itself, as S3's HeadObject would. */
 export interface DiskObjectHead {
@@ -27,6 +29,7 @@ export interface DiskObjectHead {
   etag: string;
   contentType?: string;
   metadata?: Record<string, string>;
+  blake3?: string;
 }
 
 interface Sidecar {
@@ -36,7 +39,11 @@ interface Sidecar {
   /** The object it was written for; absent in files of earlier versions. */
   size?: number;
   mtimeMs?: number;
+  /** The BLAKE3 of the object, once somebody asked for it. */
+  blake3?: string;
 }
+
+type About = Pick<Sidecar, "etag" | "contentType" | "metadata" | "blake3">;
 
 /** An object written or removed, told as it happens. */
 export type DiskChange =
@@ -94,7 +101,7 @@ export class DiskObjectStore {
   private readonly tmpDir: string;
   private readonly root: string;
   /** Each key's writes and removals, one after another. */
-  private readonly turns = new Map<string, Promise<unknown>>();
+  private readonly turns = new Turns();
   readonly changes = new Subject<DiskChange>();
 
   constructor(
@@ -160,16 +167,6 @@ export class DiskObjectStore {
     return join(this.metaDir, ...parts);
   }
 
-  private inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const turn = (this.turns.get(key) ?? Promise.resolve()).then(work, work);
-    this.turns.set(key, turn);
-    const done = () => {
-      if (this.turns.get(key) === turn) this.turns.delete(key);
-    };
-    turn.then(done, done);
-    return turn;
-  }
-
   /** Whether there is room to write, for uploads and the readiness check. */
   async hasRoom(): Promise<boolean> {
     const { bavail, bsize } = await statfs(this.root);
@@ -197,15 +194,18 @@ export class DiskObjectStore {
     }
   }
 
-  /** Put a finished temporary file and its description in place. */
+  /** Put a finished temporary file and its description in place, unless
+   * `admit` throws, which it is asked in the key's turn. */
   private async commit(
     key: string,
     tmp: string,
-    about: Pick<Sidecar, "etag" | "contentType" | "metadata">,
+    about: About,
+    admit?: (file: string) => Promise<void>,
   ): Promise<void> {
     const metaTmp = join(this.tmpDir, randomUUID());
     try {
-      await this.inTurn(key, async () => {
+      await this.turns.take(key, async () => {
+        await admit?.(tmp);
         const { size, mtimeMs, mtime } = await stat(tmp);
         const sidecar: Sidecar = { ...about, size, mtimeMs };
         await writeFile(metaTmp, JSON.stringify(sidecar), { flush: true });
@@ -246,6 +246,7 @@ export class DiskObjectStore {
     body: Buffer | string | Readable,
     contentType?: string,
     metadata?: Record<string, string>,
+    admit?: (file: string) => Promise<void>,
   ): Promise<string> {
     DiskObjectStore.segments(key);
     const inMemory = typeof body === "string" || Buffer.isBuffer(body);
@@ -264,7 +265,7 @@ export class DiskObjectStore {
         await pipeline(body, createWriteStream(tmp, { flush: true }));
       }
       const etag = `"${hash.digest("hex")}"`;
-      await this.commit(key, tmp, { etag, contentType, metadata });
+      await this.commit(key, tmp, { etag, contentType, metadata }, admit);
       return etag;
     } catch (error) {
       if (errorCode(error) === "ENOSPC") {
@@ -284,11 +285,15 @@ export class DiskObjectStore {
     const source = this.objectPath(from);
     const tmp = join(this.tmpDir, randomUUID());
     try {
-      const head = await this.head(from);
+      // The bytes and what is said of them are those of one moment.
+      const head = await this.turns.take(from, async () => {
+        const found = await this.head(from);
+        if (found) await link(source, tmp).catch(() => copyFile(source, tmp));
+        return found;
+      });
       if (!head) return false;
-      await link(source, tmp).catch(() => copyFile(source, tmp));
-      const { etag, contentType, metadata } = head;
-      await this.commit(to, tmp, { etag, contentType, metadata });
+      const { etag, contentType, metadata, blake3 } = head;
+      await this.commit(to, tmp, { etag, contentType, metadata, blake3 });
       return true;
     } catch (error) {
       if (errorCode(error) === "ENOENT") return false;
@@ -316,7 +321,50 @@ export class DiskObjectStore {
       // Without its date a client reads the one inside the object.
       contentType: stored?.contentType,
       metadata: sidecar?.metadata,
+      blake3: sidecar?.blake3,
     };
+  }
+
+  /** Waits for the writes under `prefix` that were let in already. */
+  settled(prefix: string): Promise<void> {
+    return this.turns.begun(prefix);
+  }
+
+  /** The BLAKE3 of an object's bytes, or null when there is none. Counted once:
+   * it is kept beside the object, and goes with its copies. */
+  async contentHash(key: string): Promise<string | null> {
+    const opened = await this.open(key);
+    if (!opened) return null;
+    const { head, stream } = opened;
+    if (head.blake3) {
+      stream.destroy();
+      return head.blake3;
+    }
+    const hash = new Blake3();
+    for await (const chunk of stream) hash.update(chunk as Buffer);
+    const blake3 = hash.hex();
+    await this.turns.take(key, () => this.remember({ ...head, blake3 }));
+    return blake3;
+  }
+
+  private async remember(head: DiskObjectHead): Promise<void> {
+    const { key, size, etag, contentType, metadata, blake3 } = head;
+    const now = await stat(this.objectPath(key)).catch(() => null);
+    const isSame =
+      now?.size === size && now.mtime.getTime() === head.lastModified.getTime();
+    if (!isSame) return;
+    const sidecar: Sidecar = {
+      ...{ etag, contentType, metadata, blake3 },
+      size,
+      mtimeMs: now.mtimeMs,
+    };
+    const tmp = join(this.tmpDir, randomUUID());
+    try {
+      await writeFile(tmp, JSON.stringify(sidecar), { flush: true });
+      await this.place(tmp, this.metaPath(key));
+    } finally {
+      await rm(tmp, { force: true });
+    }
   }
 
   async head(key: string): Promise<DiskObjectHead | null> {
@@ -358,7 +406,7 @@ export class DiskObjectStore {
   async delete(key: string): Promise<boolean> {
     const target = this.objectPath(key);
     const metaTarget = this.metaPath(key);
-    return this.inTurn(key, async () => {
+    return this.turns.take(key, async () => {
       const found = (await this.head(key)) !== null;
       await rm(target, { force: true });
       await rm(metaTarget, { force: true });

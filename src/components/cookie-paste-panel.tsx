@@ -4,13 +4,13 @@ import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LuPaperclip, LuTriangleAlert, LuUpload } from "react-icons/lu";
+import { CookieWriteModeChoice } from "@/components/cookie-write-mode-choice";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Table,
   TableBody,
@@ -374,63 +374,20 @@ export function CookiePastePanel({
         </div>
       )}
 
-      <div className="space-y-2">
-        <Label>{t("common.labels.mode")}</Label>
-        <RadioGroup
-          value={mode}
-          disabled={disabled}
-          onValueChange={(value) => {
-            onModeChange(value as CookieWriteMode);
-          }}
-        >
-          <label
-            htmlFor="cookie-mode-merge"
-            className="flex cursor-pointer items-start gap-2"
-          >
-            <RadioGroupItem
-              id="cookie-mode-merge"
-              value="merge"
-              className="mt-0.5"
-            />
-            <span className="space-y-0.5">
-              <span className="block text-sm font-medium">
-                {t("cookies.paste.modeMerge")}
-              </span>
-              <span className="block text-xs text-muted-foreground">
-                {t("cookies.paste.modeMergeDesc")}
-              </span>
-            </span>
-          </label>
-          <label
-            htmlFor="cookie-mode-replace"
-            className="flex cursor-pointer items-start gap-2"
-          >
-            <RadioGroupItem
-              id="cookie-mode-replace"
-              value="replaceMatchingSites"
-              className="mt-0.5"
-            />
-            <span className="space-y-0.5">
-              <span className="block text-sm font-medium">
-                {t("cookies.paste.modeReplace")}
-              </span>
-              <span className="block text-xs text-muted-foreground">
-                {t("cookies.paste.modeReplaceDesc")}
-              </span>
-              {analysis && (
-                <span className="block text-xs text-warning-text">
-                  {t("cookies.paste.replaceDeleteCount", {
-                    n:
-                      analysis.replaceDeleteCount === null
-                        ? t("cookies.paste.unknownCount")
-                        : String(analysis.replaceDeleteCount),
-                  })}
-                </span>
-              )}
-            </span>
-          </label>
-        </RadioGroup>
-      </div>
+      <CookieWriteModeChoice
+        mode={mode}
+        onModeChange={onModeChange}
+        disabled={disabled}
+        replaceNote={
+          analysis &&
+          t("cookies.paste.replaceDeleteCount", {
+            n:
+              analysis.replaceDeleteCount === null
+                ? t("cookies.paste.unknownCount")
+                : String(analysis.replaceDeleteCount),
+          })
+        }
+      />
 
       {analysis !== null && analysis.expiredCount > 0 && (
         <label

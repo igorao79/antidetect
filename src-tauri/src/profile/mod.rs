@@ -7,6 +7,7 @@ pub mod clone_copies;
 pub mod edit;
 pub mod encryption;
 pub mod fury;
+pub mod last_exit;
 pub mod manager;
 pub mod origin;
 pub mod password;
@@ -18,6 +19,7 @@ mod sealed_swap;
 pub mod startup;
 pub mod trash;
 pub mod types;
+mod unfinished;
 
 pub use manager::ProfileManager;
 pub use types::BrowserProfile;

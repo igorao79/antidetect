@@ -168,6 +168,17 @@ export const commandCoverage = {
       "proxy_generator::proxy_generator_generate",
     ],
   },
+  profileTable: {
+    suite: "entities",
+    level: "integration",
+    evidence: ["profile-table.test.mjs"],
+    commands: [
+      "profile_table::read_profile_table",
+      "profile_table::preview_profile_table",
+      "profile_table::create_profiles_from_table",
+      "profile_table::cancel_create_profiles_from_table",
+    ],
+  },
   extensions: {
     suite: "entities",
     level: "integration",
@@ -219,6 +230,8 @@ export const commandCoverage = {
       "extension_updates::check_extension_updates",
       "extension_updates::update_extension_from_store",
       "profile::activity::get_profile_activity",
+      "profile::last_exit::get_profile_last_exits",
+      "profile::last_exit::dismiss_profile_exit_change",
       "clear_all_traffic_stats",
       "clear_profile_traffic_stats",
       "get_traffic_stats_for_period",
@@ -228,6 +241,9 @@ export const commandCoverage = {
       "analyze_pasted_cookies",
       "import_pasted_cookies",
       "dropped_files::read_dropped_text_file",
+      "cookie_files::match_cookie_files",
+      "cookie_files::import_cookie_files",
+      "cookie_files::cancel_import_cookie_files",
       "export_profile_cookies",
       "local_storage::get_profile_local_storage_stats",
       "local_storage::export_profile_storage_state",
@@ -376,7 +392,7 @@ export const commandCoverage = {
     level: "contract",
     commands: [
       "update_camoufox_config",
-      "profile::fury::update_fury_language",
+      "profile::fury::update_fury_config",
       "cookie_robot::start_cookie_robot",
       "cookie_robot::stop_cookie_robot",
       "cookie_robot::get_cookie_robot_status",
@@ -417,6 +433,7 @@ export const commandCoverage = {
       "workspace_api::get_workspace_api_key",
       "workspace_api::revoke_workspace_api_key",
       "workspace_api::check_workspace_api_key",
+      "workspace_activity::list_workspace_activity",
     ],
   },
   cloudContracts: {

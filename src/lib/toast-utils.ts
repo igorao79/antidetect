@@ -303,6 +303,10 @@ export function dismissToast(id: string) {
   sonnerToast.dismiss(id);
 }
 
+export function isToastShown(id: string): boolean {
+  return sonnerToast.getToasts().some((toast) => toast.id === id);
+}
+
 export function showSyncProgressToast(
   profileName: string,
   progress: {

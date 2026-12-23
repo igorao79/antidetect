@@ -412,7 +412,7 @@ impl ProfileManager {
     let profile_file = profile_uuid_dir.join("metadata.json");
 
     // Create profile directory with UUID and profile subdirectory
-    create_dir_all(&profile_uuid_dir)?;
+    let unfinished = super::unfinished::ProfileFolder::create(&profile_uuid_dir)?;
     if !ephemeral {
       create_dir_all(&profile_data_dir)?;
     }
@@ -716,6 +716,7 @@ impl ProfileManager {
     if !profile_file.exists() {
       return Err(format!("Failed to create profile file for '{name}'").into());
     }
+    unfinished.keep();
 
     log::info!(
       "Profile created profile={profile_id} browser={} version={} proxy={} vpn={} group={} ephemeral={ephemeral} fingerprint={fingerprint_source} elapsed_ms={}",
@@ -823,7 +824,10 @@ impl ProfileManager {
 
   /// Write a profile's metadata.json. Returns whether its tags differ from
   /// the stored ones, so a batch can rebuild tag suggestions once at the end.
-  fn write_profile(&self, profile: &BrowserProfile) -> Result<bool, Box<dyn std::error::Error>> {
+  pub(crate) fn write_profile(
+    &self,
+    profile: &BrowserProfile,
+  ) -> Result<bool, Box<dyn std::error::Error>> {
     let profiles_dir = self.get_profiles_dir();
     let profile_uuid_dir = profiles_dir.join(profile.id.to_string());
     let profile_file = profile_uuid_dir.join("metadata.json");
@@ -839,7 +843,7 @@ impl ProfileManager {
   }
 
   /// Rebuild tag suggestions from every profile.
-  fn rebuild_tags(&self) {
+  pub(crate) fn rebuild_tags(&self) {
     let profiles = self.list_profiles().unwrap_or_default();
     let _ = crate::tag_manager::TAG_MANAGER.lock().map(|tm| {
       let _ = tm.rebuild_from_profiles(&profiles);
@@ -1198,7 +1202,7 @@ impl ProfileManager {
 
   /// State that lives outside the profile directory and only makes sense
   /// while the profile can still come back. Dropped when it cannot.
-  fn forget_profile_side_state(&self, profile_id: &str) {
+  pub(super) fn forget_profile_side_state(&self, profile_id: &str) {
     super::after_exit::forget_browser_output(profile_id);
     // Launch-gate acknowledgements are keyed by profile id and are not synced,
     // so nothing else would ever clean them up.
@@ -1214,6 +1218,7 @@ impl ProfileManager {
     // What the agent learnt about the profile, sealed on this device.
     crate::agent_tasks::memory::forget_profile(profile_id);
     crate::profile::activity::forget(profile_id);
+    crate::profile::last_exit::forget(profile_id);
   }
 
   /// Bookkeeping after one or more profiles left the live list.
@@ -1266,9 +1271,6 @@ impl ProfileManager {
     )?;
     // The normal save path, so tag suggestions pick the profile up again.
     self.save_profile(&profile)?;
-    if sync_mode != SyncMode::Disabled {
-      crate::team_activity::record("profile.restore", profile_id, Some(&profile.name), None);
-    }
 
     log::info!("Profile restored from trash profile={profile_id}");
     if let Err(e) = events::emit_empty("profiles-changed") {
@@ -2010,10 +2012,7 @@ impl ProfileManager {
       release_type: source.release_type,
       camoufox_config: source.camoufox_config,
       wayfern_config: source.wayfern_config,
-      fury_config: source.fury_config.map(|config| crate::fury::FuryConfig {
-        language: config.language,
-        ..crate::fury::FuryConfig::new_profile()
-      }),
+      fury_config: source.fury_config.map(|config| config.on_a_new_device()),
       group_id: source.group_id,
       tags: source.tags,
       note: source.note,

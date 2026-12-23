@@ -6,9 +6,16 @@
 //! `sessionstore-backups/recovery.jsonlz4` while the browser runs (and at
 //! every launch, where `resume_as_recovery` moves the first to the second).
 //! Reading only the database left them out of every export and copy, so a
-//! transferred login was gone in the other profile.
+//! transferred login was gone in the other profile. Replacing a site's cookies
+//! in the database alone left the old session's beside the new ones, since a
+//! resumed session puts its cookies back.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::Deserialize;
+use serde_json::value::{to_raw_value, RawValue};
 
 use crate::cookie_manager::UnifiedCookie;
 
@@ -18,6 +25,11 @@ const MOZLZ4_MAGIC: &[u8; 8] = b"mozLz40\0";
 /// A session file holds tabs, form data and storage; real ones stay well
 /// below this, and a corrupt size field must not allocate gigabytes.
 const MAX_SESSION_BYTES: usize = 256 * 1024 * 1024;
+
+/// A session file's fields, each as the text Firefox wrote. Only the cookies
+/// are ever parsed: the tabs may hold text that is no valid Unicode, such as a
+/// title cut inside an emoji, and go back exactly as they were.
+type Session = BTreeMap<String, Box<RawValue>>;
 
 /// The session cookies of the profile whose Firefox profile directory is
 /// `profile_dir`, from the newer of its two session files. No file, an
@@ -57,8 +69,98 @@ fn read_where(profile_dir: &Path, wanted: fn(&serde_json::Value) -> bool) -> Vec
   }
 }
 
+/// Take the cookies of `hosts` out of the saved session, those of containers
+/// and partitions too, as a replace does in the database. The browser has to be
+/// stopped. Returns how many the session had.
+///
+/// Both files are gone through, for either may be the one the next launch
+/// takes, and which of them is the newer stays as it was.
+pub fn remove_hosts(profile_dir: &Path, hosts: &[String]) -> std::io::Result<usize> {
+  let files = session_files(profile_dir);
+  let mut removed = 0;
+  for (at, (modified, path)) in files.iter().enumerate() {
+    let without = match without_hosts(&std::fs::read(path)?, hosts) {
+      Ok(without) => without,
+      Err(e) => {
+        log::warn!("Session cookies not replaced, the session is unreadable err=\"{e}\"");
+        continue;
+      }
+    };
+    let Some((session, count)) = without else {
+      continue;
+    };
+    super::write_atomically(path, session)?;
+    if at + 1 == files.len() {
+      removed = count;
+    } else {
+      std::fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(*modified)?;
+    }
+  }
+  Ok(removed)
+}
+
+/// A session file without the cookies of `hosts` and how many those were, or
+/// `None` when it has none.
+fn without_hosts(bytes: &[u8], hosts: &[String]) -> Result<Option<(Vec<u8>, usize)>, String> {
+  let session = parse_session(&decompress_mozlz4(bytes)?)?;
+  let entries = cookie_entries(&session)?;
+  let kept: Vec<&RawValue> = entries
+    .iter()
+    .map(|entry| &**entry)
+    .filter(|entry| host_of(entry).is_none_or(|host| !hosts.contains(&host)))
+    .collect();
+  let removed = entries.len() - kept.len();
+  if removed == 0 {
+    return Ok(None);
+  }
+  let cookies = to_raw_value(&kept).map_err(|e| e.to_string())?;
+  let changed: Session = session
+    .into_iter()
+    .filter(|(field, _)| field != "cookies")
+    .chain([("cookies".to_string(), cookies)])
+    .collect();
+  let json = serde_json::to_vec(&changed).map_err(|e| e.to_string())?;
+  Ok(Some((compress_mozlz4(&json), removed)))
+}
+
+fn host_of(entry: &RawValue) -> Option<String> {
+  #[derive(Deserialize)]
+  struct Entry {
+    host: String,
+  }
+  serde_json::from_str::<Entry>(entry.get())
+    .ok()
+    .map(|entry| entry.host)
+}
+
+fn parse_session(json: &[u8]) -> Result<Session, String> {
+  serde_json::from_slice(json).map_err(|e| e.to_string())
+}
+
+fn cookie_entries(session: &Session) -> Result<Vec<Box<RawValue>>, String> {
+  session.get("cookies").map_or(Ok(Vec::new()), |cookies| {
+    serde_json::from_str(cookies.get()).map_err(|e| e.to_string())
+  })
+}
+
+/// How many cookies `remove_hosts` would take out of the session in use.
+pub fn count_hosts(profile_dir: &Path, hosts: &[String]) -> usize {
+  read(profile_dir)
+    .iter()
+    .filter(|cookie| hosts.contains(&cookie.domain))
+    .count()
+}
+
 fn newest_session_file(profile_dir: &Path) -> Option<PathBuf> {
-  [
+  session_files(profile_dir).pop().map(|(_, path)| path)
+}
+
+/// The session files there are, the newest last.
+fn session_files(profile_dir: &Path) -> Vec<(SystemTime, PathBuf)> {
+  let mut files: Vec<(SystemTime, PathBuf)> = [
     profile_dir.join("sessionstore.jsonlz4"),
     profile_dir
       .join("sessionstore-backups")
@@ -69,8 +171,19 @@ fn newest_session_file(profile_dir: &Path) -> Option<PathBuf> {
     let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
     Some((modified, path))
   })
-  .max_by_key(|(modified, _)| *modified)
-  .map(|(_, path)| path)
+  .collect();
+  files.sort_by_key(|(modified, _)| *modified);
+  files
+}
+
+fn compress_mozlz4(contents: &[u8]) -> Vec<u8> {
+  let size = contents.len() as u32;
+  [
+    &MOZLZ4_MAGIC[..],
+    &size.to_le_bytes()[..],
+    &lz4_flex::block::compress(contents)[..],
+  ]
+  .concat()
 }
 
 fn decompress_mozlz4(bytes: &[u8]) -> Result<Vec<u8>, String> {
@@ -92,15 +205,13 @@ fn cookies_from_session_json(
   json: &[u8],
   wanted: fn(&serde_json::Value) -> bool,
 ) -> Result<Vec<UnifiedCookie>, String> {
-  let session: serde_json::Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
-  let Some(entries) = session.get("cookies").and_then(|c| c.as_array()) else {
-    return Ok(Vec::new());
-  };
+  let entries = cookie_entries(&parse_session(json)?)?;
   Ok(
     entries
       .iter()
-      .filter(|entry| wanted(entry))
-      .filter_map(session_cookie)
+      .filter_map(|entry| serde_json::from_str::<serde_json::Value>(entry.get()).ok())
+      .filter(wanted)
+      .filter_map(|entry| session_cookie(&entry))
       .collect(),
   )
 }
@@ -155,10 +266,7 @@ pub mod tests {
   use super::*;
 
   pub fn mozlz4(json: &str) -> Vec<u8> {
-    let mut out = MOZLZ4_MAGIC.to_vec();
-    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
-    out.extend_from_slice(&lz4_flex::block::compress(json.as_bytes()));
-    out
+    compress_mozlz4(json.as_bytes())
   }
 
   const SESSION: &str = r#"{"windows":[],"cookies":[
@@ -210,6 +318,90 @@ pub mod tests {
     let mut huge = MOZLZ4_MAGIC.to_vec();
     huge.extend_from_slice(&u32::MAX.to_le_bytes());
     assert!(decompress_mozlz4(&huge).unwrap_err().contains("too large"));
+  }
+
+  /// Tabs as Firefox may write them: a number no float keeps and a title cut
+  /// inside an emoji.
+  const TABS: &str = r#"[{"tabs":[{"title":"half \ud83d","id":12345678901234567890123}]}]"#;
+
+  fn session_of(cookies: &str) -> Vec<u8> {
+    mozlz4(&format!(r#"{{"windows":{TABS},"cookies":[{cookies}]}}"#))
+  }
+
+  fn hosts(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_string()).collect()
+  }
+
+  fn left_in(path: &Path) -> Vec<String> {
+    let json = decompress_mozlz4(&std::fs::read(path).unwrap()).unwrap();
+    let session = parse_session(&json).unwrap();
+    assert_eq!(session["windows"].get(), TABS, "the tabs stay as they were");
+    let entries = cookie_entries(&session).unwrap();
+    entries.iter().filter_map(|entry| host_of(entry)).collect()
+  }
+
+  #[test]
+  fn a_replaced_site_leaves_the_session_and_the_rest_of_it_stays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("sessionstore.jsonlz4");
+    std::fs::write(
+      &path,
+      session_of(
+        r#"{"host":".shop.test","name":"sid","value":"old"},
+           {"host":"shop.test","name":"boxed","value":"old","originAttributes":{"userContextId":2}},
+           {"host":"pay.shop.test","name":"sid","value":"kept"},
+           {"host":"bank.test","name":"sid","value":"kept \ud83d"}"#,
+      ),
+    )
+    .unwrap();
+    assert_eq!(read(tmp.path()).len(), 3, "one value is no valid text");
+
+    let shop = hosts(&[".shop.test", "shop.test"]);
+    assert_eq!(remove_hosts(tmp.path(), &shop).unwrap(), 2);
+    assert_eq!(left_in(&path), ["pay.shop.test", "bank.test"]);
+
+    let written = std::fs::read(&path).unwrap();
+    assert_eq!(remove_hosts(tmp.path(), &shop).unwrap(), 0);
+    assert_eq!(std::fs::read(&path).unwrap(), written, "nothing to do");
+  }
+
+  #[test]
+  fn both_session_files_lose_the_site_and_the_newer_stays_the_newer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let clean = tmp.path().join("sessionstore.jsonlz4");
+    let recovery = tmp.path().join("sessionstore-backups/recovery.jsonlz4");
+    std::fs::create_dir_all(recovery.parent().unwrap()).unwrap();
+    let shop = r#"{"host":"shop.test","name":"sid","value":"old"}"#;
+    std::fs::write(&clean, session_of(shop)).unwrap();
+    std::fs::write(
+      &recovery,
+      session_of(r#"{"host":"bank.test","name":"sid","value":"new"}"#),
+    )
+    .unwrap();
+    let earlier = SystemTime::now() - std::time::Duration::from_secs(60);
+    std::fs::File::options()
+      .write(true)
+      .open(&clean)
+      .unwrap()
+      .set_modified(earlier)
+      .unwrap();
+
+    let removed = remove_hosts(tmp.path(), &hosts(&["shop.test"])).unwrap();
+    assert_eq!(removed, 0, "the session in use had none");
+    assert!(left_in(&clean).is_empty());
+    assert_eq!(left_in(&recovery), ["bank.test"]);
+    assert_eq!(newest_session_file(tmp.path()), Some(recovery));
+  }
+
+  #[test]
+  fn a_missing_or_broken_session_does_not_stop_a_replace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shop = hosts(&["shop.test"]);
+    assert_eq!(remove_hosts(tmp.path(), &shop).unwrap(), 0);
+    let path = tmp.path().join("sessionstore.jsonlz4");
+    std::fs::write(&path, b"garbage").unwrap();
+    assert_eq!(remove_hosts(tmp.path(), &shop).unwrap(), 0);
+    assert_eq!(std::fs::read(&path).unwrap(), b"garbage");
   }
 
   #[test]

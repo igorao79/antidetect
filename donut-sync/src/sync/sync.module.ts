@@ -1,6 +1,8 @@
 import { Module } from "@nestjs/common";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { BlobController } from "../storage/blob.controller.js";
+import { ActivityController } from "../workspace/activity.controller.js";
+import { ActivityService } from "../workspace/activity.service.js";
 import { LeasesController } from "../workspace/leases.controller.js";
 import { LeasesService } from "../workspace/leases.service.js";
 import { LocksService } from "../workspace/locks.service.js";
@@ -25,11 +27,13 @@ import { SyncService } from "./sync.service.js";
     WorkspaceController,
     LocksController,
     LeasesController,
+    ActivityController,
   ],
   providers: [
     SyncService,
     AuthGuard,
     WorkspaceService,
+    ActivityService,
     LocksService,
     LeasesService,
   ],

@@ -68,6 +68,12 @@ pub struct TrashManifest {
   pub expires_at: u64,
   pub size_bytes: u64,
   pub original_name: String,
+  /// The server it synced with: a restore must not hand it to another one.
+  #[serde(default)]
+  pub server: Option<String>,
+  /// What it used that synced with it, which a restore may share again.
+  #[serde(default)]
+  pub companions: Option<Vec<String>>,
 }
 
 /// What the Trash page shows for one entry.
@@ -87,6 +93,10 @@ pub struct TrashedProfileSummary {
   /// back on, or says it could not.
   #[serde(default)]
   pub sync_enabled: bool,
+  /// It synced with a server other than the one in use, so a restore leaves
+  /// its sync off until that one is.
+  #[serde(default)]
+  pub syncs_elsewhere: bool,
 }
 
 pub fn trash_dir() -> PathBuf {
@@ -258,6 +268,13 @@ pub fn trash_profile(
     expires_at: expiry(now, retention_days),
     size_bytes: dir_size(&source_dir.join(DATA_DIR)),
     original_name: profile.name.clone(),
+    server: profile
+      .is_sync_enabled()
+      .then(crate::sync::owed_deletes::server_in_use)
+      .flatten(),
+    companions: profile
+      .is_sync_enabled()
+      .then(|| crate::sync::companions::synced(profile)),
   };
 
   // The entry's files first and the profile's own last, so a run cut short
@@ -319,6 +336,7 @@ pub fn summaries(trash_root: &Path, retention_days: u32) -> Vec<TrashedProfileSu
     .into_iter()
     .map(|(profile, manifest)| TrashedProfileSummary {
       sync_enabled: profile.is_sync_enabled(),
+      syncs_elsewhere: crate::workspace_servers::is_from_elsewhere(manifest.server.as_deref()),
       id: profile.id.to_string(),
       name: profile.name,
       browser: profile.browser,
@@ -514,9 +532,11 @@ pub async fn restore_trashed_profile(
   crate::sync::pending_deletes::wait_for(&profile_id).await;
 
   let id = profile_id.clone();
-  let (mut profile, sync_mode) = tauri::async_runtime::spawn_blocking(move || {
+  let ((mut profile, sync_mode), manifest) = tauri::async_runtime::spawn_blocking(move || {
+    let (_, manifest) = read_entry(&trash_dir(), &id)?;
     ProfileManager::instance()
       .restore_trashed_profile(&id)
+      .map(|restored| (restored, manifest))
       .map_err(|e| command_error(e, "Failed to restore profile"))
   })
   .await
@@ -529,7 +549,13 @@ pub async fn restore_trashed_profile(
     // Sync comes back only once the tombstone is gone. When that cannot be
     // done (offline, signed out, a cross-OS copy), sync stays off, the local
     // copy is safe, and the trash page tells the user.
-    match crate::sync::resume_profile_sync(app_handle, profile_id.clone(), sync_mode).await {
+    let item = crate::workspace_servers::Restored::Profile {
+      id: profile_id.clone(),
+      mode: sync_mode,
+      companions: manifest.companions,
+    };
+    let server = manifest.server.as_deref();
+    match crate::workspace_servers::resume(&app_handle, server, item).await {
       Ok(()) => {
         if let Some(current) = ProfileManager::instance()
           .list_profiles()
@@ -544,6 +570,22 @@ pub async fn restore_trashed_profile(
   }
 
   Ok(profile)
+}
+
+/// Sync a restored profile again, its tombstone cleared first, and tell the
+/// team it is back.
+pub(crate) async fn rejoin_server(
+  app_handle: &tauri::AppHandle,
+  profile_id: &str,
+  mode: SyncMode,
+  homecoming: &crate::workspace_servers::Homecoming,
+) -> Result<(), String> {
+  let id = profile_id.to_string();
+  crate::sync::resume_profile_sync(app_handle.clone(), id, mode, homecoming).await?;
+  if let Ok(profile) = ProfileManager::instance().find_profile(profile_id) {
+    super::manager::report_team_edit(&profile, "profile.restore", &[]);
+  }
+  Ok(())
 }
 
 #[tauri::command]
@@ -743,8 +785,48 @@ mod tests {
   }
 
   #[test]
+  fn an_entry_notes_the_server_the_profile_synced_with() {
+    let root = TempDir::new().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(root.path().to_path_buf());
+    let use_server = |server: &str| {
+      crate::settings_manager::SettingsManager::instance()
+        .save_sync_server_url(Some(server.to_string()))
+        .unwrap();
+    };
+    let trash_root = root.path().join("trash");
+    let trashed = |mode: SyncMode| {
+      let mut profile = sample_profile("Shop Account");
+      profile.sync_mode = mode;
+      let profiles_dir = seed_profile(root.path(), &profile, false);
+      trash_profile(&profiles_dir, &trash_root, &profile, NOW, DAYS).unwrap()
+    };
+    use_server("https://a");
+    assert_eq!(trashed(SyncMode::Disabled).server, None);
+    assert_eq!(
+      trashed(SyncMode::Regular).server.as_deref(),
+      Some("https://a")
+    );
+
+    let elsewhere = || {
+      let listed = summaries(&trash_root, DAYS);
+      listed.iter().filter(|row| row.syncs_elsewhere).count()
+    };
+    assert_eq!(elsewhere(), 0);
+    use_server("https://b");
+    assert_eq!(elsewhere(), 0, "the app has left its server");
+    crate::workspace_servers::list_joined(&["https://a", "https://b"]);
+    assert_eq!(elsewhere(), 1);
+
+    let older = r#"{"deleted_at":1,"expires_at":2,"size_bytes":3,"original_name":"A"}"#;
+    let older: TrashManifest = serde_json::from_str(older).unwrap();
+    assert_eq!(older.server, None);
+    assert_eq!(older.companions, None);
+  }
+
+  #[test]
   fn a_synced_profile_comes_back_with_sync_off_and_reports_its_mode() {
     let root = TempDir::new().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(root.path().to_path_buf());
     let mut profile = sample_profile("Synced");
     profile.sync_mode = SyncMode::Encrypted;
     let profiles_dir = seed_profile(root.path(), &profile, false);

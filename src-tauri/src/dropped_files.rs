@@ -67,6 +67,11 @@ async fn wait_until_dropped(path: &Path) -> bool {
   }
 }
 
+/// Whether the person dropped this file onto the window a moment ago.
+pub(crate) async fn is_recent_drop(path: &Path) -> bool {
+  wait_until_dropped(path).await
+}
+
 fn read_text(path: &Path, cap: u64) -> Result<String, String> {
   let metadata = std::fs::metadata(path)
     .map_err(|e| crate::backend_error_with_detail("DROPPED_FILE_UNREADABLE", e))?;

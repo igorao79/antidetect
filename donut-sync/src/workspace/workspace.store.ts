@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ActivityTable } from "./activity.table.js";
 
 export type MemberRole = "owner" | "member";
 
@@ -30,10 +31,15 @@ export interface LeaseRecord {
   expiresAt: number;
 }
 
+/** `full` stands in for the owner, `read` only looks. */
+export const API_KEY_SCOPES = ["full", "read"] as const;
+export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
 /** A key scripts use for the server's API. The key itself is never stored. */
 export interface ApiKey {
   id: string;
   name: string;
+  scope: ApiKeyScope;
   createdAt: string;
   lastUsedAt: string | null;
 }
@@ -57,6 +63,12 @@ export const MAX_NAME_LENGTH = 64;
 
 function hash(secret: string): string {
   return createHash("sha256").update(secret).digest("hex");
+}
+
+/** How a key is stored. A server from before read-only keys takes every key it
+ * finds for a full one, so it must not find this one. */
+function keyHash(key: string, scope: ApiKeyScope): string {
+  return scope === "read" ? `read:${hash(key)}` : hash(key);
 }
 
 function secret(): string {
@@ -107,6 +119,27 @@ const MIGRATIONS = [
     revoked_at TEXT
   );
   `,
+  `
+  CREATE TABLE activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    target_name TEXT,
+    detail TEXT,
+    source TEXT NOT NULL
+  );
+  CREATE INDEX activity_at ON activity (at);
+  CREATE INDEX activity_actor ON activity (actor_id, id);
+  CREATE INDEX activity_target_type ON activity (target_type, id);
+  CREATE INDEX activity_target ON activity (target_id, id);
+  CREATE INDEX activity_action ON activity (action, id);
+  ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'full';
+  `,
 ];
 
 function hasContent(path: string): boolean {
@@ -121,11 +154,13 @@ function hasProfiles(directory: string): boolean {
 /**
  * Who belongs to this server: members with their personal tokens, the
  * invites that let someone join, which member first shared each profile, the
- * leases devices hold on profiles, and the API keys scripts use. Tokens, invite codes and keys are stored only as
- * SHA-256 hashes.
+ * leases devices hold on profiles, the API keys scripts use, and the journal of
+ * who did what. Tokens, invite codes and keys are stored only as SHA-256
+ * hashes.
  */
 export class WorkspaceStore {
   private readonly db: DatabaseSync;
+  readonly activity: ActivityTable;
 
   constructor(
     directory: string,
@@ -140,24 +175,36 @@ export class WorkspaceStore {
       );
     }
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-    this.migrate();
+    this.db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
+    try {
+      this.migrate();
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+    this.activity = new ActivityTable(this.db);
   }
 
+  /** The version is read under the write lock: another process, a command of
+   * `dist/cli`, may be opening the same database. */
   private migrate(): void {
-    const { user_version: version } = this.db
-      .prepare("PRAGMA user_version")
-      .get() as { user_version: number };
-    if (version > MIGRATIONS.length) {
-      this.db.close();
-      throw new Error(
-        "The members database comes from a newer Owl server. Update this server.",
-      );
-    }
-    for (let next = version; next < MIGRATIONS.length; next++) {
-      this.db.exec(
-        `BEGIN IMMEDIATE; ${MIGRATIONS[next]} PRAGMA user_version = ${next + 1}; COMMIT;`,
-      );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const { user_version: version } = this.db
+        .prepare("PRAGMA user_version")
+        .get() as { user_version: number };
+      if (version > MIGRATIONS.length) {
+        throw new Error(
+          "The members database comes from a newer Owl server. Update this server.",
+        );
+      }
+      for (const migration of MIGRATIONS.slice(version)) {
+        this.db.exec(migration);
+      }
+      this.db.exec(`PRAGMA user_version = ${MIGRATIONS.length}; COMMIT;`);
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
     }
   }
 
@@ -321,6 +368,14 @@ export class WorkspaceStore {
       .all() as unknown as Member[];
   }
 
+  /** A member's name, also after they were removed. */
+  memberName(id: string): string | null {
+    const row = this.db
+      .prepare("SELECT name FROM members WHERE id = ?")
+      .get(id) as { name: string } | undefined;
+    return row?.name ?? null;
+  }
+
   /** Remove a member. The owner cannot be removed. */
   removeMember(id: string): "removed" | "not_found" | "owner" {
     const row = this.db
@@ -367,27 +422,39 @@ export class WorkspaceStore {
     this.db.prepare("DELETE FROM leases WHERE root = ?").run(root);
   }
 
-  createApiKey(name: string, createdBy: string | null): CreatedApiKey {
+  createApiKey(
+    name: string,
+    createdBy: string | null,
+    scope: ApiKeyScope = "full",
+  ): CreatedApiKey {
     const key = `${API_KEY_PREFIX}${secret()}`;
     const created: CreatedApiKey = {
       id: randomUUID(),
       name,
+      scope,
       key,
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
     };
     this.db
       .prepare(
-        "INSERT INTO api_keys (id, name, key_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO api_keys (id, name, scope, key_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(created.id, name, hash(key), createdBy, created.createdAt);
+      .run(
+        created.id,
+        name,
+        scope,
+        keyHash(key, scope),
+        createdBy,
+        created.createdAt,
+      );
     return created;
   }
 
   listApiKeys(): ApiKey[] {
     return this.db
       .prepare(
-        `SELECT id, name, created_at AS createdAt, last_used_at AS lastUsedAt FROM api_keys
+        `SELECT id, name, scope, created_at AS createdAt, last_used_at AS lastUsedAt FROM api_keys
          WHERE revoked_at IS NULL ORDER BY created_at`,
       )
       .all() as unknown as ApiKey[];
@@ -414,9 +481,11 @@ export class WorkspaceStore {
     if (!token.startsWith(API_KEY_PREFIX)) return null;
     const row = this.db
       .prepare(
-        "SELECT id, name, created_at AS createdAt, last_used_at AS lastUsedAt FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL",
+        "SELECT id, name, scope, created_at AS createdAt, last_used_at AS lastUsedAt FROM api_keys WHERE key_hash IN (?, ?) AND revoked_at IS NULL",
       )
-      .get(hash(token)) as unknown as ApiKey | undefined;
+      .get(keyHash(token, "full"), keyHash(token, "read")) as unknown as
+      | ApiKey
+      | undefined;
     if (!row) return null;
     this.db
       .prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?")
@@ -424,13 +493,15 @@ export class WorkspaceStore {
     return row;
   }
 
-  /** Remember who first put a profile on the server. Later uploads change nothing. */
-  recordProfileOwner(profileId: string, memberId: string): void {
-    this.db
+  /** Remember who first put a profile on the server: true the first time,
+   * later uploads change nothing. */
+  recordProfileOwner(profileId: string, memberId: string): boolean {
+    const result = this.db
       .prepare(
         "INSERT OR IGNORE INTO profile_owners (profile_id, member_id) VALUES (?, ?)",
       )
       .run(profileId, memberId);
+    return Number(result.changes) > 0;
   }
 
   profileOwner(profileId: string): string | null {

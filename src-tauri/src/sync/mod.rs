@@ -1,5 +1,7 @@
 pub mod account_server;
+mod begun;
 mod client;
+pub(crate) mod companions;
 pub mod config_entities;
 mod conflict_copy;
 mod conflicts;
@@ -16,7 +18,7 @@ mod records;
 pub mod restore_points;
 mod retries;
 pub mod scheduler;
-mod shared_here;
+pub(crate) mod shared_here;
 pub mod subscription;
 pub mod types;
 mod withdraw;

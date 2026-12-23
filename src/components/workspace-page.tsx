@@ -23,6 +23,7 @@ import {
   SECTION_LABEL_CLASS,
   SettingsPanel,
 } from "@/components/ui/settings-panel";
+import { WorkspaceActivity } from "@/components/workspace-activity";
 import { WorkspaceApiPanel } from "@/components/workspace-api-panel";
 import { WorkspaceDeployForm } from "@/components/workspace-deploy-form";
 import { WorkspaceServerList } from "@/components/workspace-server-list";
@@ -423,6 +424,8 @@ function JoinedServer({ scrollToApi }: { scrollToApi: boolean }) {
           )}
         </SettingsPanel>
       )}
+
+      {isOwner && !revoked && <WorkspaceActivity />}
 
       {showApi && (
         <div ref={apiRef} data-workspace-section="api" className="scroll-mt-2">

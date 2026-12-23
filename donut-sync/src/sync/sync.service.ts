@@ -32,6 +32,7 @@ import {
 import type { UserContext } from "../auth/user-context.interface.js";
 import { DiskObjectStore } from "../storage/disk-object-store.js";
 import { BlobSigner, DiskS3Client } from "../storage/disk-s3-client.js";
+import { ActivityService } from "../workspace/activity.service.js";
 import { dataDir, publicUrl, storageMode } from "../workspace/server-config.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
 import { diskChanges, MANIFEST_KEY, polledChanges } from "./change-feed.js";
@@ -54,11 +55,14 @@ import type {
   StatResponseDto,
   SubscribeEventDto,
 } from "./dto/sync.dto.js";
-import { RestorePoints } from "./restore-points.js";
+import { isRestored, RestorePoints, restoredSince } from "./restore-points.js";
 
 /** Max presigned-URL lifetime. The client requests ~1h; never mint a URL that
  * outlives this, regardless of a (possibly hostile) client-supplied expiresIn. */
 const MAX_PRESIGN_EXPIRES_IN = 3600;
+
+/** How much of a profile's name the journal keeps. */
+const MAX_PROFILE_NAME = 200;
 
 /** Clamp a client-supplied expiresIn to a sane positive range. */
 function clampExpiresIn(requested: number | undefined): number {
@@ -67,7 +71,7 @@ function clampExpiresIn(requested: number | undefined): number {
 }
 
 /** The profile a key belongs to, for keys under `profiles/<id>/`. */
-function profileIdOf(key: string): string | null {
+export function profileIdOf(key: string): string | null {
   const match = /^profiles\/([^/]+)\//.exec(key);
   return match ? match[1] : null;
 }
@@ -82,7 +86,7 @@ function unshares(key: string): string | null {
 }
 
 /** The member a transfer link is given to. Cloud users are not members. */
-function memberOf(ctx: UserContext): string | undefined {
+export function memberOf(ctx: UserContext): string | undefined {
   return ctx.mode === "self-hosted" ? ctx.sub : undefined;
 }
 
@@ -128,6 +132,7 @@ export class SyncService implements OnModuleInit {
   constructor(
     private configService: ConfigService,
     private workspace: WorkspaceService,
+    readonly activity: ActivityService,
   ) {
     this.backendInternalUrl = this.configService.get<string>(
       "BACKEND_INTERNAL_URL",
@@ -143,7 +148,9 @@ export class SyncService implements OnModuleInit {
       this.s3Client = client;
       this.presignClient = client;
       this.bucket = "owl";
-      this.restorePoints = new RestorePoints(client, this.bucket);
+      this.restorePoints = new RestorePoints(client, this.bucket, store, (id) =>
+        this.workspace.store.isMember(id),
+      );
       this.publicEndpoint = publicUrl();
       this.publicEndpointWasConfigured = true;
       return;
@@ -176,7 +183,12 @@ export class SyncService implements OnModuleInit {
       credentials,
       forcePathStyle,
     });
-    this.restorePoints = new RestorePoints(this.s3Client, this.bucket);
+    this.restorePoints = new RestorePoints(
+      this.s3Client,
+      this.bucket,
+      undefined,
+      (id) => this.workspace.store.isMember(id),
+    );
 
     // Presigned URLs are handed to a desktop client on another machine, so they
     // must name a host that client can reach. `S3_ENDPOINT` is often reachable
@@ -211,22 +223,38 @@ export class SyncService implements OnModuleInit {
       expiresIn: number;
       unhoistableHeaders?: Set<string>;
       member?: string;
+      /** For an upload: when its profile was last restored. */
+      lastRestore?: number;
     },
   ): Promise<string> {
     if (this.disk) {
       const op = command instanceof GetObjectCommand ? "get" : "put";
       const key = command.input.Key as string;
+      const isFenced = options.lastRestore && isRestored(key);
       return Promise.resolve(
         this.disk.signer.url(publicUrl(), op, key, options.expiresIn, {
           m: options.member,
           u: (command.input as PutObjectCommand["input"]).Metadata?.[
             "updated-at"
           ],
+          r: isFenced ? String(options.lastRestore) : undefined,
         }),
       );
     }
-    const { member: _, ...signing } = options;
+    const { member: _, lastRestore: __, ...signing } = options;
     return getSignedUrl(this.presignClient, command, signing);
+  }
+
+  /**
+   * Waits until the profile a key is in is whole, and says when it was last
+   * restored. Refuses a sync that goes by what was there before.
+   */
+  private async settledFor(key: string, stated: unknown): Promise<number> {
+    const lastRestore = await this.restorePoints.settled(key);
+    if (typeof stated === "number" && stated !== lastRestore) {
+      throw restoredSince();
+    }
+    return lastRestore;
   }
 
   /**
@@ -239,19 +267,20 @@ export class SyncService implements OnModuleInit {
       const profileId = profileIdOf(key);
       if (profileId) {
         // The server's own SYNC_TOKEN has no member id, but shares too.
-        this.workspace.store.recordProfileOwner(
+        const isNew = this.workspace.store.recordProfileOwner(
           profileId,
           ctx.sub ?? "sync-token",
         );
+        if (isNew) this.activity.shared(ctx, profileId);
       }
     }
   }
 
   /**
    * On a server with members, a profile comes off the server only by the
-   * member who shared it or by the owner.
+   * member who shared it or by the owner. So do its restore points.
    */
-  private async assertMayUnshare(
+  async assertMayUnshare(
     ctx: UserContext,
     profileId: string | null,
   ): Promise<void> {
@@ -268,6 +297,14 @@ export class SyncService implements OnModuleInit {
       );
     }
     store.forgetProfileOwner(profileId);
+  }
+
+  /** Restore points are the server's to write: a member who could put or
+   * delete a file in one could take it from the team. */
+  private refuseInsideRestorePoints(ctx: UserContext, key: string): void {
+    if (ctx.role === "member" && key.startsWith("snapshots/")) {
+      throw new ForbiddenException("Restore points are not written directly");
+    }
   }
 
   /** Whether anything is stored under a prefix. */
@@ -305,9 +342,26 @@ export class SyncService implements OnModuleInit {
   }
 
   async onModuleInit() {
+    this.activity.readNamesWith((id) => this.profileName(id));
     await this.ensureBucketExists();
     await this.disk?.store.clearUnfinished();
+    await this.finishRestores();
     this.warnIfPresignEndpointIsServerOnly();
+  }
+
+  /** One that cannot be finished must not keep the server from starting: it is
+   * tried again before its profile is read or written. */
+  private async finishRestores(): Promise<void> {
+    try {
+      await this.restorePoints.finishInterrupted();
+    } catch (error) {
+      this.logger.error(`An interrupted restore is not finished: ${error}`);
+    }
+  }
+
+  /** Tells the caller's devices that a restore replaced a profile's files. */
+  announceRestored(ctx: UserContext, root: string): void {
+    void this.bumpManifest(ctx, this.scopeKey(ctx, root));
   }
 
   /**
@@ -530,6 +584,7 @@ export class SyncService implements OnModuleInit {
   async stat(dto: StatRequestDto, ctx: UserContext): Promise<StatResponseDto> {
     const key = this.scopeKey(ctx, dto.key);
     this.validateKeyAccess(ctx, key);
+    await this.restorePoints.settled(key);
 
     try {
       const response = await this.s3Client.send(
@@ -567,6 +622,8 @@ export class SyncService implements OnModuleInit {
   ): Promise<PresignUploadResponseDto> {
     const key = this.scopeKey(ctx, dto.key);
     this.validateKeyAccess(ctx, key);
+    this.refuseInsideRestorePoints(ctx, dto.key);
+    const lastRestore = await this.settledFor(key, dto.lastRestore);
 
     if (dto.key.startsWith("tombstones/")) {
       await this.assertMayUnshare(ctx, unshares(dto.key));
@@ -598,6 +655,7 @@ export class SyncService implements OnModuleInit {
     const url = await this.presign(command, {
       expiresIn,
       member: memberOf(ctx),
+      lastRestore,
       // The AWS presigner otherwise hoists user metadata into the query string.
       // The client echoes the response metadata as headers, so those headers
       // must remain in the request and be covered by SignedHeaders.
@@ -630,6 +688,7 @@ export class SyncService implements OnModuleInit {
   ): Promise<PresignDownloadResponseDto> {
     const key = this.scopeKey(ctx, dto.key);
     this.validateKeyAccess(ctx, key);
+    const lastRestore = await this.restorePoints.settled(key);
 
     const expiresIn = clampExpiresIn(dto.expiresIn);
     const expiresAt = new Date(Date.now() + expiresIn * 1000);
@@ -647,6 +706,9 @@ export class SyncService implements OnModuleInit {
     return {
       url,
       expiresAt: expiresAt.toISOString(),
+      ...(dto.key === `profiles/${profileIdOf(dto.key)}/manifest.json`
+        ? { lastRestore }
+        : {}),
     };
   }
 
@@ -656,6 +718,8 @@ export class SyncService implements OnModuleInit {
   ): Promise<DeleteResponseDto> {
     const key = this.scopeKey(ctx, dto.key);
     this.validateKeyAccess(ctx, key);
+    this.refuseInsideRestorePoints(ctx, dto.key);
+    await this.settledFor(key, dto.lastRestore);
 
     await this.assertMayUnshare(ctx, unshares(dto.key));
     if (dto.tombstoneKey) {
@@ -673,6 +737,8 @@ export class SyncService implements OnModuleInit {
       tombstoneCreated = true;
     }
 
+    // A restore may have begun meanwhile.
+    await this.settledFor(key, dto.lastRestore);
     try {
       await this.s3Client.send(
         new DeleteObjectCommand({
@@ -731,6 +797,12 @@ export class SyncService implements OnModuleInit {
     );
   }
 
+  /** What a shared profile is called; null while its record is sealed. */
+  private async profileName(id: string): Promise<string | null> {
+    const name = (await this.readJson(`profiles/${id}/metadata.json`))?.name;
+    return typeof name === "string" ? name.slice(0, MAX_PROFILE_NAME) : null;
+  }
+
   private async readJson(key: string): Promise<Record<string, unknown> | null> {
     try {
       const response = await this.s3Client.send(
@@ -754,6 +826,7 @@ export class SyncService implements OnModuleInit {
     // Enforce scope on the read side too, so a crafted absolute prefix can't
     // enumerate another tenant's objects.
     if (ctx) this.validateKeyAccess(ctx, prefix);
+    await this.restorePoints.settled(prefix);
 
     const response = await this.s3Client.send(
       new ListObjectsV2Command({
@@ -813,6 +886,8 @@ export class SyncService implements OnModuleInit {
       dto.items.map(async (item) => {
         const key = this.scopeKey(ctx, item.key);
         this.validateKeyAccess(ctx, key);
+        this.refuseInsideRestorePoints(ctx, item.key);
+        const lastRestore = await this.settledFor(key, dto.lastRestore);
         if (item.key.startsWith("tombstones/")) {
           await this.assertMayUnshare(ctx, unshares(item.key));
         }
@@ -826,6 +901,7 @@ export class SyncService implements OnModuleInit {
         const url = await this.presign(command, {
           expiresIn,
           member: memberOf(ctx),
+          lastRestore,
         });
 
         return {
@@ -884,6 +960,7 @@ export class SyncService implements OnModuleInit {
       dto.keys.map(async (rawKey) => {
         const key = this.scopeKey(ctx, rawKey);
         this.validateKeyAccess(ctx, key);
+        await this.restorePoints.settled(key);
 
         const command = new GetObjectCommand({
           Bucket: this.bucket,
@@ -937,9 +1014,10 @@ export class SyncService implements OnModuleInit {
     ) {
       throw new ForbiddenException("Refusing to delete more than one entity");
     }
-    let deletedCount = 0;
     let tombstoneCreated = false;
-    let continuationToken: string | undefined;
+    const wholeProfile = dto.prefix === `profiles/${profileIdOf(dto.prefix)}/`;
+    // For the journal, asked while the record is still there.
+    const name = wholeProfile ? this.profileName(profileId as string) : null;
 
     if (dto.tombstoneKey && (await this.holdsAny(prefix))) {
       await this.writeTombstone(ctx, dto.tombstoneKey, {
@@ -948,13 +1026,41 @@ export class SyncService implements OnModuleInit {
       });
       tombstoneCreated = true;
     }
-    // Before the files: while any is left, the app asks for this again.
-    const wholeProfile = dto.prefix === `profiles/${profileIdOf(dto.prefix)}/`;
-    if (wholeProfile) {
-      await this.restorePoints.removeAll(this.scopeOf(ctx), dto.prefix);
+    const removeFiles = () => this.removeUnder(prefix);
+    // The points before the files: while any is left, the app asks for this
+    // again.
+    const deletedCount = wholeProfile
+      ? await this.restorePoints.leave(
+          this.scopeOf(ctx),
+          dto.prefix,
+          removeFiles,
+        )
+      : await removeFiles();
+
+    // Off the server: whoever shares it next is its sharer.
+    if (wholeProfile && ctx.mode === "self-hosted") {
+      this.workspace.store.forgetProfileOwner(profileId as string);
+      if (name && (deletedCount > 0 || tombstoneCreated)) {
+        void this.activity.unshared(ctx, profileId as string, name);
+      }
     }
 
-    // Paginate through all objects with the prefix
+    // Report profile usage after prefix delete if prefix is under profiles/
+    if (ctx.mode === "cloud" && dto.prefix.startsWith("profiles/")) {
+      this.reportProfileUsageAsync(ctx);
+    }
+
+    if (deletedCount > 0 || tombstoneCreated) {
+      void this.bumpManifest(ctx, prefix);
+    }
+
+    return { deletedCount, tombstoneCreated };
+  }
+
+  /** Delete every object with the prefix, and say how many there were. */
+  private async removeUnder(prefix: string): Promise<number> {
+    let deletedCount = 0;
+    let continuationToken: string | undefined;
     do {
       const listResponse = await this.s3Client.send(
         new ListObjectsV2Command({
@@ -988,22 +1094,7 @@ export class SyncService implements OnModuleInit {
 
       continuationToken = listResponse.NextContinuationToken;
     } while (continuationToken);
-
-    // Off the server: whoever shares it next is its sharer.
-    if (wholeProfile && ctx.mode === "self-hosted") {
-      this.workspace.store.forgetProfileOwner(profileId as string);
-    }
-
-    // Report profile usage after prefix delete if prefix is under profiles/
-    if (ctx.mode === "cloud" && dto.prefix.startsWith("profiles/")) {
-      this.reportProfileUsageAsync(ctx);
-    }
-
-    if (deletedCount > 0 || tombstoneCreated) {
-      void this.bumpManifest(ctx, prefix);
-    }
-
-    return { deletedCount, tombstoneCreated };
+    return deletedCount;
   }
 
   /**

@@ -28,6 +28,7 @@ import { CommandPalette } from "@/components/command-palette";
 import { CommercialTrialModal } from "@/components/commercial-trial-modal";
 import type { CookieBotTab } from "@/components/cookie-bot-page";
 import { CookieCopyDialog } from "@/components/cookie-copy-dialog";
+import { CookieFilesDialog } from "@/components/cookie-files-dialog";
 import { CookieManagementDialog } from "@/components/cookie-management-dialog";
 import { CookieRobotDialog } from "@/components/cookie-robot-dialog";
 import { CreateSurface, NewButton } from "@/components/create-surface";
@@ -99,6 +100,7 @@ import { useCloudAuth } from "@/hooks/use-cloud-auth";
 import { useCloudflareAvailable } from "@/hooks/use-cloudflare-available";
 import { useCommercialTrial } from "@/hooks/use-commercial-trial";
 import { cookieBotScopeFor, useCookieBot } from "@/hooks/use-cookie-bot";
+import { useExitChangeNotices } from "@/hooks/use-exit-change-notices";
 import { useGroupEvents } from "@/hooks/use-group-events";
 import { useGroupOrder } from "@/hooks/use-group-order";
 import { useInterfaceZoom } from "@/hooks/use-interface-zoom";
@@ -116,6 +118,7 @@ import { useProxyEvents } from "@/hooks/use-proxy-events";
 import { useProxyGeneratorReleaseNotices } from "@/hooks/use-proxy-generator-release-notices";
 import { useProxyOutages } from "@/hooks/use-proxy-outages";
 import { useQuickProfile } from "@/hooks/use-quick-profile";
+import { useRestoredLeftOutNotices } from "@/hooks/use-restored-left-out-notices";
 import { useSiteStorageNotices } from "@/hooks/use-site-storage-notices";
 import { useStartupReport } from "@/hooks/use-startup-report";
 import { useSyncSessions } from "@/hooks/use-sync-session";
@@ -125,6 +128,7 @@ import { useUpdateNotifications } from "@/hooks/use-update-notifications";
 import { useVersionUpdater } from "@/hooks/use-version-updater";
 import { useVpnEvents } from "@/hooks/use-vpn-events";
 import { useWayfernTerms } from "@/hooks/use-wayfern-terms";
+import { useWithheldCompanionNotices } from "@/hooks/use-withheld-companion-notices";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { showProfileWindow } from "@/lib/agent-console";
 import { type AgentFocus, requestAgentFocus } from "@/lib/agent-inbox";
@@ -199,6 +203,10 @@ const AgentPage = lazyNamed(
 const CookieBotPage = lazyNamed(
   () => import("@/components/cookie-bot-page"),
   "CookieBotPage",
+);
+const ProfilesFromTableDialog = lazyNamed(
+  () => import("@/components/profiles-from-table/profiles-from-table-dialog"),
+  "ProfilesFromTableDialog",
 );
 
 type LaunchResult = {
@@ -294,6 +302,8 @@ export default function Home() {
   useLaunchNotices(profiles);
   const proxyOutages = useProxyOutages(profiles, runningProfiles);
   useProxyGeneratorReleaseNotices();
+  useRestoredLeftOutNotices();
+  useWithheldCompanionNotices();
   useProfileTaskReminders(profiles);
   useProfileMaintenance(profiles);
   const startupReport = useStartupReport();
@@ -634,6 +644,9 @@ export default function Home() {
     null,
   );
   const [cookieRobotDialogOpen, setCookieRobotDialogOpen] = useState(false);
+  const [cookieFilesImport, setCookieFilesImport] = useState<{
+    profileIds: string[] | null;
+  } | null>(null);
   const [cookieManagementDialogOpen, setCookieManagementDialogOpen] =
     useState(false);
   const [
@@ -1036,11 +1049,26 @@ export default function Home() {
   }, [goToProfilesThen]);
 
   const [quickProfileDialogOpen, setQuickProfileDialogOpen] = useState(false);
+  // "idle" until the first opening; closed afterwards it keeps what was
+  // pasted, so it stays mounted.
+  const [tableDialog, setTableDialog] = useState<"idle" | "open" | "closed">(
+    "idle",
+  );
+  const openProfilesFromTable = useCallback(() => {
+    if (teamReadOnlyRef.current) {
+      showErrorToast(t("backendErrors.teamRoleReadOnly"));
+      return;
+    }
+    setTableDialog("open");
+  }, [t]);
   const runShortcut = useCallback(
     (id: ShortcutId) => {
       switch (id) {
         case "quickProfile":
           setQuickProfileDialogOpen(true);
+          break;
+        case "profilesFromTable":
+          openProfilesFromTable();
           break;
         case "editSelection":
         case "exportSelection":
@@ -1203,6 +1231,7 @@ export default function Home() {
       openAgentConversation,
       agent.entitled,
       openCreateProfile,
+      openProfilesFromTable,
       focusProfileSearch,
     ],
   );
@@ -1266,6 +1295,7 @@ export default function Home() {
         if (
           [
             "quickProfile",
+            "profilesFromTable",
             "editSelection",
             "exportSelection",
             "bookmarkSelection",
@@ -2210,6 +2240,7 @@ export default function Home() {
     },
     [t],
   );
+  useExitChangeNotices(profiles, runningProfiles, handleKillProfile);
 
   const handleDeleteSelectedProfiles = useCallback(
     async (profileIds: string[]) => {
@@ -3301,7 +3332,11 @@ export default function Home() {
           onQuickProfile={() => {
             setQuickProfileDialogOpen(true);
           }}
+          onImportCookieFiles={() => {
+            setCookieFilesImport({ profileIds: null });
+          }}
           quickProfileStarting={quickProfile.starting}
+          onProfilesFromTable={openProfilesFromTable}
           searchQuery={searchQuery}
           onSearchQueryChange={changeProfileSearch}
           searchProfiles={profilesInGroup}
@@ -3445,6 +3480,9 @@ export default function Home() {
                     onBulkProxyAssignment={handleBulkProxyAssignment}
                     onBulkProxyDistribution={handleBulkProxyDistribution}
                     onBulkCopyCookies={handleBulkCopyCookies}
+                    onBulkCookieFiles={() => {
+                      setCookieFilesImport({ profileIds: selectedProfiles });
+                    }}
                     onBulkCookieRobot={() => {
                       setCookieRobotDialogOpen(true);
                     }}
@@ -3478,6 +3516,7 @@ export default function Home() {
                     onImportProfiles={() => {
                       handleRailNavigate("import");
                     }}
+                    onProfilesFromTable={openProfilesFromTable}
                     launchErrors={launchErrors}
                     onCreateProfileInGroup={openCreateProfile}
                     onMoveProfilesHere={handleMoveProfilesHere}
@@ -3752,6 +3791,9 @@ export default function Home() {
             });
           }}
           onCreateProfile={openCreateProfile}
+          onImportCookieFiles={() => {
+            setCookieFilesImport({ profileIds: null });
+          }}
           onOpenAbout={() => {
             setAboutDialogOpen(true);
           }}
@@ -3911,6 +3953,19 @@ export default function Home() {
           starting={quickProfile.starting}
           onStart={quickProfile.start}
         />
+        {tableDialog !== "idle" && (
+          <Suspense fallback={null}>
+            <ProfilesFromTableDialog
+              isOpen={tableDialog === "open"}
+              onOpen={openProfilesFromTable}
+              onClose={() => {
+                setTableDialog("closed");
+              }}
+              selectedGroupId={selectedGroupId}
+              onSelectProfiles={(ids) => showProfilesRef.current(ids)}
+            />
+          </Suspense>
+        )}
 
         <CloneProfileDialog
           isOpen={!!cloneProfile}
@@ -3984,6 +4039,16 @@ export default function Home() {
           profiles={profiles}
         />
 
+        <CookieFilesDialog
+          isOpen={cookieFilesImport !== null}
+          onClose={() => {
+            setCookieFilesImport(null);
+          }}
+          profiles={profiles}
+          profileIds={cookieFilesImport?.profileIds ?? null}
+          runningProfiles={runningProfiles}
+          memberId={cloudUser?.id ?? workspace?.member.id}
+        />
         <CookieRobotDialog
           isOpen={cookieRobotDialogOpen}
           onClose={() => {

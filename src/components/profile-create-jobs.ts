@@ -20,6 +20,7 @@ import type {
   BrowserProfile,
   BulkCreateResult,
   CamoufoxConfig,
+  FuryConfig,
   TemplateSettings,
   WayfernConfig,
 } from "@/types";
@@ -33,8 +34,8 @@ export interface NewProfileInput {
   browser?: CreateEngine;
   camoufoxConfig?: CamoufoxConfig;
   wayfernConfig?: WayfernConfig;
-  /** A Fury profile's language, set once it exists (fork). */
-  furyLanguage?: string;
+  /** A Fury profile's language and switches, set once it exists (fork). */
+  furyConfig?: FuryConfig;
   groupId?: string;
   extensionGroupId?: string;
   ephemeral?: boolean;
@@ -303,11 +304,11 @@ export function useProfileCreateJobs(onReopen: (kind: CreateKind) => void) {
           startupMode: input.startupMode,
         }),
       async (profile) => {
-        if (input.furyLanguage) {
+        if (Object.values(input.furyConfig ?? {}).some(Boolean)) {
           try {
-            await invoke("update_fury_language", {
+            await invoke("update_fury_config", {
               profileId: profile.id,
-              language: input.furyLanguage,
+              config: input.furyConfig,
             });
           } catch (error) {
             showErrorToast(translateBackendError(t, error));

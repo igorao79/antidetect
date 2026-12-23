@@ -87,16 +87,15 @@ fn view(entry: &StoredEntry) -> TotpEntry {
 }
 
 fn ensure_profile(profile_id: &str) -> Result<(), String> {
-  let exists = crate::profile::ProfileManager::instance()
-    .list_profiles()
+  let id =
+    uuid::Uuid::parse_str(profile_id).map_err(|_| crate::backend_error("PROFILE_NOT_FOUND"))?;
+  crate::profile::ProfileManager::instance()
+    .lookup_profile(&id)
     .map_err(|e| crate::wrap_backend_error(e, "Failed to list profiles"))?
-    .iter()
-    .any(|profile| profile.id.to_string() == profile_id);
-  if exists {
-    Ok(())
-  } else {
-    Err(crate::backend_error("PROFILE_NOT_FOUND"))
-  }
+    // The keys are filed under the id as it is written.
+    .filter(|profile| profile.id.to_string() == profile_id)
+    .map(|_| ())
+    .ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))
 }
 
 pub fn list(profile_id: &str) -> Result<Vec<TotpEntry>, String> {

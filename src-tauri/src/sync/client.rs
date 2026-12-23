@@ -131,12 +131,18 @@ impl RunHandle {
   }
 }
 
+/// The server's refusal of a sync that began before a restore.
+fn is_restored_meanwhile(status: reqwest::StatusCode, body: &str) -> bool {
+  status == reqwest::StatusCode::CONFLICT && body.contains("\"PROFILE_RESTORED\"")
+}
+
 #[derive(Clone)]
 pub struct SyncClient {
   client: Client,
   base_url: String,
   token: String,
   run: Option<RunHandle>,
+  last_restore: Option<u64>,
 }
 
 impl SyncClient {
@@ -155,6 +161,16 @@ impl SyncClient {
       base_url: base_url.trim_end_matches('/').to_string(),
       token,
       run: None,
+      last_restore: None,
+    }
+  }
+
+  /// This client for one profile's files, going by the restore the server
+  /// last named (`begun.rs`).
+  pub(super) fn going_by(self, last_restore: Option<u64>) -> Self {
+    Self {
+      last_restore,
+      ..self
     }
   }
 
@@ -231,6 +247,7 @@ impl SyncClient {
           content_type: content_type.map(|s| s.to_string()),
           expires_in: Some(3600),
           metadata,
+          last_restore: self.last_restore,
         },
       )
       .await
@@ -256,6 +273,7 @@ impl SyncClient {
           key: key.to_string(),
           tombstone_key: tombstone_key.map(|s| s.to_string()),
           deleted_at: Some(chrono::Utc::now().to_rfc3339()),
+          last_restore: self.last_restore,
         },
       )
       .await
@@ -419,6 +437,9 @@ impl SyncClient {
     if !response.status().is_success() {
       let status = response.status();
       let body = response.text().await.unwrap_or_default();
+      if is_restored_meanwhile(status, &body) {
+        return Err(SyncError::RestoredMeanwhile);
+      }
       return Err(SyncError::NetworkError(format!(
         "Upload failed with status {status}: {body}"
       )));
@@ -555,6 +576,9 @@ impl SyncClient {
     if !response.status().is_success() {
       let status = response.status();
       let body = response.text().await.unwrap_or_default();
+      if is_restored_meanwhile(status, &body) {
+        return Err(SyncError::RestoredMeanwhile);
+      }
       return Err(SyncError::NetworkError(format!(
         "Upload failed with status {status}: {body}"
       )));
@@ -611,6 +635,7 @@ impl SyncClient {
           })
           .collect(),
         expires_in: Some(3600),
+        last_restore: self.last_restore,
       };
 
       let batch_response: PresignUploadBatchResponse =
@@ -661,12 +686,21 @@ impl SyncClient {
       .await
   }
 
-  /// One request to the server's object routes. All of them may be repeated:
-  /// a connection that broke before the answer is tried once more.
+  /// One request to the server's object routes. They may be repeated: a
+  /// connection that broke before the answer is tried once more.
   async fn post_json<B: serde::Serialize, T: serde::de::DeserializeOwned>(
     &self,
     path: &str,
     body: &B,
+  ) -> SyncResult<T> {
+    self.post(path, body, true).await
+  }
+
+  async fn post<B: serde::Serialize, T: serde::de::DeserializeOwned>(
+    &self,
+    path: &str,
+    body: &B,
+    may_repeat: bool,
   ) -> SyncResult<T> {
     self
       .while_running(async {
@@ -679,7 +713,7 @@ impl SyncClient {
             .send()
         };
         let response = match request().await {
-          Err(e) if !e.is_connect() && !e.is_timeout() => request().await,
+          Err(e) if may_repeat && !e.is_connect() && !e.is_timeout() => request().await,
           answer => answer,
         }
         .map_err(|e| SyncError::NetworkError(e.to_string()))?;
@@ -692,6 +726,9 @@ impl SyncClient {
             .map_err(|e| SyncError::SerializationError(e.to_string()));
         }
         let body = response.text().await.unwrap_or_default();
+        if is_restored_meanwhile(status, &body) {
+          return Err(SyncError::RestoredMeanwhile);
+        }
         if status.is_client_error() {
           return Err(SyncError::AuthError(format!("({status}) {body}")));
         }
@@ -747,17 +784,19 @@ impl SyncClient {
     Ok(listed.snapshots)
   }
 
+  /// `keep` is a point the new one must not push out. A server from before
+  /// that kind of request leaves it unread.
   pub async fn snapshots_create(
     &self,
     profile_root: &str,
     kind: &str,
+    keep: Option<&str>,
   ) -> SyncResult<super::restore_points::RestorePoint> {
-    self
-      .post_json(
-        "snapshots/create",
-        &serde_json::json!({ "profileRoot": profile_root, "kind": kind }),
-      )
-      .await
+    let mut body = serde_json::json!({ "profileRoot": profile_root, "kind": kind });
+    if let Some(keep) = keep {
+      body["keep"] = keep.into();
+    }
+    self.post_json("snapshots/create", &body).await
   }
 
   pub async fn snapshots_delete(&self, profile_root: &str, id: &str) -> SyncResult<()> {
@@ -770,14 +809,21 @@ impl SyncClient {
     Ok(())
   }
 
-  pub async fn snapshots_restore_files(&self, profile_root: &str, id: &str) -> SyncResult<()> {
-    let _: serde_json::Value = self
-      .post_json(
-        "snapshots/restore-files",
-        &serde_json::json!({ "profileRoot": profile_root, "id": id }),
-      )
-      .await?;
-    Ok(())
+  /// Puts a point's files in place of the live ones; `lease` is the token of
+  /// the lease this device holds on the profile. Sent once: a second one would
+  /// find the version in place and hide what the first had to say of the files
+  /// it replaced.
+  pub async fn snapshots_restore_files(
+    &self,
+    profile_root: &str,
+    id: &str,
+    lease: Option<&str>,
+  ) -> SyncResult<super::restore_points::PutBack> {
+    let mut body = serde_json::json!({ "profileRoot": profile_root, "id": id });
+    if let Some(token) = lease {
+      body["leaseToken"] = token.into();
+    }
+    self.post("snapshots/restore-files", &body, false).await
   }
 }
 
@@ -785,6 +831,9 @@ impl SyncClient {
 mod tests {
   use super::*;
   use std::collections::HashMap;
+  use std::sync::atomic::{AtomicUsize, Ordering};
+  use std::sync::Arc;
+  use tokio::io::AsyncReadExt;
   use wiremock::matchers::{body_bytes, body_json, header, method, path, query_param};
   use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -992,6 +1041,36 @@ mod tests {
       .await;
     let url = format!("{}/bucket/k?X-Amz-Signature=s", server.uri());
     assert!(client().download_bytes(&url).await.is_err());
+  }
+
+  /// Takes every request and hangs up without an answer. Counts them.
+  async fn server_that_hangs_up() -> (SyncClient, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let taken = Arc::new(AtomicUsize::new(0));
+    let count = taken.clone();
+    tokio::spawn(async move {
+      while let Ok((mut connection, _)) = listener.accept().await {
+        count.fetch_add(1, Ordering::SeqCst);
+        let _ = connection.read(&mut [0; 4096]).await;
+      }
+    });
+    (SyncClient::new(url, "unused".to_string()), taken)
+  }
+
+  #[tokio::test]
+  async fn a_restore_is_not_sent_again_when_its_answer_is_lost() {
+    let (client, taken) = server_that_hangs_up().await;
+    let lost = client
+      .snapshots_restore_files("profiles/p/", "v", None)
+      .await
+      .unwrap_err();
+    // Not a refusal: it may have been done (`restore_points::NotReplaced`).
+    assert!(matches!(lost, SyncError::NetworkError(_)), "{lost}");
+    assert_eq!(taken.load(Ordering::SeqCst), 1);
+
+    client.snapshots_list("profiles/p/").await.unwrap_err();
+    assert_eq!(taken.load(Ordering::SeqCst), 3, "a question is asked again");
   }
 
   #[test]

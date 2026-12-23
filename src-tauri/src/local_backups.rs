@@ -289,6 +289,7 @@ fn transfer(
             | "SingletonLock"
             | "SingletonSocket"
             | "DevToolsActivePort"
+            | crate::profile::encryption::BASELINE_FILE_NAME
         )
       )
     {
@@ -342,8 +343,25 @@ fn snapshot(
   p: &BrowserProfile,
   automatic: bool,
 ) -> io::Result<Snapshot> {
-  let src = p.get_profile_data_path(profiles);
-  if p.password_protected && crate::profile::encryption::sealed_stamp(&src).is_none() {
+  let root = profiles.join(p.id.to_string());
+  snapshot_of(
+    base,
+    &p.get_profile_data_path(profiles),
+    &root,
+    p,
+    automatic,
+  )
+}
+
+/// A copy of the files in `src`, with the salts that lie in `root`.
+fn snapshot_of(
+  base: &Path,
+  src: &Path,
+  root: &Path,
+  p: &BrowserProfile,
+  automatic: bool,
+) -> io::Result<Snapshot> {
+  if p.password_protected && crate::profile::encryption::sealed_stamp(src).is_none() {
     return Err(io::ErrorKind::InvalidData.into());
   }
   fs::create_dir_all(base)?;
@@ -356,17 +374,17 @@ fn snapshot(
   let skip = if p.password_protected {
     vec![]
   } else {
-    caches(&src, &p.browser)?
+    caches(src, &p.browser)?
   };
   let cached: u64 = skip.iter().filter_map(|dir| size(dir).ok()).sum();
-  check_room(base, size(&src)?.saturating_sub(cached))?;
+  check_room(base, size(src)?.saturating_sub(cached))?;
   let stage = crate::app_dirs::staging_folder(base)?;
   let metadata = serde_json::to_vec(p)?;
   let mut hash = blake3::Hasher::new();
   hash.update(&metadata);
   let target = stage.path().join("profile");
-  let bytes = if directory(&src)? {
-    transfer(&src, &target, Path::new(""), &skip, &mut hash)?
+  let bytes = if directory(src)? {
+    transfer(src, &target, Path::new(""), &skip, &mut hash)?
   } else if p.last_launch.is_none() && !p.password_protected {
     fs::create_dir(target)?;
     0
@@ -375,7 +393,7 @@ fn snapshot(
   };
   // Beside the copy as beside the profile. The record names the salt of a
   // sealed one, but not always the right one.
-  crate::profile::seal_salt::carry(&profiles.join(p.id.to_string()), stage.path())?;
+  crate::profile::seal_salt::carry(root, stage.path())?;
   let row = Snapshot {
     id: Uuid::new_v4(),
     source: p.id,
@@ -406,7 +424,7 @@ pub(crate) fn ready_root() -> io::Result<PathBuf> {
 /// sync about to replace it. It stays until the person removes it.
 pub(crate) async fn keep_copy(profiles: PathBuf, profile: BrowserProfile) -> Result<(), String> {
   let _serial = LOCK.lock().await;
-  tokio::task::spawn_blocking(move || {
+  run_blocking(move || {
     use crate::profile::encryption::{contents, Contents};
     let sealed = contents(&profile.get_profile_data_path(&profiles)) == Contents::Sealed;
     // A password set or removed on another device can be in the record already.
@@ -426,6 +444,20 @@ pub(crate) async fn keep_copy(profiles: PathBuf, profile: BrowserProfile) -> Res
     )
   })
   .map_err(|e| e.to_string())
+}
+
+/// Adds the files in `src` to the local copies of `profile`, with the salts
+/// that lie in `root`. Blocks, and waits for a copy being made.
+pub(crate) fn keep_folder(src: &Path, root: &Path, profile: &BrowserProfile) -> io::Result<()> {
+  let _serial = LOCK.blocking_lock();
+  let row = snapshot_of(&self::root(), src, root, profile, false)?;
+  log::info!(
+    "Local copy kept of a decrypted copy profile={} copy={} protected={}",
+    row.source,
+    row.id,
+    row.protected
+  );
+  Ok(())
 }
 
 fn restore(base: &Path, profiles: &Path, row: &Snapshot) -> io::Result<BrowserProfile> {
@@ -487,7 +519,13 @@ pub enum Action {
   AutomaticOff,
 }
 
+/// Held while the copies change. Taken last, after a profile's sync lock, its
+/// launch lock and its copy lock: a sync that keeps a copy holds those.
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// One action after another. Taken before any lock of a profile, so those that
+/// wait their turn hold up neither its launch nor its sync.
+static ACTIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A profile has stopped: copy it when it is due and the person asked for
 /// that. Runs in the backend, so it does not depend on what the window shows.
@@ -527,17 +565,18 @@ pub fn after_stop(profile_id: &str) {
 #[tauri::command]
 pub async fn local_profile_storage(action: Action, id: Option<Uuid>) -> Result<Report, String> {
   // Reading the list waits for nobody: a copy being made is not in it yet.
-  let _serial = match action {
+  let _turn = match action {
     Action::List => None,
-    _ => Some(LOCK.lock().await),
+    _ => Some(ACTIONS.lock().await),
   };
-  let guards = if matches!(
-    action,
-    Action::Create | Action::Automatic | Action::ClearCache
-  ) {
-    let id = id
-      .ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?
-      .to_string();
+  let of_profile = match action {
+    Action::Create | Action::Automatic | Action::ClearCache => {
+      Some(id.ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?)
+    }
+    _ => None,
+  };
+  let guards = if let Some(id) = of_profile {
+    let id = id.to_string();
     // A sync replaces the profile's files one by one; a copy taken meanwhile
     // would hold files of two versions. Its lock comes first: a launch pressed
     // during that wait must not find the profile taken by a copy.
@@ -551,6 +590,11 @@ pub async fn local_profile_storage(action: Action, id: Option<Uuid>) -> Result<R
   };
   run_blocking(move || {
     let _guards = guards;
+    let copy = of_profile.map(|id| crate::profile::password::copy_lock(&id));
+    let _copy = copy
+      .as_ref()
+      .map(|lock| lock.lock().unwrap_or_else(|e| e.into_inner()));
+    let _serial = (action != Action::List).then(|| LOCK.blocking_lock());
     let manager = ProfileManager::instance();
     let profiles = manager.get_profiles_dir();
     let base = root();
@@ -582,8 +626,6 @@ pub async fn local_profile_storage(action: Action, id: Option<Uuid>) -> Result<R
       }
       Action::Create | Action::Automatic | Action::ClearCache => {
         let id = id.ok_or_else(|| crate::backend_error("PROFILE_NOT_FOUND"))?;
-        let lock = crate::profile::password::copy_lock(&id);
-        let _copy = lock.lock().unwrap_or_else(|e| e.into_inner());
         let p = manager.find_profile(&id.to_string()).map_err(failure)?;
         if p.temporary || p.ephemeral {
           return Err(crate::backend_error("PROFILE_EPHEMERAL"));
@@ -633,6 +675,17 @@ pub async fn local_profile_storage(action: Action, id: Option<Uuid>) -> Result<R
 pub fn snapshot_for_test(profile: &BrowserProfile) {
   let profiles = ProfileManager::instance().get_profiles_dir();
   snapshot(&root(), &profiles, profile, false).unwrap();
+}
+
+/// Every copy in the test's own data folder, brought back as a profile.
+#[cfg(test)]
+pub fn brought_back_for_test() -> Vec<BrowserProfile> {
+  let profiles = ProfileManager::instance().get_profiles_dir();
+  let rows = snapshots(&root()).unwrap();
+  rows
+    .iter()
+    .map(|row| restore(&root(), &profiles, row).unwrap())
+    .collect()
 }
 
 #[cfg(test)]
@@ -759,6 +812,34 @@ mod tests {
       .is_err());
     drop(syncing);
     assert_eq!(copy.await.unwrap().backups.len(), 1);
+  }
+
+  #[tokio::test]
+  async fn a_sync_keeps_its_copy_while_another_waits_for_that_sync() {
+    let temp = tempfile::tempdir().unwrap();
+    let _data = crate::app_dirs::set_test_data_dir(temp.path().to_path_buf());
+    let p = BrowserProfile {
+      id: Uuid::new_v4(),
+      ..Default::default()
+    };
+    ProfileManager::instance().save_profile(&p).unwrap();
+    let syncing = crate::sync::profile_sync_lock(&p.id.to_string())
+      .lock_owned()
+      .await;
+    let copy = local_profile_storage(Action::Create, Some(p.id));
+    tokio::pin!(copy);
+    assert!(tokio::time::timeout(Duration::from_millis(200), &mut copy)
+      .await
+      .is_err());
+
+    // The sync found an earlier version and puts this computer's copy away.
+    let profiles = ProfileManager::instance().get_profiles_dir();
+    tokio::time::timeout(Duration::from_secs(20), keep_copy(profiles, p))
+      .await
+      .expect("the two wait for each other")
+      .unwrap();
+    drop(syncing);
+    assert_eq!(copy.await.unwrap().backups.len(), 2);
   }
 
   #[test]

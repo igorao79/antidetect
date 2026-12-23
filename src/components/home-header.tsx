@@ -8,7 +8,13 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { LuCheck, LuChevronDown, LuZap } from "react-icons/lu";
+import {
+  LuCheck,
+  LuChevronDown,
+  LuFileUp,
+  LuTable,
+  LuZap,
+} from "react-icons/lu";
 import { useMotionAllowed } from "@/hooks/use-motion-allowed";
 import { useWindowDecorations } from "@/hooks/use-window-decorations";
 import { getCurrentOS } from "@/lib/browser-utils";
@@ -93,8 +99,10 @@ interface Props {
   newAction?: ReactNode;
   /** Makes a temporary profile and launches it; offered beside New. */
   onQuickProfile?: () => void;
+  onImportCookieFiles?: () => void;
   /** A quick profile is being made and launched. */
   quickProfileStarting?: boolean;
+  onProfilesFromTable?: () => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
   /** The profiles the search runs over, for its suggestions and counts. */
@@ -116,7 +124,9 @@ interface Props {
 const HomeHeader = ({
   newAction,
   onQuickProfile,
+  onImportCookieFiles,
   quickProfileStarting = false,
+  onProfilesFromTable,
   searchQuery,
   onSearchQueryChange,
   searchProfiles,
@@ -560,6 +570,37 @@ const HomeHeader = ({
                   </span>
                   <span className="text-muted-foreground">
                     {t("header.quickProfileHint")}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+              {onProfilesFromTable && (
+                <DropdownMenuItem
+                  data-slot="profiles-from-table-action"
+                  onSelect={onProfilesFromTable}
+                  className="items-start gap-2 text-xs focus:bg-foreground/5 focus:text-foreground"
+                >
+                  <LuTable aria-hidden="true" className="mt-0.5 size-3.5" />
+                  <span className="flex flex-col">
+                    <span className="font-medium">
+                      {t("profileTable.fromTable.title")}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {t("profileTable.fromTable.hint")}
+                    </span>
+                  </span>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                data-slot="cookie-files-action"
+                disabled={totalProfiles === 0}
+                onSelect={onImportCookieFiles}
+                className="items-start gap-2 text-xs focus:bg-foreground/5 focus:text-foreground"
+              >
+                <LuFileUp aria-hidden="true" className="mt-0.5 size-3.5" />
+                <span className="flex flex-col">
+                  <span className="font-medium">{t("cookieFiles.action")}</span>
+                  <span className="text-muted-foreground">
+                    {t("cookieFiles.actionHint")}
                   </span>
                 </span>
               </DropdownMenuItem>

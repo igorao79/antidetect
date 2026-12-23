@@ -248,7 +248,7 @@ async fn start_profile(State(state): State<ApiState>, Body(req): Body<StartReque
       // Taken above, so nothing else gives it back. A browser that did start
       // (another launch won) keeps it.
       if !crate::browser_runner::browser_is_running_for(&profile.id.to_string()) {
-        crate::team_lock::release_team_lock_if_needed(&profile).await;
+        crate::team_lock::release_after_failed_launch(&profile).await;
       }
       return Err(ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
     }

@@ -30,6 +30,7 @@ describe("Owl server: running it", () => {
     let profileRoot: string;
     const snapshots = (route: string, body: object = {}) =>
       post(`/v1/objects/snapshots/${route}`, { profileRoot, ...body });
+    const cookies = () => `${profileRoot}files/Default/Cookies`;
 
     beforeEach(async () => {
       id = randomUUID();
@@ -49,16 +50,23 @@ describe("Owl server: running it", () => {
         status: 200,
         body: { kind: "manual", files: 1, bytes: 8 },
       });
-      const cookies = `${profileRoot}files/Default/Cookies`;
-      await server.upload(olga.token, cookies, "tuesday");
+      await server.upload(olga.token, cookies(), "tuesday");
       await server.upload(olga.token, `${profileRoot}files/new`, "x");
 
       const point = made.body.id as string;
       expect(await snapshots("restore-files", { id: point })).toEqual({
         status: 200,
-        body: { restored: 1, removed: 1 },
+        body: {
+          ...{ restored: 1, removed: 1, published: true },
+          before: expect.objectContaining({ kind: "before", files: 2 }),
+        },
       });
-      expect(await read(cookies)).toBe("monday");
+      expect(await read(cookies())).toBe("monday");
+      const published = await read(`${profileRoot}manifest.json`);
+      expect(JSON.parse(published ?? "")).toEqual({
+        updatedAt: expect.any(String),
+        restoredAt: expect.any(Number),
+      });
       expect(await server.exists(`${profileRoot}files/new`)).toBe(false);
       // The app reads the point's own manifest by its key.
       expect(await read(`snapshots/${profileRoot}${point}/manifest.json`)).toBe(
@@ -66,7 +74,9 @@ describe("Owl server: running it", () => {
       );
 
       expect((await snapshots("delete", { id: point })).status).toBe(200);
-      expect((await snapshots("list")).body).toEqual({ snapshots: [] });
+      expect((await snapshots("list")).body.snapshots).toEqual([
+        expect.objectContaining({ kind: "before" }),
+      ]);
     });
 
     it("keep the newest three of each kind", async () => {
@@ -80,6 +90,77 @@ describe("Owl server: running it", () => {
         ({ kind }) => kind,
       );
       expect(kinds.sort()).toEqual(["auto", "auto", "auto", "manual"]);
+    });
+
+    it("keep what was there before a restore, once", async () => {
+      const { body: monday } = await snapshots("create");
+      await server.upload(olga.token, cookies(), "tuesday");
+      const { body: before } = await snapshots("create", {
+        kind: "before",
+        keep: monday.id,
+      });
+      expect(before.kind).toBe("before");
+      const done = await snapshots("restore-files", { id: monday.id });
+      expect(done.body.before).toMatchObject({ id: before.id });
+      await snapshots("restore-files", { id: monday.id });
+      expect((await snapshots("list")).body.snapshots).toHaveLength(2);
+      expect(
+        (await snapshots("create", { kind: "before", keep: "../x" })).status,
+      ).toBe(400);
+    });
+
+    it("turn a sync away that began before a restore", async () => {
+      const { body: point } = await snapshots("create");
+      const manifest = `${profileRoot}manifest.json`;
+      const link = (key: string, body: object = {}) =>
+        post("/v1/objects/presign-upload", { key, ...body });
+      const put = async (url: unknown, body: string) => {
+        const answer = await fetch(url as string, { method: "PUT", body });
+        return { status: answer.status, body: await answer.text() };
+      };
+      const lastRestore = async () =>
+        (await post("/v1/objects/presign-download", { key: manifest })).body
+          .lastRestore as number;
+
+      expect(await lastRestore()).toBe(0);
+      const early = await link(cookies(), { lastRestore: 0 });
+      const other = await link(`${profileRoot}metadata.json`);
+      await snapshots("restore-files", { id: point.id });
+      expect(await put(early.body.url, "late")).toEqual({
+        status: 409,
+        body: '{"code":"PROFILE_RESTORED"}',
+      });
+      expect((await put(other.body.url, "{}")).status).toBe(200);
+      expect(await read(cookies())).toBe("monday");
+
+      const refused = { status: 409, body: { code: "PROFILE_RESTORED" } };
+      const stale = { lastRestore: 0 };
+      expect(await link(cookies(), stale)).toEqual(refused);
+      expect(
+        await post("/v1/objects/presign-upload-batch", {
+          items: [{ key: cookies() }],
+          ...stale,
+        }),
+      ).toEqual(refused);
+      expect(
+        await post("/v1/objects/delete", { key: cookies(), ...stale }),
+      ).toEqual(refused);
+      expect(await read(cookies())).toBe("monday");
+
+      // The sync that begins now, and an app that knows nothing of this.
+      const now = { lastRestore: await lastRestore() };
+      expect(now.lastRestore).toBeGreaterThan(0);
+      const fresh = await link(cookies(), now);
+      expect((await put(fresh.body.url, "tuesday")).status).toBe(200);
+      const names = async (restoredAt: number) =>
+        put((await link(manifest)).body.url, JSON.stringify({ restoredAt }));
+      expect((await names(1)).status).toBe(409);
+      expect((await names(now.lastRestore)).status).toBe(200);
+      expect(await server.upload(olga.token, manifest, "{}")).toBe(200);
+      // Nobody makes a link pass for a newer one.
+      const forged = new URL(early.body.url as string);
+      forged.searchParams.set("r", String(now.lastRestore));
+      expect((await put(forged, "late")).status).toBe(403);
     });
 
     it("leave the server with their profile", async () => {

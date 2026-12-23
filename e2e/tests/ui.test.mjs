@@ -21,6 +21,7 @@ import {
   CRX_EXTENSION_NAME,
   CRX_EXTENSION_VERSION,
   extensionZipBase64,
+  installCamoufoxStub,
   TEST_BROWSER_VERSION,
   TEST_IDENTITY_ID,
   wireGuardFixture,
@@ -2896,6 +2897,125 @@ test("the integrations page holds the Local API and the Owl server and never nam
       description: "the card opens the Server tab",
     });
 
+    await dismissSurface(app);
+  });
+});
+
+test("the owner of an Owl server reads its journal in words and makes a key that only reads", async () => {
+  await withApp("ui-owl-journal", async (app) => {
+    const owner = { id: "m1", name: "Ivan", role: "owner" };
+    const workspace = {
+      server: "https://owl.example.com",
+      name: "Team",
+      member: owner,
+    };
+    const line = (id, action, detail = null) => ({
+      id,
+      at: new Date(Date.now() - (10 - id) * 60_000).toISOString(),
+      actor: { userId: "m2", email: "Anna", kind: "member" },
+      action,
+      target: { type: "profile", id: "p1", name: "Shop 1" },
+      detail,
+      source: "server",
+    });
+    try {
+      for (const [command, reply] of Object.entries({
+        get_workspace: workspace,
+        refresh_workspace: workspace,
+        list_saved_workspaces: [{ ...workspace, active: true }],
+        list_workspace_members: [
+          owner,
+          { id: "m2", name: "Anna", role: "member" },
+        ],
+        list_workspace_invites: [],
+        list_workspace_api_keys: [
+          {
+            id: "k1",
+            name: "Report",
+            scope: "read",
+            createdAt: "2026-12-01T00:00:00Z",
+            lastUsedAt: null,
+            stored: false,
+          },
+        ],
+        list_workspace_activity: {
+          items: [
+            line(2, "profile.stop", { seconds: 2400 }),
+            line(1, "profile.launch"),
+          ],
+          nextCursor: null,
+        },
+        create_workspace_api_key: "owlk_ui",
+      })) {
+        await stubCommand(app, command, reply);
+      }
+      const modifier =
+        process.platform === "darwin" ? { meta: true } : { ctrl: true };
+      await app.clickSelector('[aria-label="Integrations"]');
+      await app.waitForText(en.integrations.apiEnableLabel);
+      await app.pressShortcut({ key: "i", ...modifier });
+
+      const journal = '[data-testid="workspace-activity"]';
+      const text = (selector) =>
+        app.execute(
+          `return document.querySelector(arguments[0])?.innerText ?? "";`,
+          [selector],
+        );
+      await app.waitFor(async () => (await text(journal)).includes("Shop 1"), {
+        description: "the journal's lines",
+      });
+      const shown = await text(journal);
+      assert.match(shown, /Anna opened the profile “Shop 1”/);
+      assert.match(shown, /Anna closed the profile “Shop 1” after 40 minutes/);
+      assert.ok(!shown.includes("profile."), "no action codes");
+      await app.capture("owl-journal");
+
+      await chooseSelectOption(
+        app,
+        '[data-testid="team-activity-type"]',
+        en.integrations.server.keys,
+      );
+      await app.waitFor(
+        () =>
+          app.execute(
+            `return (window.__donutStubbedCalls ?? []).some((call) => call.command === "list_workspace_activity" && call.payload.filter.targetType === "api_key");`,
+          ),
+        { description: "the journal is asked for keys only" },
+      );
+
+      await chooseSelectOption(
+        app,
+        '[data-testid="workspace-key-scope"]',
+        en.integrations.server.scopes.read,
+      );
+      await app.waitForText(en.integrations.server.scopeHints.read);
+      await app.fillSelector(
+        `[placeholder="${en.integrations.server.keyNamePlaceholder}"]`,
+        "Sheet",
+      );
+      await app.clickText(en.integrations.server.createKey, {
+        roles: ["button"],
+      });
+      await app.waitFor(
+        () =>
+          app.execute(
+            `const made = (window.__donutStubbedCalls ?? []).find((call) => call.command === "create_workspace_api_key");
+             return made?.payload.name === "Sheet" && made.payload.scope === "read";`,
+          ),
+        { description: "the key is asked for with its rights" },
+      );
+
+      // A server from before the journal: one line instead of the list.
+      await stubCommand(app, "list_workspace_activity", {
+        __error: JSON.stringify({ code: "WORKSPACE_SERVER_OUTDATED" }),
+      });
+      await app.clickTextIn(journal, en.common.buttons.refresh, {
+        roles: ["button"],
+      });
+      await app.waitForText(en.workspaceActivity.outdated);
+    } finally {
+      await restoreStubs(app);
+    }
     await dismissSurface(app);
   });
 });
@@ -9743,6 +9863,180 @@ test("a profile's network section lists its proxy first, offers a copy button an
   });
 });
 
+const lastExit = (ip, country, at) => ({
+  ip,
+  country,
+  timezone: null,
+  at,
+  proxy_id: "proxy",
+  vpn_id: null,
+});
+
+test("a profile's last exit shows in its details, in an optional column and as a mark that can be cleared", async () => {
+  await withApp("ui-last-exit", async (app) => {
+    await app.session.command("POST", "/window/rect", {
+      width: 1480,
+      height: 900,
+    });
+    const moved = await createUiProfile(app, "Moved Shop");
+    const fresh = await createUiProfile(app, "Fresh Shop");
+    const hourAgo = Math.floor(Date.now() / 1000) - 3600;
+    await writeFile(
+      path.join(app.dataRoot, "data", "profile_exits.json"),
+      JSON.stringify({
+        [moved.id]: {
+          last: lastExit("198.51.100.4", "PL", hourAgo),
+          previous: lastExit("203.0.113.7", "DE", hourAgo - 7200),
+          changed_from: "DE",
+        },
+      }),
+    );
+    await app.restart();
+    await app.session.command("POST", "/window/rect", {
+      width: 1480,
+      height: 900,
+    });
+    await app.waitForText("Moved Shop");
+    const inRow = (id, slot) =>
+      app.execute(
+        `const node = document.querySelector('tr[data-table-row="' + arguments[0] + '"] [data-slot="' + arguments[1] + '"]');
+         return node ? (node.getAttribute('aria-label') ?? node.innerText) : null;`,
+        [id, slot],
+      );
+    const changed = en.lastExit.changed
+      .replace("{{from}}", "Germany")
+      .replace("{{to}}", "Poland");
+
+    // The column is there only once it is asked for.
+    const mark = await app.waitFor(
+      () => inRow(moved.id, "profile-exit-change"),
+      {
+        description: "the mark of a changed country",
+      },
+    );
+    assert.ok(mark.startsWith(changed), mark);
+    assert.equal(await inRow(fresh.id, "profile-exit-change"), null);
+    assert.equal(await inRow(moved.id, "profile-last-exit-cell"), null);
+    await app.clickSelector(
+      '[data-table-id="profiles"] [data-slot="table-view-trigger"]',
+    );
+    await app.clickSelector("#table-visible-profiles-lastExit");
+    await app.pressShortcut({ key: "Escape" });
+    const cell = await app.waitFor(
+      () => inRow(moved.id, "profile-last-exit-cell"),
+      { description: "the last exit column" },
+    );
+    assert.ok(cell.includes("PL"), cell);
+    assert.equal(await inRow(fresh.id, "profile-last-exit-cell"), null);
+
+    await app.clickSelector(
+      `[data-slot="profile-inspect-trigger"][data-profile-id="${moved.id}"]`,
+    );
+    await app.clickSelector(
+      '[data-slot="profile-info-section"][data-section="network"]',
+    );
+    const details = () =>
+      app.execute(
+        `return document.querySelector('[data-slot="profile-last-exit"]')?.innerText ?? "";`,
+      );
+    await app.waitFor(async () => (await details()).includes("198.51.100.4"), {
+      description: "the last exit in the details",
+    });
+    const begins = (key) => en.lastExit[key].split("{{ip}}")[0];
+    const poland = (key) => begins(key).replace("{{place}}", "Poland");
+    const germany = (key) => begins(key).replace("{{place}}", "Germany");
+    const text = await details();
+    for (const part of [
+      poland("last"),
+      germany("before"),
+      "203.0.113.7",
+      changed,
+    ]) {
+      assert.ok(text.includes(part), `${part} in ${text}`);
+    }
+    await app.capture("last-exit-details");
+
+    // While its browser runs, the last exit is where it is now.
+    const setRunning = (isRunning) =>
+      app.invoke("plugin:event|emit", {
+        event: "profile-running-changed",
+        payload: { id: moved.id, is_running: isRunning },
+      });
+    await setRunning(true);
+    await app.waitFor(async () => (await details()).includes(poland("now")), {
+      description: "the current exit of a running profile",
+    });
+    assert.ok((await details()).includes(germany("last")));
+    await app.capture("last-exit-details-running");
+    await setRunning(false);
+
+    await app.clickTextIn('[data-slot="profile-last-exit"]', en.lastExit.hide, {
+      roles: ["button"],
+    });
+    await app.waitFor(
+      async () => (await inRow(moved.id, "profile-exit-change")) === null,
+      { description: "the mark to leave the row" },
+    );
+    const stored = await app.invoke("get_profile_last_exits");
+    assert.equal(stored[moved.id].changed_from, null);
+    assert.equal(stored[moved.id].last.country, "PL");
+  });
+});
+
+test("profiles that come out in another country share one toast, later ones too", async () => {
+  await withApp("ui-exit-change-toast", async (app) => {
+    const profiles = [
+      await createUiProfile(app, "Shop One"),
+      await createUiProfile(app, "Shop Two"),
+      await createUiProfile(app, "Shop Same"),
+    ];
+    await app.waitForText("Shop Same");
+    const at = Math.floor(Date.now() / 1000);
+    const emit = (profile, warn) =>
+      app.invoke("plugin:event|emit", {
+        event: "profile-last-exit-changed",
+        payload: {
+          profile_id: profile.id,
+          warn,
+          exits: {
+            last: lastExit("198.51.100.4", "PL", at),
+            previous: null,
+            changed_from: warn ? "DE" : null,
+          },
+        },
+      });
+    await emit(profiles[0], true);
+    await emit(profiles[1], true);
+    await emit(profiles[2], false);
+    const title = (count) =>
+      en.lastExit.toastSame_other
+        .replace("{{count}}", count)
+        .replace("{{from}}", "Germany")
+        .replace("{{to}}", "Poland");
+    const notices = async () => {
+      const toasts = await app.execute(
+        `return [...document.querySelectorAll('[data-sonner-toast]')].map((node) => node.innerText);`,
+      );
+      return toasts.filter((text) => text.includes(en.lastExit.stopAll));
+    };
+    await app.waitForText(title(2));
+    const shown = await notices();
+    assert.equal(shown.length, 1);
+    assert.match(shown[0], /Shop One/);
+    assert.match(shown[0], /Shop Two/);
+    assert.doesNotMatch(shown[0], /Shop Same/);
+    await app.capture("exit-change-toast");
+
+    await emit(profiles[2], true);
+    await app.waitForText(title(3));
+    const joined = await notices();
+    assert.equal(joined.length, 1);
+    for (const name of ["Shop One", "Shop Two", "Shop Same"]) {
+      assert.ok(joined[0].includes(name), joined[0]);
+    }
+  });
+});
+
 test("a pinned profile rises above the sort and a bulk-locked one shows its lock", async () => {
   await withApp("ui-pin-and-bulk-lock", async (app) => {
     const first = await createUiProfile(app, "Pin Aaa");
@@ -12403,5 +12697,155 @@ test("a VPN's edit dialog shows its WireGuard settings and saves them", async ()
     const fields = await app.invoke("get_vpn_config_fields", { vpnId: vpn.id });
     assert.equal(fields.peerEndpoint, "198.51.100.7:443");
     assert.equal(fields.address, "10.88.0.2/32");
+  });
+});
+
+test("a pasted table shows its problems before anything is made, and its good rows become profiles", async () => {
+  await withApp("ui-profiles-from-table", async (app) => {
+    // Camoufox makes the profiles; the harness has no build of it.
+    await app.close();
+    await installCamoufoxStub(app.dataRoot);
+    await app.start();
+
+    const strings = en.profileTable.fromTable;
+    const dialog = '[data-slot="profiles-from-table"]';
+    const field = (column) =>
+      `${dialog} [data-slot="table-field"][data-column="${column}"]`;
+    const textOf = (selector) =>
+      app.execute(
+        `return document.querySelector(arguments[0])?.innerText.trim() ?? null;`,
+        [selector],
+      );
+    const textsOf = (selector) =>
+      app.execute(
+        `return [...document.querySelectorAll(arguments[0])].map((node) => node.innerText.trim());`,
+        [selector],
+      );
+    const shownRows = () =>
+      app.execute(
+        `return [...document.querySelectorAll(arguments[0])].map((node) => node.dataset.row);`,
+        [`${dialog} [data-row]`],
+      );
+
+    await app.clickSelector('[data-slot="new-profile-menu"]');
+    await app.clickSelector('[data-slot="profiles-from-table-action"]');
+    await app.waitForText(strings.source.description);
+    await app.fillSelector(
+      '[data-slot="table-text"]',
+      [
+        "Name,Proxy,About this shop,Tags",
+        'Shop Berlin,socks5://user:secret@192.0.2.10:1080,Ask Maria first,"vip, berlin"',
+        "Shop Paris,not a proxy at all,Closed in May,paris",
+        "Shop Rome,192.0.2.11:8000:login:pass,,rome",
+      ].join("\n"),
+    );
+    await app.capture("profiles-from-table-source");
+    await app.clickSelector('[data-slot="table-next"]');
+
+    // Owl knows three of the columns; the person says what the fourth is.
+    await app.waitFor(async () => (await textOf(field(3))) !== null, {
+      description: "a choice over every column",
+    });
+    assert.deepEqual(await textsOf(`${dialog} [data-slot="table-field"]`), [
+      strings.fields.name,
+      strings.fields.proxy,
+      strings.fields.skip,
+      strings.fields.tags,
+    ]);
+    await app.clickSelector(field(2));
+    await app.clickText(strings.fields.note, { roles: ["option"] });
+    await app.waitFor(
+      async () => (await textOf(field(2))) === strings.fields.note,
+      { description: "the corrected column" },
+    );
+    await app.capture("profiles-from-table-columns");
+    await app.clickSelector('[data-slot="table-next"]');
+
+    // Rows carry the line they stand on in the table, the header being 1.
+    await app.waitFor(async () => (await shownRows()).length === 3, {
+      description: "every row checked",
+    });
+    const problem = en.profileTable.issues.PROXY_UNREADABLE;
+    const broken = await textOf(`${dialog} [data-row="3"]`);
+    assert.ok(broken.includes("Shop Paris"));
+    assert.ok(broken.includes(problem), broken);
+    const fine = await textOf(`${dialog} [data-row="2"]`);
+    // How the proxy was read: its type, address and login.
+    assert.ok(fine.includes("SOCKS5"), fine);
+    assert.ok(fine.includes("192.0.2.10:1080"), fine);
+    assert.ok(fine.includes(strings.check.withLogin), fine);
+    assert.ok(!fine.includes("secret"), "a proxy's password is never shown");
+    await app.clickSelector('[data-slot="table-only-problems"]');
+    await app.waitFor(
+      async () => JSON.stringify(await shownRows()) === '["3"]',
+      { description: "only the row with a problem" },
+    );
+    await app.capture("profiles-from-table-check");
+    assert.deepEqual(await app.invoke("list_browser_profiles"), []);
+
+    const create = '[data-slot="table-create"]';
+    assert.equal(
+      await textOf(create),
+      strings.check.create_other.replace("{{count}}", "2"),
+    );
+    await app.clickSelector(create);
+    const created = '[data-slot="table-created"]';
+    await app.waitFor(async () => (await textOf(created)) !== null, {
+      description: "the result",
+    });
+    assert.equal(
+      await textOf(created),
+      strings.result.created_other.replace("{{count}}", "2"),
+    );
+    const result = await textOf(dialog);
+    assert.ok(
+      result.includes(strings.result.notCreated_one.replace("{{count}}", "1")),
+      result,
+    );
+    assert.ok(result.includes("Shop Paris"));
+    assert.ok(result.includes(problem));
+    await app.capture("profiles-from-table-result");
+
+    const profiles = await app.invoke("list_browser_profiles");
+    const byName = (name) => profiles.find((profile) => profile.name === name);
+    const [berlin, rome] = ["Shop Berlin", "Shop Rome"].map(byName);
+    assert.equal(profiles.length, 2);
+    assert.equal(berlin.note, "Ask Maria first");
+    assert.deepEqual([...berlin.tags].sort(), ["berlin", "vip"]);
+    assert.equal(rome.note ?? null, null);
+    assert.deepEqual(rome.tags, ["rome"]);
+    assert.ok(berlin.proxy_id && rome.proxy_id);
+    assert.notEqual(berlin.proxy_id, rome.proxy_id);
+
+    // "Select them" leads to the new profiles in the list, selected.
+    await app.clickSelector('[data-slot="table-select-created"]');
+    await app.waitFor(async () => (await textOf(dialog)) === null, {
+      description: "the dialog to close",
+    });
+    const listRow = ({ id }) =>
+      `[data-table-id="profiles"] tr[data-table-row="${id}"]`;
+    await app.waitFor(
+      () =>
+        app.execute(
+          `return arguments[0].every((selector) => document.querySelector(selector)?.getAttribute("aria-selected") === "true");`,
+          [[berlin, rome].map(listRow)],
+        ),
+      { description: "both profiles selected in the list" },
+    );
+    const berlinRow = await textOf(listRow(berlin));
+    assert.ok(berlinRow.includes("Shop Berlin"), berlinRow);
+    assert.ok(berlinRow.includes("vip"), berlinRow);
+    // The note's column folds away in a narrow window; the search reads it.
+    await app.fillSelector(
+      `input[placeholder="${en.header.searchPlaceholder}"]`,
+      "Ask Maria",
+    );
+    await app.waitFor(
+      async () =>
+        JSON.stringify(await tableRows(app, "profiles")) ===
+        JSON.stringify([berlin.id]),
+      { description: "the profile found by its note" },
+    );
+    await app.capture("profiles-from-table-list");
   });
 });

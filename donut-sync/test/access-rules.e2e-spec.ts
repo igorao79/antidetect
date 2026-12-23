@@ -230,6 +230,159 @@ describe("Owl server: the rules of sharing", () => {
     });
   });
 
+  describe("restore points of a shared profile", () => {
+    let id: string;
+    let root: { profileRoot: string };
+    let point: { id: string };
+    const snapshots = (
+      route: string,
+      who: Person | string,
+      body: object = {},
+    ) => post(`/v1/objects/snapshots/${route}`, who, { ...root, ...body });
+    const restore = (who: Person, body: object = {}) =>
+      snapshots("restore-files", who, { ...point, ...body });
+    /** Take the profile's lease; the token of it. */
+    const lease = async (who: Person, deviceId = "d1", deviceName = "Mac") =>
+      (await post("/v1/locks/acquire", who, { ...root, deviceId, deviceName }))
+        .body.token as string;
+
+    beforeEach(async () => {
+      id = await share(olga.token);
+      root = { profileRoot: `profiles/${id}/` };
+      const { body } = await snapshots("create", olga);
+      point = { id: body.id as string };
+    });
+
+    it("are made and restored by any member", async () => {
+      const made = await snapshots("create", petr, {
+        kind: "before",
+        keep: point.id,
+      });
+      // The version there is has it all already.
+      expect(made).toMatchObject({ status: 200, body: point });
+      expect(await restore(petr)).toMatchObject({
+        status: 200,
+        body: { restored: 1, published: true },
+      });
+    });
+
+    it("are deleted by who shared the profile or the owner", async () => {
+      expect((await snapshots("delete", petr, point)).status).toBe(403);
+      expect((await snapshots("list", olga)).body.snapshots).toHaveLength(1);
+      expect((await snapshots("delete", olga, point)).status).toBe(200);
+      const { body } = await snapshots("create", petr);
+      expect(
+        (await snapshots("delete", server.owner, { id: body.id })).status,
+      ).toBe(200);
+      expect((await snapshots("list", olga)).body.snapshots).toEqual([]);
+    });
+
+    it("never push out those of another member", async () => {
+      for (let n = 0; n < 6; n++) await snapshots("create", petr);
+      const { body } = await snapshots("list", petr);
+      const ids = (body.snapshots as Array<{ id: string }>).map((p) => p.id);
+      expect(ids).toHaveLength(4);
+      expect(ids).toContain(point.id);
+    });
+
+    it("take a password off only for who shared the profile or the owner", async () => {
+      const file = (path: string) => ({ path, size: 1, hash: "-" });
+      const manifest = `${root.profileRoot}manifest.json`;
+      const publish = (...paths: string[]) =>
+        server.upload(
+          olga.token,
+          manifest,
+          JSON.stringify({ files: paths.map(file) }),
+        );
+      await publish("cookies.sqlite");
+      point = { id: (await snapshots("create", olga)).body.id as string };
+      const seal = () => publish("cookies.sqlite", "profile/.donut-pw-verify");
+      await seal();
+      expect(await restore(petr)).toEqual({
+        status: 403,
+        body: { code: "SNAPSHOT_TAKES_PASSWORD_OFF" },
+      });
+      expect((await restore(olga)).status).toBe(200);
+      await seal();
+      expect((await restore(server.owner)).status).toBe(200);
+    });
+
+    it("bring an earlier password back only for the same two", async () => {
+      const sealWith = async (salt: string) => {
+        await server.upload(
+          olga.token,
+          `${root.profileRoot}files/.donut-pw-salt`,
+          JSON.stringify({ salt }),
+        );
+        const files = [
+          { path: "profile/.donut-pw-verify", size: 1, hash: "-" },
+        ];
+        await server.upload(
+          olga.token,
+          `${root.profileRoot}manifest.json`,
+          JSON.stringify({ files }),
+        );
+      };
+      await sealWith("first");
+      point = { id: (await snapshots("create", olga)).body.id as string };
+      expect((await restore(petr)).status).toBe(200);
+      await sealWith("second");
+      expect(await restore(petr)).toEqual({
+        status: 403,
+        body: { code: "SNAPSHOT_TAKES_PASSWORD_OFF" },
+      });
+      expect((await restore(olga)).status).toBe(200);
+      await sealWith("second");
+      expect((await restore(server.owner)).status).toBe(200);
+    });
+
+    it("cannot be changed or emptied from outside", async () => {
+      const file = `snapshots/${root.profileRoot}${point.id}/files/cookies.sqlite`;
+      expect(await server.upload(petr.token, file, "other")).toBe(403);
+      expect(
+        (await post("/v1/objects/delete", petr, { key: file })).status,
+      ).toBe(403);
+      const batch = await post("/v1/objects/presign-upload-batch", petr, {
+        items: [{ key: file }],
+      });
+      expect(batch.status).toBe(403);
+      expect((await restore(petr)).body.restored).toBe(1);
+    });
+
+    it("are not restored while another member has the profile open", async () => {
+      await post(`/v1/profile-locks/${id}`, olga);
+      expect(await restore(petr)).toEqual({
+        status: 409,
+        body: {
+          code: "PROFILE_LOCKED_BY_MEMBER",
+          lockedBy: olga.id,
+          lockedByEmail: "Olga",
+        },
+      });
+      // Its holder may.
+      expect((await restore(olga)).status).toBe(200);
+      await server.call("DELETE", `/v1/profile-locks/${id}`, olga.token);
+      expect((await restore(petr)).status).toBe(200);
+    });
+
+    it("are not restored while another device holds the lease", async () => {
+      const token = await lease(olga);
+      expect(await restore(petr)).toMatchObject({
+        status: 409,
+        body: {
+          code: "PROFILE_LEASE_HELD",
+          holder: { deviceId: "d1", deviceName: "Mac" },
+          sameAccount: false,
+        },
+      });
+      expect(await restore(olga, { leaseToken: "wrong" })).toMatchObject({
+        status: 409,
+        body: { code: "PROFILE_LEASE_HELD", sameAccount: true },
+      });
+      expect((await restore(olga, { leaseToken: token })).status).toBe(200);
+    });
+  });
+
   describe("a removed member", () => {
     // README: "доступ пропадает сразу, блокировки этого участника снимаются".
     const remove = async (person: Person) =>

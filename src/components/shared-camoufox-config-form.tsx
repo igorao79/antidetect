@@ -7,6 +7,7 @@ import { InterfaceLanguageField } from "@/components/interface-language-field";
 import { LoadingButton } from "@/components/loading-button";
 import MultipleSelector, { type Option } from "@/components/multiple-selector";
 import { ProfileLanguageField } from "@/components/profile-language-field";
+import { TrafficSaverFields } from "@/components/traffic-saver-fields";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -358,6 +359,15 @@ export function SharedCamoufoxConfigForm({
         />
       )}
 
+      {browserType === "camoufox" && (
+        <TrafficSaverFields
+          engine="camoufox"
+          value={config}
+          onChange={onConfigChange}
+          disabled={readOnly}
+        />
+      )}
+
       <div
         className={
           limitedMode ? "relative overflow-hidden rounded-lg" : undefined
@@ -389,18 +399,6 @@ export function SharedCamoufoxConfigForm({
             <div className="space-y-3">
               <Label>{t("fingerprint.blockingOptions")}</Label>
               <div className="space-y-2">
-                <div className="flex items-center gap-x-2">
-                  <Checkbox
-                    id="block-images"
-                    checked={config.block_images ?? false}
-                    onCheckedChange={(checked) => {
-                      onConfigChange("block_images", checked);
-                    }}
-                  />
-                  <Label htmlFor="block-images">
-                    {t("fingerprint.blockImages")}
-                  </Label>
-                </div>
                 <div className="flex items-center gap-x-2">
                   <Checkbox
                     id="block-webrtc"

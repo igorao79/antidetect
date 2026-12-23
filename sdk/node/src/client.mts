@@ -325,6 +325,13 @@ export class DonutClient {
     status_id?: string;
     /** At most 20 http(s) URLs; a bare host gets `https://`. */
     start_urls?: string[];
+    /**
+     * Download less: `"camoufox"` and `"fury"` only. In Camoufox videos wait
+     * for a click on the page, which a site can notice.
+     */
+    save_traffic?: boolean;
+    /** Load no pictures. Pages look different, and a site can notice it. */
+    block_images?: boolean;
   }): Promise<ApiProfileResponse> {
     return this.#request("POST", "/v1/profiles", body({ ...request }));
   }
@@ -360,6 +367,10 @@ export class DonutClient {
       start_urls?: string[];
       /** Replaces the Wayfern launch arguments; `[]` removes them. */
       launch_args?: string[];
+      /** Same as on create. Takes effect at the next launch. */
+      save_traffic?: boolean;
+      /** Takes effect at the next launch. */
+      block_images?: boolean;
     },
   ): Promise<ApiProfileResponse> {
     return this.#request("PUT", `/v1/profiles/${segment(profileId)}`, body({ ...request }));

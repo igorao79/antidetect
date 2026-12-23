@@ -237,6 +237,7 @@ mod profile_import;
 mod profile_importer;
 mod profile_previews;
 mod profile_statuses;
+mod profile_table;
 mod profile_tasks;
 mod profile_templates;
 mod profile_totp;
@@ -269,6 +270,8 @@ pub mod sync;
 mod synchronizer;
 mod synchronizer_bidi;
 mod system_proxy;
+#[cfg(test)]
+mod traffic_bench;
 pub mod traffic_stats;
 mod wayfern_cdp;
 mod wayfern_identity_storage;
@@ -278,6 +281,7 @@ mod wayfern_terms;
 mod whats_new;
 mod window_decorations;
 mod workspace;
+mod workspace_activity;
 mod workspace_api;
 mod workspace_deploy;
 mod workspace_host_keys;
@@ -294,6 +298,7 @@ mod cloud_errors;
 mod commercial_license;
 mod cookie_bot;
 mod cookie_bot_exit;
+mod cookie_files;
 mod cookie_health;
 mod cookie_manager;
 mod cookie_paste;
@@ -1837,13 +1842,13 @@ async fn delete_vpn_config(app_handle: tauri::AppHandle, vpn_id: String) -> Resu
   let _ = vpn_worker_runner::stop_vpn_worker_by_vpn_id(&vpn_id).await;
 
   // Check if sync was enabled before deleting
-  let (was_sync_enabled, edited_at) = {
+  let (was_sync_enabled, edited_at, name) = {
     let storage = vpn::VPN_STORAGE
       .lock()
       .map_err(|e| crate::coded_failure("VPN_LOAD_FAILED", e))?;
     storage
       .load_config(&vpn_id)
-      .map(|c| (c.sync_enabled, c.updated_at))
+      .map(|c| (c.sync_enabled, c.updated_at, c.name))
       .unwrap_or_default()
   };
 
@@ -1860,7 +1865,7 @@ async fn delete_vpn_config(app_handle: tauri::AppHandle, vpn_id: String) -> Resu
 
   // If sync was enabled, also delete from remote
   if was_sync_enabled {
-    crate::team_activity::record("vpn.delete", &vpn_id, None, None);
+    crate::team_activity::record("vpn.delete", &vpn_id, Some(&name), None);
     sync::owed_deletes::delete_remote(&app_handle, "vpns", &vpn_id, edited_at);
   }
 
@@ -3659,7 +3664,8 @@ pub fn run_with_builder(
       tauri::async_runtime::spawn(async move {
         STARTUP_SCAN_DONE.wait().await;
         workspace_servers::finish_interrupted_switch();
-        sync::start_pipeline(app_handle_sync).await;
+        sync::start_pipeline(app_handle_sync.clone()).await;
+        workspace_servers::resume_waiting(&app_handle_sync).await;
       });
 
       tauri::async_runtime::spawn(cookie_bot_exit::run_checks());
@@ -3762,6 +3768,8 @@ pub fn run_with_builder(
       group_bookmarks::bulk_profile_bookmarks,
       bulk_update_profiles,
       profile::activity::get_profile_activity,
+      profile::last_exit::get_profile_last_exits,
+      profile::last_exit::dismiss_profile_exit_change,
       profile_dns::describe_dns_server,
       profile_statuses::list_profile_statuses,
       profile_statuses::create_profile_status,
@@ -3782,6 +3790,10 @@ pub fn run_with_builder(
       profile_templates::save_profile_template_from_profile,
       profile_templates::bulk_create_profiles,
       profile_templates::cancel_bulk_create_profiles,
+      profile_table::read_profile_table,
+      profile_table::preview_profile_table,
+      profile_table::create_profiles_from_table,
+      profile_table::cancel_create_profiles_from_table,
       totp::generate_totp_code,
       profile_totp::list_profile_totp,
       profile_totp::add_profile_totp,
@@ -3866,7 +3878,7 @@ pub fn run_with_builder(
       parse_txt_proxies,
       import_proxies_from_parsed,
       update_camoufox_config,
-      profile::fury::update_fury_language,
+      profile::fury::update_fury_config,
       update_wayfern_config,
       workspace::get_workspace,
       workspace::join_workspace,
@@ -3887,6 +3899,7 @@ pub fn run_with_builder(
       workspace_api::revoke_workspace_api_key,
       workspace_api::check_workspace_api_key,
       workspace::take_pending_workspace_link,
+      workspace_activity::list_workspace_activity,
       cookie_robot::start_cookie_robot,
       cookie_robot::stop_cookie_robot,
       cookie_robot::get_cookie_robot_status,
@@ -3981,6 +3994,9 @@ pub fn run_with_builder(
       copy_profile_cookies,
       analyze_pasted_cookies,
       import_pasted_cookies,
+      cookie_files::match_cookie_files,
+      cookie_files::import_cookie_files,
+      cookie_files::cancel_import_cookie_files,
       dropped_files::read_dropped_text_file,
       export_profile_cookies,
       check_wayfern_terms_accepted,

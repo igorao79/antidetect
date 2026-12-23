@@ -20,6 +20,7 @@ export interface AppSettings extends SoundFields {
   keep_decrypted_profiles_in_ram?: boolean;
   fingerprint_gate_disabled?: boolean;
   vpn_extension_warning_disabled?: boolean;
+  exit_change_warning_disabled?: boolean;
   require_route_for_launch?: boolean;
   ask_route_for_launch?: boolean;
   trash_retention_days?: number;

@@ -38,6 +38,8 @@ describe("Owl server on S3 storage", () => {
     expect((await snapshots("restore-files", { id: point.id })).body).toEqual({
       restored: 1,
       removed: 1,
+      published: true,
+      before: expect.objectContaining({ kind: "before", files: 2 }),
     });
     const link = await server.call(
       "POST",
@@ -51,6 +53,48 @@ describe("Owl server on S3 storage", () => {
     });
     expect((await snapshots("list")).body).toEqual({ snapshots: [] });
   });
+
+  it("tells whole copies from mixed ones, and keeps each once", async () => {
+    const profileRoot = `profiles/${randomUUID()}/`;
+    const file = `${profileRoot}files/Default/Cookies`;
+    const snapshots = (route: string, body: object = {}) =>
+      server.call("POST", `/v1/objects/snapshots/${route}`, olga.token, {
+        profileRoot,
+        ...body,
+      });
+    const upload = (key: string, body: string) =>
+      server.upload(olga.token, key, body);
+    const publish = async (day: string) => {
+      await upload(file, day);
+      const files = [
+        { path: "Default/Cookies", size: day.length, hash: `hash of ${day}` },
+      ];
+      await upload(`${profileRoot}manifest.json`, JSON.stringify({ files }));
+    };
+    await publish("monday");
+    const { body: monday } = await snapshots("create");
+    expect(monday.incomplete).toBeUndefined();
+    await publish("a later day");
+    const { body: done } = await snapshots("restore-files", { id: monday.id });
+    const { before } = done as { before: { id: string } };
+    expect(before).toMatchObject({ kind: "before" });
+    expect(before).not.toHaveProperty("incomplete");
+    // Back and forth costs no more copies.
+    await snapshots("restore-files", { id: before.id });
+    await snapshots("restore-files", { id: monday.id });
+    expect((await snapshots("list")).body.snapshots).toHaveLength(2);
+
+    await upload(file, "half of a sync");
+    const { body: mixed } = await snapshots("restore-files", { id: before.id });
+    expect(mixed.before).toMatchObject({ incomplete: true });
+    const stale = await server.call(
+      "POST",
+      "/v1/objects/presign-upload",
+      olga.token,
+      { key: file, lastRestore: 0 },
+    );
+    expect(stale).toEqual({ status: 409, body: { code: "PROFILE_RESTORED" } });
+  }, 30_000);
 
   it("announces a VPN another member shares", async () => {
     const key = `vpns/${randomUUID()}.json`;

@@ -20,20 +20,16 @@ import type { Request } from "express";
 import { AuthGuard } from "../auth/auth.guard.js";
 import type { UserContext } from "../auth/user-context.interface.js";
 import { SyncService } from "../sync/sync.service.js";
+import { ActivityService } from "./activity.service.js";
+import { actorOf, requireOwner, userOf } from "./caller.js";
 import { LocksService } from "./locks.service.js";
 import { inviteLink, workspaceName } from "./server-config.js";
 import { WorkspaceService } from "./workspace.service.js";
-import { MAX_NAME_LENGTH } from "./workspace.store.js";
-
-function userOf(req: Request): UserContext {
-  return (req as unknown as Record<string, unknown>).user as UserContext;
-}
-
-function requireOwner(ctx: UserContext): void {
-  if (ctx.role !== "owner") {
-    throw new ForbiddenException("Only the owner of the server can do this");
-  }
-}
+import {
+  API_KEY_SCOPES,
+  type ApiKeyScope,
+  MAX_NAME_LENGTH,
+} from "./workspace.store.js";
 
 /** A readable name without control characters; empty when there is none. */
 function nameOf(value: unknown): string {
@@ -42,6 +38,17 @@ function nameOf(value: unknown): string {
     .replace(/\p{Cc}/gu, "")
     .trim()
     .slice(0, MAX_NAME_LENGTH);
+}
+
+/** What a key may do. Clients from before scopes send none and mean `full`. */
+function scopeOf(value: unknown): ApiKeyScope {
+  const scope = API_KEY_SCOPES.find((known) => known === (value ?? "full"));
+  if (!scope) {
+    throw new BadRequestException(
+      `scope must be one of ${API_KEY_SCOPES.join(", ")}`,
+    );
+  }
+  return scope;
 }
 
 const PROFILE_ID = /^[\w-]{1,128}$/;
@@ -60,7 +67,10 @@ const JOIN_WINDOW_MS = 60_000;
 export class JoinController {
   private readonly attempts = new Map<string, number[]>();
 
-  constructor(private readonly workspace: WorkspaceService) {}
+  constructor(
+    private readonly workspace: WorkspaceService,
+    private readonly activity: ActivityService,
+  ) {}
 
   private throttle(address: string): void {
     const now = Date.now();
@@ -90,6 +100,11 @@ export class JoinController {
       throw new UnauthorizedException({ error: "invite_invalid" });
     }
     const { member, token } = joined;
+    this.activity.record({
+      actor: { id: member.id, name: member.name, kind: "member" },
+      action: "member.join",
+      target: { type: "member", id: member.id, name: member.name },
+    });
     return {
       token,
       member: { id: member.id, name: member.name, role: member.role },
@@ -107,6 +122,7 @@ export class WorkspaceController {
     private readonly workspace: WorkspaceService,
     private readonly locks: LocksService,
     private readonly sync: SyncService,
+    private readonly activity: ActivityService,
   ) {}
 
   @Get("me")
@@ -126,9 +142,9 @@ export class WorkspaceController {
   @Delete("me")
   @HttpCode(204)
   leave(@Req() req: Request): void {
-    const { sub, apiKey } = userOf(req);
-    if (!sub || apiKey) throw new BadRequestException("Not a member");
-    this.remove(sub);
+    const ctx = userOf(req);
+    if (!ctx.sub || ctx.apiKey) throw new BadRequestException("Not a member");
+    this.remove(ctx.sub, ctx);
   }
 
   @Get("members")
@@ -139,16 +155,22 @@ export class WorkspaceController {
   @Delete("members/:id")
   @HttpCode(204)
   removeMember(@Param("id") id: string, @Req() req: Request): void {
-    requireOwner(userOf(req));
-    this.remove(id);
+    const ctx = userOf(req);
+    requireOwner(ctx);
+    this.remove(id, ctx);
   }
 
-  private remove(id: string): void {
+  private remove(id: string, ctx: UserContext): void {
     const result = this.workspace.store.removeMember(id);
     if (result === "not_found") throw new NotFoundException();
     if (result === "owner") {
       throw new BadRequestException("The owner cannot be removed");
     }
+    this.activity.record({
+      actor: actorOf(ctx),
+      action: id === ctx.sub ? "member.leave" : "member.remove",
+      target: { type: "member", id, name: this.workspace.store.memberName(id) },
+    });
     this.locks.releaseAllOf(id);
     this.workspace.memberRemoved.next(id);
   }
@@ -159,6 +181,11 @@ export class WorkspaceController {
     const ctx = userOf(req);
     requireOwner(ctx);
     const invite = this.workspace.store.createInvite("member", ctx.sub ?? null);
+    this.activity.record({
+      actor: actorOf(ctx),
+      action: "member.invite",
+      target: { type: "member", id: invite.id },
+    });
     return {
       id: invite.id,
       code: invite.code,
@@ -216,26 +243,54 @@ export class WorkspaceController {
 
   @Post("api-keys")
   @HttpCode(200)
-  createApiKey(@Body() body: { name?: unknown }, @Req() req: Request) {
+  createApiKey(
+    @Body() body: { name?: unknown; scope?: unknown },
+    @Req() req: Request,
+  ) {
     const ctx = userOf(req);
     requireOwner(ctx);
     const name = nameOf(body?.name);
     if (!name) throw new BadRequestException("name is required");
-    return this.workspace.store.createApiKey(name, ctx.sub ?? null);
+    const created = this.workspace.store.createApiKey(
+      name,
+      ctx.sub ?? null,
+      scopeOf(body?.scope),
+    );
+    this.activity.record({
+      actor: actorOf(ctx),
+      action: "api_key.create",
+      target: { type: "api_key", id: created.id, name },
+      detail: { scope: created.scope },
+    });
+    return created;
   }
 
   @Delete("api-keys/:id")
   @HttpCode(204)
   revokeApiKey(@Param("id") id: string, @Req() req: Request): void {
-    requireOwner(userOf(req));
-    if (!this.workspace.store.revokeApiKey(id)) throw new NotFoundException();
+    const ctx = userOf(req);
+    requireOwner(ctx);
+    const { store } = this.workspace;
+    const key = store.listApiKeys().find((listed) => listed.id === id);
+    if (!key || !store.revokeApiKey(id)) throw new NotFoundException();
+    this.activity.record({
+      actor: actorOf(ctx),
+      action: "api_key.revoke",
+      target: { type: "api_key", id, name: key.name },
+    });
   }
 
   @Delete("invites/:id")
   @HttpCode(204)
   revokeInvite(@Param("id") id: string, @Req() req: Request): void {
-    requireOwner(userOf(req));
+    const ctx = userOf(req);
+    requireOwner(ctx);
     if (!this.workspace.store.revokeInvite(id)) throw new NotFoundException();
+    this.activity.record({
+      actor: actorOf(ctx),
+      action: "invitation.cancel",
+      target: { type: "member", id },
+    });
   }
 }
 
@@ -246,8 +301,8 @@ export class LocksController {
   constructor(private readonly locks: LocksService) {}
 
   private holder(req: Request): { id: string; name: string } {
-    const ctx = userOf(req);
-    return { id: ctx.sub ?? "sync-token", name: ctx.name ?? "Owner" };
+    const { id, name } = actorOf(userOf(req));
+    return { id, name };
   }
 
   @Get()
@@ -255,11 +310,22 @@ export class LocksController {
     return this.locks.list();
   }
 
+  /** `?for=edit` is an app writing into a stopped profile, `?for=restore` one
+   * bringing an earlier version back: nobody opens it. */
   @Post(":id")
   @HttpCode(200)
-  acquire(@Param("id") profileId: string, @Req() req: Request) {
+  acquire(
+    @Param("id") profileId: string,
+    @Req() req: Request,
+    @Query("for") purpose?: string,
+  ) {
     const { id, name } = this.holder(req);
-    return this.locks.acquire(profileIdOf(profileId), id, name);
+    return this.locks.acquire(
+      profileIdOf(profileId),
+      id,
+      name,
+      purpose === "edit" || purpose === "restore" ? purpose : undefined,
+    );
   }
 
   @Post(":id/heartbeat")
@@ -271,7 +337,8 @@ export class LocksController {
   /**
    * `?force=1` lets the owner, or the member holding the lock from another
    * machine, drop a lock its app never released. Without it the call is the
-   * original holder-only release.
+   * original holder-only release. `?started=0` says the browser the lock was
+   * taken for did not start.
    */
   @Delete(":id")
   @HttpCode(204)
@@ -279,12 +346,13 @@ export class LocksController {
     @Param("id") profileId: string,
     @Req() req: Request,
     @Query("force") force?: string,
+    @Query("started") started?: string,
   ): void {
-    const { id } = this.holder(req);
+    const holder = this.holder(req);
     if (force === "1" || force === "true") {
       const outcome = this.locks.forceRelease(
         profileId,
-        id,
+        holder,
         userOf(req).role === "owner",
       );
       if (outcome === null) throw new NotFoundException();
@@ -295,7 +363,7 @@ export class LocksController {
       }
       return;
     }
-    if (!this.locks.release(profileId, id)) {
+    if (!this.locks.release(profileId, holder.id, started !== "0")) {
       throw new NotFoundException();
     }
   }

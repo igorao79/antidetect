@@ -25,6 +25,7 @@
 //! any session.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -37,8 +38,9 @@ use crate::proxy_manager::PROXY_MANAGER;
 
 /// Pauses between attempts: soon after the cut, then once a minute.
 const RETRY_DELAYS_SECS: [u64; 3] = [15, 30, 60];
-/// How long one exit lookup through the probe worker may take.
-const EXIT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long one exit lookup through the probe worker may take while nobody
+/// waits in front of it.
+pub const EXIT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// A session cut by an earlier run of the app is announced once the window
 /// has had time to load.
 const RESUME_DELAY: Duration = Duration::from_secs(5);
@@ -474,7 +476,7 @@ async fn try_once(
   generation: u64,
   start: &WorkerStart,
 ) -> Attempt {
-  let exit = match probe_exit(app_handle, start).await {
+  let exit = match probe_exit(app_handle, start, EXIT_LOOKUP_TIMEOUT).await {
     Ok(ip) => ip,
     Err(why) => return Attempt::NotYet(why),
   };
@@ -488,7 +490,14 @@ async fn try_once(
     .reconnect_session(app_handle.clone(), profile_id, session, generation, start)
     .await
   {
-    Restart::Started => Attempt::Reconnected(elsewhere),
+    Restart::Started => {
+      crate::profile::last_exit::record(
+        profile_id,
+        &exit,
+        crate::profile::last_exit::Learned::AfterReconnect,
+      );
+      Attempt::Reconnected(elsewhere)
+    }
     Restart::Retry(why) => Attempt::NotYet(why),
     Restart::Abandon(why) => {
       log::info!("Reconnect abandoned profile={profile_id} why={why}");
@@ -499,50 +508,134 @@ async fn try_once(
 
 /// The exit the proxy gives now, measured through a throwaway worker on a
 /// port of its own, so the browser's port stays silent until the answer is
-/// known. Works for every proxy type the worker dials (SSH, share links).
-async fn probe_exit(app_handle: &tauri::AppHandle, start: &WorkerStart) -> Result<String, String> {
+/// known. Works for every proxy type the worker dials (SSH, share links). The
+/// session's bypass rules stay out of it: one that covers the lookup would
+/// answer with this computer's own address.
+async fn probe_exit(
+  app_handle: &tauri::AppHandle,
+  start: &WorkerStart,
+  lookup_timeout: Duration,
+) -> Result<String, String> {
   let probe_pid = crate::proxy_manager::next_launch_placeholder_pid();
-  let local = PROXY_MANAGER
-    .start_proxy(
-      app_handle.clone(),
-      Some(&start.settings),
-      probe_pid,
-      None,
-      start.bypass_rules.clone(),
-      None,
-      false,
-      start.dns_server.as_deref(),
-      false,
-      &start.local_protocol,
-    )
-    .await?;
-  let scheme = if local.proxy_type.starts_with("socks") {
-    "socks5h"
-  } else {
-    "http"
+  let (starting_app, stopping_app) = (app_handle.clone(), app_handle.clone());
+  let start = start.clone();
+  let starting = async move {
+    PROXY_MANAGER
+      .start_proxy(
+        starting_app,
+        Some(&start.settings),
+        probe_pid,
+        None,
+        Vec::new(),
+        None,
+        false,
+        start.dns_server.as_deref(),
+        false,
+        &start.local_protocol,
+      )
+      .await
   };
-  let url = format!("{scheme}://127.0.0.1:{}", local.port);
-  let ip = tokio::time::timeout(
-    EXIT_LOOKUP_TIMEOUT,
-    crate::ip_utils::fetch_public_ip(Some(&url)),
-  )
-  .await;
-  if let Err(e) = PROXY_MANAGER
-    .stop_reconnect_probe(app_handle.clone(), probe_pid)
-    .await
-  {
-    log::warn!("Reconnect probe stop failed err=\"{e}\"");
-  }
-  match ip {
-    Ok(Ok(ip)) => Ok(ip),
-    Ok(Err(e)) => Err(e.to_string()),
-    Err(_) => Err("exit lookup timed out".to_string()),
-  }
+  let lookup = move |local: ProxySettings| async move {
+    let url = crate::proxy_manager::ProxyManager::build_probe_proxy_url(&local);
+    let asked = crate::ip_utils::fetch_public_ip(Some(&url));
+    match tokio::time::timeout(lookup_timeout, asked).await {
+      Ok(answer) => answer.map_err(|e| e.to_string()),
+      Err(_) => Err("exit lookup timed out".to_string()),
+    }
+  };
+  let stopping = async move {
+    if let Err(e) = PROXY_MANAGER.stop_exit_probe(stopping_app, probe_pid).await {
+      log::warn!("Exit probe stop failed err=\"{e}\"");
+    }
+  };
+  through_throwaway(starting, lookup, stopping).await
+}
+
+/// Ask `lookup` through what `starting` brings up, and stop that again however
+/// the lookup ends. It runs on its own: a launch refused meanwhile stops
+/// waiting for the answer, and its worker must not be left behind.
+async fn through_throwaway<W, L>(
+  starting: impl Future<Output = Result<W, String>> + Send + 'static,
+  lookup: impl FnOnce(W) -> L + Send + 'static,
+  stopping: impl Future<Output = ()> + Send + 'static,
+) -> Result<String, String>
+where
+  W: Send + 'static,
+  L: Future<Output = Result<String, String>> + Send + 'static,
+{
+  tauri::async_runtime::spawn(async move {
+    let worker = starting.await?;
+    let answer = lookup(worker).await;
+    stopping.await;
+    answer
+  })
+  .await
+  .unwrap_or_else(|e| Err(e.to_string()))
+}
+
+/// Where the proxy or VPN of a profile's latest launch comes out now, by
+/// `probe_exit`. The launch's own worker takes no part: its bypass rules do not
+/// apply, and a failure is not one of its route.
+pub async fn exit_of_session(profile_id: String, lookup_timeout: Duration) -> Option<String> {
+  let app_handle = crate::proxy_manager::worker_app_handle()?;
+  let (_, start) = current_start(&profile_id)?;
+  probe_exit(&app_handle, &start, lookup_timeout).await.ok()
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use tokio::sync::oneshot;
+
+  /// Told when what a probe started is stopped.
+  fn stop_signal() -> (
+    impl Future<Output = ()> + Send + 'static,
+    oneshot::Receiver<()>,
+  ) {
+    let (stop, stopped) = oneshot::channel();
+    let stopping = async move {
+      let _ = stop.send(());
+    };
+    (stopping, stopped)
+  }
+
+  #[tokio::test]
+  async fn a_probe_worker_is_stopped_whatever_the_lookup_says() {
+    for answer in [Ok("203.0.113.7".to_string()), Err("no answer".to_string())] {
+      let (stopping, mut stopped) = stop_signal();
+      let given = answer.clone();
+      let lookup = move |port: u16| async move {
+        assert_eq!(port, 9);
+        given
+      };
+      let told = through_throwaway(async { Ok(9) }, lookup, stopping).await;
+      assert_eq!(told, answer);
+      assert_eq!(stopped.try_recv(), Ok(()));
+    }
+  }
+
+  #[tokio::test]
+  async fn a_probe_worker_is_stopped_when_nobody_waits_for_its_answer_any_more() {
+    let (stopping, mut stopped) = stop_signal();
+    let (answer, answered) = oneshot::channel();
+    let lookup = move |()| async move { answered.await.map_err(|_| "gone".to_string()) };
+    let probe = through_throwaway(async { Ok(()) }, lookup, stopping);
+    let waiting = tokio::time::timeout(Duration::from_millis(50), probe).await;
+    assert!(waiting.is_err());
+    assert_eq!(stopped.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+
+    answer.send("203.0.113.7".to_string()).unwrap();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), stopped).await;
+    assert_eq!(stopped, Ok(Ok(())));
+  }
+
+  #[tokio::test]
+  async fn a_probe_worker_that_does_not_start_is_not_asked() {
+    let (stopping, _stopped) = stop_signal();
+    let lookup = |()| async { Ok("asked all the same".to_string()) };
+    let told = through_throwaway(async { Err("no worker".to_string()) }, lookup, stopping).await;
+    assert_eq!(told, Err("no worker".to_string()));
+  }
 
   fn place(timezone: &str, country: &str) -> ExitPlace {
     ExitPlace {

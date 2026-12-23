@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { WorkspaceInfo } from "@/hooks/use-workspace";
+import { mayUnshare, type WorkspaceInfo } from "@/hooks/use-workspace";
 import { translateBackendError } from "@/lib/backend-errors";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 import { type BrowserProfile, isSyncEnabled } from "@/types";
@@ -36,10 +36,7 @@ export function WorkspaceShareDialog({
 
   const shared = isSyncEnabled(profile);
   const sharedBy = profile.shared_by ?? null;
-  const mayUnshare =
-    workspace.member.role === "owner" ||
-    !sharedBy ||
-    sharedBy.id === workspace.member.id;
+  const allowed = mayUnshare(workspace, profile);
 
   const apply = async () => {
     setBusy(true);
@@ -78,7 +75,7 @@ export function WorkspaceShareDialog({
             )}
           </DialogTitle>
           <DialogDescription>
-            {shared && !mayUnshare && sharedBy
+            {shared && !allowed && sharedBy
               ? t("workspace.share.notYours", { name: sharedBy.name })
               : t(
                   shared
@@ -102,7 +99,7 @@ export function WorkspaceShareDialog({
           <Button variant="soft" onClick={onClose}>
             {t("common.buttons.cancel")}
           </Button>
-          {(!shared || mayUnshare) && (
+          {(!shared || allowed) && (
             <LoadingButton
               isLoading={busy}
               variant={shared ? "destructive" : "default"}

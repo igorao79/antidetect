@@ -5,7 +5,8 @@
 //! it, so give it a copy. Run it with
 //! `OWL_CAMOUFOX_APP=/path/to/Camoufox.app cargo test --lib camoufox::live_test -- --ignored --nocapture --test-threads=1`.
 
-use super::user_prefs::{LaunchPrefs, LocalProxy};
+use super::user_prefs::{DeviceSwitches, LaunchPrefs, LocalProxy};
+use crate::traffic_bench::{self, Bench};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -101,7 +102,8 @@ impl Browser {
     proxy: u16,
     urls: &[&str],
   ) -> Self {
-    Self::start_with(executable, persona, profile, proxy, true, urls).await
+    let switches = DeviceSwitches::default();
+    Self::start_with(executable, persona, profile, proxy, true, switches, urls).await
   }
 
   async fn start_with(
@@ -110,6 +112,7 @@ impl Browser {
     profile: &Path,
     proxy: u16,
     restore: bool,
+    switches: DeviceSwitches,
     urls: &[&str],
   ) -> Self {
     super::session_files::hand_over(profile, restore);
@@ -119,6 +122,7 @@ impl Browser {
     let prefs = LaunchPrefs {
       restore,
       proxy: Some(proxy),
+      switches,
       ..Default::default()
     };
     prefs.write(profile).unwrap();
@@ -409,8 +413,16 @@ async fn a_start_without_the_last_tabs_keeps_the_logins() {
   ] {
     let url = format!("http://shop.test/{page}");
     let own = [url.as_str()];
-    let mut browser =
-      Browser::start_with(&executable, &persona, dir.path(), proxy, false, &own).await;
+    let mut browser = Browser::start_with(
+      &executable,
+      &persona,
+      dir.path(),
+      proxy,
+      false,
+      DeviceSwitches::default(),
+      &own,
+    )
+    .await;
     let tabs = browser.wait_for_tabs(&[page]).await;
     browser.quit().await;
 
@@ -426,6 +438,70 @@ async fn a_start_without_the_last_tabs_keeps_the_logins() {
     println!("{page}: {cookies}");
     for cookie in ["sid=7", "keep=7"] {
       assert_eq!(cookies.contains(cookie), logged_in, "{page}: {cookies}");
+    }
+  }
+}
+
+/// What a launch downloads with the switches off, on and without pictures.
+#[tokio::test]
+#[ignore = "needs OWL_CAMOUFOX_APP and OWL_TRAFFIC_MEDIA"]
+async fn what_the_traffic_switches_save() {
+  let executable = executable();
+  let persona = persona(&executable);
+  let version = super::config::get_firefox_version(&executable).unwrap_or_default();
+  let bench = Bench::start().await;
+  for (setting, save_traffic, block_images) in traffic_bench::cases() {
+    for run in 1..=traffic_bench::runs() {
+      let dir = tempfile::tempdir().unwrap();
+      let switches = DeviceSwitches {
+        save_traffic,
+        block_images,
+        ..Default::default()
+      };
+      let mut browser = Browser::start_with(
+        &executable,
+        &persona,
+        dir.path(),
+        bench.port,
+        true,
+        switches,
+        &[],
+      )
+      .await;
+      let idle = bench.idle().await;
+      let tab = browser.tabs().await[0].0.clone();
+      let open = json!({ "context": tab, "url": traffic_bench::HOME, "wait": "none" });
+      browser.call("browsingContext.navigate", open).await;
+      let page = bench.page().await;
+      let players = browser.evaluate(&tab, traffic_bench::PLAYERS).await;
+      let pictures = browser.evaluate(&tab, traffic_bench::PICTURES_SHOWN).await;
+      println!(
+        "camoufox {version} | {setting} | run {run}\n  idle {}\n  page {}\n  {players}",
+        traffic_bench::shown(&idle),
+        traffic_bench::shown(&page),
+      );
+      let expected = if block_images {
+        0
+      } else {
+        traffic_bench::PICTURES
+      };
+      assert_eq!(pictures, json!(expected), "{setting}");
+      if save_traffic {
+        assert!(!players.to_string().contains("playing"), "{players}");
+      }
+
+      let press = json!({
+        "expression": traffic_bench::PRESS_PLAY,
+        "target": { "context": tab },
+        "awaitPromise": true,
+        "userActivation": true,
+      });
+      let played = browser.call("script.evaluate", press).await;
+      assert_eq!(
+        played["result"]["result"]["value"], true,
+        "{setting}: {played}"
+      );
+      browser.quit().await;
     }
   }
 }

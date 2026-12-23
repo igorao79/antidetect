@@ -349,7 +349,7 @@ async fn warm_profile(
   let launched = match launched {
     Ok(launched) => launched,
     Err(error) => {
-      crate::team_lock::release_team_lock_if_needed(profile).await;
+      crate::team_lock::release_after_failed_launch(profile).await;
       return Err(error);
     }
   };

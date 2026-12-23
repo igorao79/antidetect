@@ -90,6 +90,16 @@ pub(super) fn is_from_here(folder: &str, id: &str) -> bool {
   read().contains(&shared)
 }
 
+/// The servers this computer put `<folder>/<id>` on.
+pub(crate) fn servers_with(folder: &str, id: &str) -> Vec<String> {
+  let _guard = lock();
+  read()
+    .into_iter()
+    .filter(|shared| shared.folder == folder && shared.id == id)
+    .map(|shared| shared.server)
+    .collect()
+}
+
 /// The record left the server.
 pub(super) fn forget(folder: &str, id: &str) {
   let Some(shared) = of_server_in_use(folder, id) else {

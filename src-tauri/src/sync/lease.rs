@@ -139,6 +139,12 @@ fn lost_mark(profile_id: &str) -> PathBuf {
     .join(LOST_MARK)
 }
 
+/// The lease this device holds on a profile, for a call the server allows only
+/// its holder.
+pub(super) fn token(profile_id: &str) -> Option<String> {
+  held().get(profile_id).map(|lease| lease.token.clone())
+}
+
 /// Whether another device took this profile's lease over while it ran here.
 pub(crate) fn was_taken_over(profile_id: &str) -> bool {
   lost_mark(profile_id).exists()
@@ -157,7 +163,7 @@ fn note_taken_over(profile_id: &str) {
 }
 
 /// The refusal the launch shows, in the app's error-code shape.
-fn held_error(profile_id: &str, body: &Value) -> String {
+pub(super) fn held_error(profile_id: &str, body: &Value) -> String {
   json!({
     "code": "PROFILE_LEASE_HELD",
     "params": {

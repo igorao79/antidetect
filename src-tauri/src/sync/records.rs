@@ -18,36 +18,53 @@ fn lock<T>(store: &Mutex<T>) -> MutexGuard<'_, T> {
   store.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// When the stored record was last edited; `None` when there is none.
-pub(super) fn edited_at(folder: &str, id: &str) -> Option<u64> {
-  match folder {
+/// What a sync compares of the record as it is stored now.
+pub(super) struct Stored {
+  pub(super) name: String,
+  pub(super) edited_at: u64,
+  pub(super) last_sync: Option<u64>,
+}
+
+/// The stored record; `None` when there is none.
+pub(super) fn stored(folder: &str, id: &str) -> Option<Stored> {
+  let (name, edited_at, last_sync) = match folder {
     "proxies" => PROXY_MANAGER
       .get_stored_proxies()
       .into_iter()
       .find(|proxy| proxy.id == id)
-      .map(|proxy| proxy.updated_at.unwrap_or(0)),
+      .map(|proxy| (proxy.name, proxy.updated_at.unwrap_or(0), proxy.last_sync))?,
     "groups" => lock(&GROUP_MANAGER)
       .get_all_groups()
       .ok()?
       .into_iter()
       .find(|group| group.id == id)
-      .map(|group| group.updated_at.unwrap_or(0)),
+      .map(|group| (group.name, group.updated_at.unwrap_or(0), group.last_sync))?,
     "vpns" => lock(&VPN_STORAGE)
       .list_configs()
       .ok()?
       .into_iter()
       .find(|vpn| vpn.id == id)
-      .map(|vpn| vpn.updated_at.unwrap_or(0)),
+      .map(|vpn| (vpn.name, vpn.updated_at.unwrap_or(0), vpn.last_sync))?,
     "extensions" => lock(&EXTENSION_MANAGER)
       .get_extension(id)
       .ok()
-      .map(|ext| ext.updated_at),
+      .map(|ext| (ext.name, ext.updated_at, ext.last_sync))?,
     "extension_groups" => lock(&EXTENSION_MANAGER)
       .get_group(id)
       .ok()
-      .map(|group| group.updated_at),
-    _ => None,
-  }
+      .map(|group| (group.name, group.updated_at, group.last_sync))?,
+    _ => return None,
+  };
+  Some(Stored {
+    name,
+    edited_at,
+    last_sync,
+  })
+}
+
+/// When the stored record was last edited; `None` when there is none.
+pub(super) fn edited_at(folder: &str, id: &str) -> Option<u64> {
+  stored(folder, id).map(|record| record.edited_at)
 }
 
 /// The copy edited at `uploaded_edit` is on the server. An edit made since is

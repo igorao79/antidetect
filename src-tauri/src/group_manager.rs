@@ -47,11 +47,11 @@ struct GroupsData {
 
 const MAX_GROUP_NAME_CHARS: usize = 40;
 
-fn same_group_name(a: &str, b: &str) -> bool {
+pub(crate) fn same_group_name(a: &str, b: &str) -> bool {
   a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-fn checked_group_name(name: &str) -> Result<String, String> {
+pub(crate) fn checked_group_name(name: &str) -> Result<String, String> {
   let name = name.trim();
   if name.is_empty() {
     return Err(serde_json::json!({ "code": "NAME_CANNOT_BE_EMPTY" }).to_string());
@@ -264,11 +264,11 @@ impl GroupManager {
     let mut groups_data = self.load_groups_data()?;
 
     // Remember if sync was enabled before deleting
-    let (was_sync_enabled, edited_at) = groups_data
+    let (was_sync_enabled, edited_at, name) = groups_data
       .groups
       .iter()
       .find(|g| g.id == id)
-      .map(|g| (g.sync_enabled, g.updated_at))
+      .map(|g| (g.sync_enabled, g.updated_at, g.name.clone()))
       .unwrap_or_default();
 
     let initial_len = groups_data.groups.len();
@@ -286,7 +286,7 @@ impl GroupManager {
 
     // If sync was enabled, also delete from S3
     if was_sync_enabled {
-      crate::team_activity::record("group.delete", &id, None, None);
+      crate::team_activity::record("group.delete", &id, Some(&name), None);
       crate::sync::owed_deletes::delete_remote(app_handle, "groups", &id, edited_at);
     }
 

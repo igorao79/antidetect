@@ -91,7 +91,7 @@ pub fn checked_tags(tags: Vec<String>) -> Result<Vec<String>, String> {
   Ok(out)
 }
 
-fn checked_note(note: String) -> Result<String, String> {
+pub(crate) fn checked_note(note: String) -> Result<String, String> {
   if note.chars().count() > MAX_NOTE_CHARS {
     return Err(too_long("NOTE_TOO_LONG", MAX_NOTE_CHARS));
   }
@@ -108,7 +108,7 @@ pub fn checked_proxy_id(id: String) -> Result<String, String> {
   known.then_some(id).ok_or_else(|| code("PROXY_NOT_FOUND"))
 }
 
-fn checked_vpn_id(id: String) -> Result<String, String> {
+pub(crate) fn checked_vpn_id(id: String) -> Result<String, String> {
   if id.is_empty() {
     return Ok(id);
   }
@@ -154,7 +154,7 @@ pub fn only_for(engine: &str, browser: &str, field: &str) -> Result<(), String> 
 }
 
 /// The language of a profile in its stored form.
-fn checked_language(language: &str, browser: &str) -> Result<String, String> {
+pub(crate) fn checked_language(language: &str, browser: &str) -> Result<String, String> {
   if browser != "fury" {
     only_for("camoufox", browser, "language")?;
   }
@@ -235,6 +235,9 @@ impl ProfileEdit {
     }
     if let Some(Some(note)) = self.patch.note.take_if(|note| note.is_some()) {
       self.patch.note = Some(Some(checked_note(note)?));
+    }
+    if self.patch.save_traffic.is_some() && profile.browser != "fury" {
+      only_for("camoufox", &profile.browser, "save_traffic")?;
     }
     if self.patch.clear_on_close == Some(true) && (profile.ephemeral || profile.password_protected)
     {
@@ -608,6 +611,30 @@ mod tests {
       let error = edited(&profile, edit).await.unwrap_err();
       assert_eq!(code_of(&error), wanted);
       assert_eq!(read(&profile), before, "{wanted}");
+    }
+  }
+
+  #[tokio::test]
+  async fn saving_traffic_is_refused_where_the_browser_has_no_such_switch() {
+    let _store = store();
+    for (browser, refusal) in [
+      ("camoufox", None),
+      ("fury", None),
+      ("wayfern", Some("ENGINE_SETTING_UNSUPPORTED".to_string())),
+    ] {
+      let profile = BrowserProfile {
+        browser: browser.to_string(),
+        ..stored_profile(browser)
+      };
+      let edit = ProfileEdit {
+        patch: ProfilePatch {
+          save_traffic: Some(true),
+          ..Default::default()
+        },
+        ..Default::default()
+      };
+      let error = edit.checked(&profile).await.err();
+      assert_eq!(error.as_deref().map(code_of), refusal, "{browser}");
     }
   }
 

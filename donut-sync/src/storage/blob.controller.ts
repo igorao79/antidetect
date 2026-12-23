@@ -1,6 +1,15 @@
+import { readFile } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { Controller, Get, Logger, Put, Req, Res } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  HttpException,
+  Logger,
+  Put,
+  Req,
+  Res,
+} from "@nestjs/common";
 import type { Request, Response } from "express";
 import { SyncService } from "../sync/sync.service.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
@@ -65,6 +74,7 @@ export class BlobController {
       !disk.signer.verify(op, key, query(req, "exp"), query(req, "sig"), {
         m: member,
         u: query(req, "u"),
+        r: query(req, "r"),
       }) ||
       (member !== undefined && !this.workspace.store.isMember(member))
     ) {
@@ -85,6 +95,7 @@ export class BlobController {
     const body: Readable = req;
     // From the link, as signed: with S3 the header has to match it too.
     const updatedAt = query(req, "u");
+    const lastRestore = Number(query(req, "r") ?? 0);
     // However long an upload takes, it may not fall silent.
     req.setTimeout(IDLE_UPLOAD_MS, () => req.destroy());
     try {
@@ -93,10 +104,18 @@ export class BlobController {
         body,
         req.header("content-type") ?? undefined,
         updatedAt ? { "updated-at": updatedAt } : undefined,
+        (file) =>
+          this.sync.restorePoints.admit(key, lastRestore, () =>
+            readFile(file, "utf8"),
+          ),
       );
       res.setHeader("ETag", etag);
       res.status(200).end();
     } catch (error) {
+      if (error instanceof HttpException) {
+        res.status(error.getStatus()).json(error.getResponse());
+        return;
+      }
       if (!req.destroyed || req.complete) {
         this.logger.error(`Upload not stored key=${key} err="${error}"`);
       }
@@ -113,6 +132,7 @@ export class BlobController {
     const disk = this.sync.disk;
     if (!disk) return;
     let opened: Awaited<ReturnType<typeof disk.store.open>>;
+    await this.sync.restorePoints.settled(key);
     try {
       opened = await disk.store.open(key);
     } catch {

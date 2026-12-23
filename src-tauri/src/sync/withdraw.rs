@@ -11,7 +11,7 @@ use crate::extension_manager::EXTENSION_MANAGER;
 use crate::profile::{BrowserProfile, ProfileManager};
 
 /// The records of `profile`, as cloud folder and id.
-fn brought_by(profile: &BrowserProfile) -> Vec<(&'static str, String)> {
+pub(super) fn brought_by(profile: &BrowserProfile) -> Vec<(&'static str, String)> {
   let extensions = profile
     .extension_group_id
     .as_deref()

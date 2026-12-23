@@ -31,6 +31,11 @@ const DISABLED_FEATURES: &str = "DeviceBoundSessions,DialMediaRouteProvider,DnsO
 const ENABLED_FEATURES: &str =
   "BoundSessionCredentialsKillSwitch,SessionRestoreInfobar:continue_session/true";
 
+/// Turned off with "Save traffic": the model behind suggestions in an address
+/// bar that is offline, 5 MB for every new profile.
+const SAVER_DISABLED_FEATURES: &str =
+  "OmniboxOnDeviceHeadProviderIncognito,OmniboxOnDeviceHeadProviderNonIncognito";
+
 /// Everything a launch needs besides the config.
 pub struct LaunchRequest<'a> {
   pub executable: &'a Path,
@@ -45,6 +50,7 @@ pub struct LaunchRequest<'a> {
   pub remote_debugging_port: u16,
   pub headless: bool,
   pub ephemeral: bool,
+  pub save_traffic: bool,
   pub extension_paths: &'a [String],
 }
 
@@ -74,6 +80,11 @@ fn headless_screen_info(config: &serde_json::Value) -> Option<String> {
 pub const MOCK_KEYCHAIN_PASSWORD: &[u8] = b"mock_password";
 
 fn launch_args(request: &LaunchRequest) -> Vec<String> {
+  let disabled_features = if request.save_traffic {
+    format!("{DISABLED_FEATURES},{SAVER_DISABLED_FEATURES}")
+  } else {
+    DISABLED_FEATURES.to_string()
+  };
   let mut args = vec![
     format!("--user-data-dir={}", request.profile_path),
     format!("--remote-debugging-port={}", request.remote_debugging_port),
@@ -82,10 +93,6 @@ fn launch_args(request: &LaunchRequest) -> Vec<String> {
     // No implicit loopback bypass: a page probing local ports goes through
     // the proxy like everything else.
     "--proxy-bypass-list=<-loopback>".to_string(),
-    // The core resolves nothing itself: a name a page hands to WebRTC as a
-    // STUN or TURN server went to this computer's resolver, and its own
-    // DNS-over-HTTPS prober connected past the proxy.
-    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1".to_string(),
     // On macOS Chromium keeps the cache of a profile under Application Support
     // in Library/Caches instead, where clearing and deleting it do not reach.
     format!("--disk-cache-dir={}", request.profile_path),
@@ -93,6 +100,9 @@ fn launch_args(request: &LaunchRequest) -> Vec<String> {
     "--no-default-browser-check".to_string(),
     "--disable-background-mode".to_string(),
     "--disable-background-networking".to_string(),
+    // Downloads of its own parts stay on the browser's network stack, and so
+    // on the profile's proxy.
+    "--component-updater=disable-background-downloads".to_string(),
     "--disable-domain-reliability".to_string(),
     "--disable-breakpad".to_string(),
     "--safebrowsing-disable-auto-update".to_string(),
@@ -104,12 +114,15 @@ fn launch_args(request: &LaunchRequest) -> Vec<String> {
     "--password-store=basic".to_string(),
     format!("--lang={}", request.ui_locale),
     format!("--enable-features={ENABLED_FEATURES}"),
-    format!("--disable-features={DISABLED_FEATURES}"),
+    format!("--disable-features={disabled_features}"),
   ];
   // Started elevated on Windows, Chromium restarts itself through Explorer
   // without the inherited config and stops.
   if cfg!(windows) {
     args.push("--do-not-de-elevate".to_string());
+  }
+  if super::lookups::settings_are_overruled() {
+    args.push(super::lookups::NO_LOOKUPS.to_string());
   }
   if request.headless {
     args.push("--headless=new".to_string());
@@ -334,6 +347,7 @@ mod tests {
       remote_debugging_port: 9333,
       headless: true,
       ephemeral: false,
+      save_traffic: false,
       extension_paths: extensions,
     }
   }
@@ -388,7 +402,12 @@ mod tests {
     assert!(args.contains(&"--proxy-server=socks5://127.0.0.1:4000".to_string()));
     assert!(args.contains(&"--proxy-bypass-list=<-loopback>".to_string()));
     assert!(args.contains(&"--disable-quic".to_string()));
-    assert!(args.contains(&"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1".to_string()));
+    assert!(args.contains(&"--component-updater=disable-background-downloads".to_string()));
+    // Shows a warning bar, so only where the settings against lookups do not hold.
+    assert_eq!(
+      args.iter().any(|a| a.starts_with("--host-resolver-rules")),
+      crate::fury::lookups::settings_are_overruled()
+    );
     assert!(args.contains(&"--lang=de".to_string()));
     assert_eq!(
       args
@@ -402,6 +421,25 @@ mod tests {
       .any(|a| a.starts_with("--screen-info={1920x1080 ")));
     assert_eq!(args.last().map(String::as_str), Some("https://example.com"));
     assert!(!args.iter().any(|a| a.contains("fury-fp")), "{args:?}");
+  }
+
+  #[test]
+  fn saving_traffic_adds_to_what_every_launch_turns_off() {
+    let config = serde_json::json!({});
+    let disabled = |save_traffic| {
+      launch_args(&LaunchRequest {
+        save_traffic,
+        ..request(&config, &[])
+      })
+      .into_iter()
+      .filter(|arg| arg.starts_with("--disable-features="))
+      .collect::<Vec<_>>()
+    };
+    let usual = disabled(false);
+    let saving = disabled(true);
+    assert!(!usual[0].contains("OnDeviceHead"));
+    assert_eq!(saving.len(), 1, "Chromium keeps only the last such switch");
+    assert_eq!(saving[0], format!("{},{SAVER_DISABLED_FEATURES}", usual[0]));
   }
 
   #[test]

@@ -71,3 +71,9 @@ session-recover.yaml
 
 # Cloudflare signup runs: account credentials, not for git
 scripts/cloudflare-signup/reports/
+
+# Profiles exported from other programs (scripts/migrate): passwords and cookies
+octo.json*
+dolphin.json*
+adspower.json*
+gologin.json*

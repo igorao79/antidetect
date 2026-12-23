@@ -294,6 +294,61 @@ export async function installWayfernStatusStub(installDir, projectRoot) {
   await writeFile(executable, WAYFERN_STATUS_STUB, { mode: 0o755 });
 }
 
+/** What `installCamoufoxStub` registers as installed. */
+const CAMOUFOX_STUB_VERSION = "v159.0-beta.44";
+
+/**
+ * Registers a Camoufox build that is only looked at, over whatever the
+ * registry holds: making a profile reads which version is installed and draws
+ * a fingerprint for it, but starts nothing. For an app that is closed; its
+ * startup would drop a build added behind its back.
+ */
+export async function installCamoufoxStub(dataRoot) {
+  const installDir = path.join(
+    dataRoot,
+    "data",
+    "binaries",
+    "camoufox",
+    CAMOUFOX_STUB_VERSION,
+  );
+  const contents = path.join(installDir, "Camoufox.app", "Contents");
+  const isMac = process.platform === "darwin";
+  const resources = isMac ? path.join(contents, "Resources") : installDir;
+  const executable = isMac
+    ? path.join(contents, "MacOS", "camoufox")
+    : path.join(
+        installDir,
+        process.platform === "win32" ? "camoufox.exe" : "camoufox",
+      );
+  await mkdir(resources, { recursive: true });
+  await mkdir(path.dirname(executable), { recursive: true });
+  await writeFile(executable, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await writeFile(path.join(resources, "camoufox.cfg"), "// stub\n");
+  await writeFile(
+    path.join(resources, "application.ini"),
+    "[App]\nVersion=159.0-beta.44\n",
+  );
+  const registry = {
+    browsers: {
+      camoufox: {
+        [CAMOUFOX_STUB_VERSION]: {
+          browser: "camoufox",
+          version: CAMOUFOX_STUB_VERSION,
+          file_path: installDir,
+        },
+      },
+    },
+  };
+  const registryPath = path.join(
+    dataRoot,
+    "data",
+    "data",
+    "downloaded_browsers.json",
+  );
+  await mkdir(path.dirname(registryPath), { recursive: true });
+  await writeFile(registryPath, `${JSON.stringify(registry, null, 2)}\n`);
+}
+
 export async function seedWayfern(dataRoot, wayfern) {
   const installDir = path.join(
     dataRoot,

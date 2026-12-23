@@ -80,6 +80,7 @@ export function ProfilesEmptyState({
   kind,
   onCreateProfile,
   onImportProfiles,
+  onProfilesFromTable,
   onClearFilters,
   onCreateProfileInGroup,
   onMoveProfilesHere,
@@ -87,6 +88,7 @@ export function ProfilesEmptyState({
   kind: ProfilesEmptyKind;
   onCreateProfile?: () => void;
   onImportProfiles?: () => void;
+  onProfilesFromTable?: () => void;
   onClearFilters?: () => void;
   onCreateProfileInGroup?: () => void;
   onMoveProfilesHere?: () => void;
@@ -119,6 +121,14 @@ export function ProfilesEmptyState({
                   {
                     label: t("profiles.table.emptyImport"),
                     onClick: onImportProfiles,
+                  },
+                ]
+              : []),
+            ...(onProfilesFromTable
+              ? [
+                  {
+                    label: t("profileTable.fromTable.title"),
+                    onClick: onProfilesFromTable,
                   },
                 ]
               : []),

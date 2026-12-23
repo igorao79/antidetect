@@ -7,6 +7,7 @@
 //! (the create dialog's own JSON, in the same file) are read into it once.
 
 use crate::camoufox_manager::CamoufoxConfig;
+use crate::fury::FuryConfig;
 use crate::profile::patch::ProfilePatch;
 use crate::profile::{BrowserProfile, ProfileManager};
 use crate::sync::config_entities::{self, ConfigEntity, ConfigKind, ConfigStore};
@@ -63,7 +64,7 @@ pub struct TemplateSettings {
   #[serde(default)]
   #[schema(value_type = Option<Object>)]
   pub wayfern_config: Option<WayfernConfig>,
-  /// The engine the profiles are made with (fork): "camoufox" or "wayfern".
+  /// The engine the profiles are made with (fork): "camoufox", "fury" or "wayfern".
   /// A template without one is a Wayfern template, as upstream's are.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub browser: Option<String>,
@@ -72,6 +73,10 @@ pub struct TemplateSettings {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   #[schema(value_type = Option<Object>)]
   pub camoufox_config: Option<CamoufoxConfig>,
+  /// Fury settings (fork). The seed and the machine are always empty.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[schema(value_type = Option<Object>)]
+  pub fury_config: Option<FuryConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -233,9 +238,19 @@ fn portable_camoufox(mut config: CamoufoxConfig) -> CamoufoxConfig {
   config
 }
 
+/// The Fury counterpart of [`portable`]: no seed and no machine.
+fn portable_fury(config: FuryConfig) -> FuryConfig {
+  FuryConfig {
+    seed: None,
+    persona: None,
+    language: trimmed(config.language),
+    ..config
+  }
+}
+
 impl TemplateSettings {
   /// The engine the profiles are made with.
-  fn engine(&self) -> &str {
+  pub(crate) fn engine(&self) -> &str {
     self.browser.as_deref().unwrap_or("wayfern")
   }
 
@@ -296,6 +311,10 @@ impl TemplateSettings {
       .camoufox_config
       .map(portable_camoufox)
       .filter(|_| camoufox);
+    let fury_config = self
+      .fury_config
+      .map(portable_fury)
+      .filter(|_| browser.as_deref() == Some("fury"));
 
     Ok(Self {
       name_prefix,
@@ -319,11 +338,12 @@ impl TemplateSettings {
       wayfern_config,
       browser,
       camoufox_config,
+      fury_config,
     })
   }
 
   /// The settings profile creation takes no value for, set right after it.
-  fn after_creation(&self) -> ProfilePatch {
+  pub(crate) fn after_creation(&self) -> ProfilePatch {
     ProfilePatch {
       status_id: self.status_id.clone().map(Some),
       tags_add: self.tags.clone(),
@@ -366,6 +386,7 @@ impl TemplateSettings {
       wayfern_config: profile.wayfern_config.clone().map(portable),
       browser: Some(profile.browser.clone()),
       camoufox_config: profile.camoufox_config.clone().map(portable_camoufox),
+      fury_config: profile.fury_config.clone().map(portable_fury),
     }
   }
 }
@@ -408,7 +429,7 @@ pub async fn create(name: &str, settings: TemplateSettings) -> Result<ProfileTem
     Ok(template)
   })?;
   config_entities::changed_locally::<ProfileTemplate>(&template.id);
-  crate::team_activity::record("template.create", &template.id, Some(&template.name), None);
+  config_entities::report_edit::<ProfileTemplate>("template.create", &template.id, &template.name);
   log::info!("Template created template={}", template.id);
   Ok(template)
 }
@@ -437,7 +458,7 @@ pub async fn update(
     Ok(template.clone())
   })?;
   config_entities::changed_locally::<ProfileTemplate>(&template.id);
-  crate::team_activity::record("template.update", &template.id, Some(&template.name), None);
+  config_entities::report_edit::<ProfileTemplate>("template.update", &template.id, &template.name);
   Ok(template)
 }
 
@@ -451,7 +472,7 @@ pub fn delete(template_id: &str) -> Result<(), String> {
     return Err(code("TEMPLATE_NOT_FOUND"));
   };
   config_entities::deleted_locally::<ProfileTemplate>(template_id, removed.updated_at);
-  crate::team_activity::record("template.delete", template_id, None, None);
+  config_entities::report_edit::<ProfileTemplate>("template.delete", template_id, &removed.name);
   log::info!("Template deleted template={template_id}");
   Ok(())
 }
@@ -516,12 +537,39 @@ struct BulkCreateProgress {
 static BULK_RUNNING: AtomicBool = AtomicBool::new(false);
 static BULK_CANCEL: AtomicBool = AtomicBool::new(false);
 
-struct BulkRun;
+/// The one run that makes many profiles, from a template or from a table.
+pub(crate) struct BulkRun(());
+
+impl BulkRun {
+  pub(crate) fn start() -> Result<Self, String> {
+    if BULK_RUNNING.swap(true, Ordering::SeqCst) {
+      return Err(code("BULK_CREATE_BUSY"));
+    }
+    BULK_CANCEL.store(false, Ordering::SeqCst);
+    Ok(Self(()))
+  }
+
+  pub(crate) fn is_cancelled(&self) -> bool {
+    BULK_CANCEL.load(Ordering::SeqCst)
+  }
+}
 
 impl Drop for BulkRun {
   fn drop(&mut self) {
     BULK_RUNNING.store(false, Ordering::SeqCst);
   }
+}
+
+/// The highest N among the names "base N" already in use, 0 with none.
+pub(crate) fn highest_number<'a>(base: &str, existing: impl Iterator<Item = &'a str>) -> u64 {
+  let prefix = format!("{} ", base.to_lowercase());
+  existing
+    .filter_map(|name| {
+      let lower = name.to_lowercase();
+      lower.strip_prefix(prefix.as_str())?.parse::<u64>().ok()
+    })
+    .max()
+    .unwrap_or(0)
 }
 
 /// Names for `count` new profiles: the name as it is for one, else the name
@@ -531,15 +579,7 @@ fn names_for(base: &str, count: u32, existing: &[String]) -> Vec<String> {
   if count == 1 {
     return vec![base.to_string()];
   }
-  let prefix = format!("{} ", base.to_lowercase());
-  let highest = existing
-    .iter()
-    .filter_map(|name| {
-      let lower = name.to_lowercase();
-      lower.strip_prefix(prefix.as_str())?.parse::<u64>().ok()
-    })
-    .max()
-    .unwrap_or(0);
+  let highest = highest_number(base, existing.iter().map(String::as_str));
   (1..=u64::from(count))
     .map(|n| format!("{base} {}", highest + n))
     .collect()
@@ -570,6 +610,38 @@ fn check_extension_group_compatibility(
     .map_err(|e| crate::coded_failure("EXTENSION_GROUP_CHANGE_FAILED", e))
 }
 
+/// The engine these settings make profiles with and its newest installed
+/// build, once the rest of the settings are known to suit it.
+pub(crate) async fn ready_engine(settings: &TemplateSettings) -> Result<(String, String), String> {
+  let browser = settings.engine().to_string();
+  check_extension_group_compatibility(&browser, settings.extension_group_id.as_deref())?;
+  let version = latest_version(&browser).ok_or_else(|| {
+    let name = crate::browser::BrowserType::from_str(&browser)
+      .map(|engine| engine.display_name().to_string())
+      .unwrap_or_else(|_| browser.clone());
+    serde_json::json!({ "code": "BROWSER_NOT_DOWNLOADED", "params": { "browser": name } })
+      .to_string()
+  })?;
+  let os = if browser == "camoufox" {
+    settings
+      .camoufox_config
+      .as_ref()
+      .and_then(|c| c.os.as_deref())
+  } else {
+    settings
+      .wayfern_config
+      .as_ref()
+      .and_then(|c| c.os.as_deref())
+  };
+  if !crate::cloud_auth::CLOUD_AUTH
+    .is_fingerprint_os_allowed(os)
+    .await
+  {
+    return Err(code("FINGERPRINT_REQUIRES_PRO"));
+  }
+  Ok((browser, version))
+}
+
 /// Make `count` profiles with these settings. Everything is checked first,
 /// each proxy once; then the profiles are made one by one until the count is
 /// reached, an error stops the run, or the person cancels it. What was made
@@ -593,41 +665,12 @@ pub async fn create_profiles(
   if base.is_empty() {
     return Err(code("NAME_CANNOT_BE_EMPTY"));
   }
-  if BULK_RUNNING.swap(true, Ordering::SeqCst) {
-    return Err(code("BULK_CREATE_BUSY"));
-  }
-  let _run = BulkRun;
-  BULK_CANCEL.store(false, Ordering::SeqCst);
+  let run = BulkRun::start()?;
 
   let settings = settings.checked().await?;
   let after = settings.after_creation().validated()?;
-  let browser = settings.engine().to_string();
-  check_extension_group_compatibility(&browser, settings.extension_group_id.as_deref())?;
+  let (browser, version) = ready_engine(&settings).await?;
   let camoufox = browser == "camoufox";
-  let version = latest_version(&browser).ok_or_else(|| {
-    let name = crate::browser::BrowserType::from_str(&browser)
-      .map(|engine| engine.display_name().to_string())
-      .unwrap_or_else(|_| browser.clone());
-    serde_json::json!({ "code": "BROWSER_NOT_DOWNLOADED", "params": { "browser": name } })
-      .to_string()
-  })?;
-  let os = if camoufox {
-    settings
-      .camoufox_config
-      .as_ref()
-      .and_then(|c| c.os.as_deref())
-  } else {
-    settings
-      .wayfern_config
-      .as_ref()
-      .and_then(|c| c.os.as_deref())
-  };
-  if !crate::cloud_auth::CLOUD_AUTH
-    .is_fingerprint_os_allowed(os)
-    .await
-  {
-    return Err(code("FINGERPRINT_REQUIRES_PRO"));
-  }
   let routes: Vec<Option<String>> = if settings.proxy_ids.is_empty() {
     vec![settings.proxy_id.clone()]
   } else {
@@ -651,7 +694,7 @@ pub async fn create_profiles(
   let mut error = None;
   let mut cancelled = false;
   for (index, name) in names.iter().enumerate() {
-    if BULK_CANCEL.load(Ordering::SeqCst) {
+    if run.is_cancelled() {
       cancelled = true;
       break;
     }
@@ -673,6 +716,12 @@ pub async fn create_profiles(
         settings.launch_hook.clone(),
       )
       .await
+      .and_then(|profile| match &settings.fury_config {
+        Some(choices) => manager
+          .save_fury_choices(profile, choices)
+          .map_err(Into::into),
+        None => Ok(profile),
+      })
       .and_then(|profile| manager.finish_new_profile(profile, &after));
     match made {
       Ok(profile) => created.push(profile),
@@ -891,6 +940,43 @@ mod tests {
     assert_eq!(settings.tags, ["shop"]);
     assert_eq!(settings.note, None, "a note belongs to its one profile");
     assert!(settings.wayfern_config.unwrap().fingerprint.is_none());
+  }
+
+  #[tokio::test]
+  async fn a_template_carries_the_traffic_switches_of_its_engine() {
+    let fury = TemplateSettings::from_profile(&BrowserProfile {
+      browser: "fury".to_string(),
+      fury_config: Some(FuryConfig {
+        language: Some("ru-RU".to_string()),
+        save_traffic: Some(true),
+        block_images: Some(true),
+        ..FuryConfig::new_profile()
+      }),
+      ..Default::default()
+    })
+    .checked()
+    .await
+    .unwrap();
+    let kept = fury.fury_config.unwrap();
+    assert_eq!(kept.save_traffic, Some(true));
+    assert_eq!(kept.block_images, Some(true));
+    assert_eq!(kept.language.as_deref(), Some("ru-RU"));
+    assert!(kept.seed.is_none() && kept.persona.is_none(), "no device");
+
+    let camoufox = TemplateSettings {
+      browser: Some("camoufox".to_string()),
+      camoufox_config: Some(CamoufoxConfig {
+        save_traffic: Some(true),
+        ..Default::default()
+      }),
+      fury_config: Some(kept),
+      ..Default::default()
+    }
+    .checked()
+    .await
+    .unwrap();
+    assert_eq!(camoufox.camoufox_config.unwrap().save_traffic, Some(true));
+    assert!(camoufox.fury_config.is_none(), "another engine's settings");
   }
 
   #[tokio::test]

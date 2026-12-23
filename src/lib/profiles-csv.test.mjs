@@ -43,6 +43,11 @@ test("a field is quoted when it holds a comma, quote or line break", () => {
   assert.equal(csvField("two\nlines"), '"two\nlines"');
 });
 
+test("a formula inside a cell is defused for sheets that split at semicolons", () => {
+  assert.equal(csvField("a;=1+1"), `"a;'=1+1"`);
+  assert.equal(csvField("a; b;c"), '"a; b;c"');
+});
+
 test("a cell a spreadsheet would run as a formula is defused", () => {
   assert.equal(csvField("=SUM(A1)"), "'=SUM(A1)");
   assert.equal(csvField("+7 999"), "'+7 999");

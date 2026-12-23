@@ -29,6 +29,11 @@ pub struct PresignUploadRequest {
   /// Object metadata to sign into the presigned PUT (stored as `x-amz-meta-*`).
   #[serde(skip_serializing_if = "Option::is_none")]
   pub metadata: Option<HashMap<String, String>>,
+  /// When the profile was last brought back to an earlier version, as the
+  /// server said when this sync began: it refuses the request when that is no
+  /// longer so.
+  #[serde(rename = "lastRestore", skip_serializing_if = "Option::is_none")]
+  pub last_restore: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +74,10 @@ pub struct PresignDownloadResponse {
   pub url: String,
   #[serde(rename = "expiresAt")]
   pub expires_at: String,
+  /// For a profile's manifest: when an earlier version was last brought back,
+  /// 0 for never. Earlier servers leave it out.
+  #[serde(rename = "lastRestore", default)]
+  pub last_restore: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,6 +87,11 @@ pub struct DeleteRequest {
   pub tombstone_key: Option<String>,
   #[serde(rename = "deletedAt")]
   pub deleted_at: Option<String>,
+  /// When the profile was last brought back to an earlier version, as the
+  /// server said when this sync began: it refuses the request when that is no
+  /// longer so.
+  #[serde(rename = "lastRestore", skip_serializing_if = "Option::is_none")]
+  pub last_restore: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +146,11 @@ pub struct PresignUploadBatchRequest {
   pub items: Vec<PresignUploadBatchItem>,
   #[serde(rename = "expiresIn")]
   pub expires_in: Option<u64>,
+  /// When the profile was last brought back to an earlier version, as the
+  /// server said when this sync began: it refuses the request when that is no
+  /// longer so.
+  #[serde(rename = "lastRestore", skip_serializing_if = "Option::is_none")]
+  pub last_restore: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +216,11 @@ pub enum SyncError {
   ConflictError(String),
   InvalidData(String),
   Cancelled,
+  /// The profile was brought back to an earlier version while this sync ran.
+  RestoredMeanwhile,
+  /// What the locked profile left in memory cannot be sealed yet, and goes
+  /// nowhere until it is.
+  WaitsForPassword,
 }
 
 impl std::fmt::Display for SyncError {
@@ -210,6 +234,11 @@ impl std::fmt::Display for SyncError {
       SyncError::ConflictError(msg) => write!(f, "Conflict error: {msg}"),
       SyncError::InvalidData(msg) => write!(f, "Invalid data: {msg}"),
       SyncError::Cancelled => write!(f, "Sync cancelled by user"),
+      SyncError::RestoredMeanwhile => write!(
+        f,
+        "Brought back to an earlier version meanwhile {{\"code\":\"PROFILE_RESTORED\"}}"
+      ),
+      SyncError::WaitsForPassword => write!(f, "The profile is locked, its sync waits"),
     }
   }
 }
@@ -224,11 +253,14 @@ impl SyncError {
     let code = match self {
       SyncError::NotConfigured => "SYNC_NOT_CONFIGURED".to_string(),
       SyncError::Cancelled => "SYNC_CANCELLED".to_string(),
+      SyncError::RestoredMeanwhile => "PROFILE_RESTORED".to_string(),
+      SyncError::WaitsForPassword => "PROFILE_LOCKED".to_string(),
       SyncError::NetworkError(msg) => {
         if let Some(status) = http_status_in(msg) {
           params.insert("status".into(), status.to_string().into());
           if status >= 500 {
-            "SYNC_SERVER_ERROR".to_string()
+            // What the server cannot do for this profile, where it says so.
+            server_code_in(msg).unwrap_or_else(|| "SYNC_SERVER_ERROR".to_string())
           } else {
             "SYNC_STORAGE_REJECTED".to_string()
           }
@@ -453,6 +485,15 @@ mod tests {
       "(400 Bad Request) {\"message\":{\"code\":\"SNAPSHOT_INVALID\"}}".to_string(),
     );
     assert_eq!(code(nested), "SNAPSHOT_INVALID");
+    let closed = SyncError::NetworkError(
+      "Server answered with status: 503 {\"code\":\"RESTORE_UNFINISHED\"}".to_string(),
+    );
+    assert!(!closed.is_offline());
+    assert_eq!(code(closed), "RESTORE_UNFINISHED");
+    let failed = SyncError::NetworkError(
+      "Server answered with status: 500 {\"statusCode\":500,\"message\":\"x\"}".to_string(),
+    );
+    assert_eq!(code(failed), "SYNC_SERVER_ERROR");
   }
 
   #[test]

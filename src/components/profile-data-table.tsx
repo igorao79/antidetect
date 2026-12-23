@@ -31,6 +31,7 @@ import {
   LuCircleAlert,
   LuCookie,
   LuFileDown,
+  LuFileUp,
   LuInfo,
   LuLock,
   LuLockOpen,
@@ -71,6 +72,7 @@ import {
 } from "@/components/cookie-bot-shared";
 import { DeleteConfirmationDialog } from "@/components/delete-confirmation-dialog";
 import { GroupBookmarksDialog } from "@/components/group-bookmarks-dialog";
+import { ExitChangeMark, LastExitCell } from "@/components/last-exit";
 import {
   ProfileGroupDragHandle,
   useProfileGroupDrag,
@@ -205,6 +207,8 @@ import {
 } from "@/lib/dns-blocklist-levels";
 import { canUseCookieBot } from "@/lib/entitlements";
 import { formatRelativeTime } from "@/lib/flag-utils";
+import type { LastExits } from "@/lib/last-exit";
+import { useLastExits } from "@/lib/last-exit-store";
 import { lazyNamed } from "@/lib/lazy-named";
 import {
   MOTION_EASE_IN,
@@ -229,15 +233,16 @@ import { moveRows, orderRows, stepRows } from "@/lib/table-views";
 import { contentColumnWidth, textWidth } from "@/lib/text-width";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 import { cn } from "@/lib/utils";
-import type {
-  BrowserProfile,
-  ExtensionGroup,
-  LocationItem,
-  ProfileBotState,
-  ProfileStatus,
-  StoredProxy,
-  SyncSessionInfo,
-  VpnConfig,
+import {
+  type BrowserProfile,
+  type ExtensionGroup,
+  isSyncEnabled,
+  type LocationItem,
+  type ProfileBotState,
+  type ProfileStatus,
+  type StoredProxy,
+  type SyncSessionInfo,
+  type VpnConfig,
 } from "@/types";
 import {
   ACTION_BAR_BUTTON_CLASS,
@@ -283,6 +288,8 @@ interface TableMeta {
   launchErrors: Record<string, string>;
   /** Measured route health of running profiles. */
   proxyHealth: Map<string, ProxyHealth>;
+  /** Where each profile came out last time on this device. */
+  lastExits: LastExits;
   /** Profiles pinned above the rest on this device. */
   pinned: ReadonlySet<string>;
   openDetails: (
@@ -578,6 +585,7 @@ const CONTENT_CHROME = 32;
 const FIT_COLUMNS: FitColumn[] = [
   { id: "profileId", floor: 100, pct: 0 },
   { id: "launched", floor: 92, pct: 0.08 },
+  { id: "lastExit", floor: 84, pct: 0 },
   { id: "note", floor: 80, pct: 0.1 },
   { id: "tags", floor: 100, pct: 0.12 },
   { id: "ext", floor: 95, pct: 0.11 },
@@ -587,6 +595,9 @@ const FIT_COLUMNS: FitColumn[] = [
   { id: "agent", floor: 140, pct: 0.24 },
   { id: "proxy", floor: 110, pct: 0.13, pinned: true },
 ];
+
+/** Columns that stay hidden until the person asks for them. */
+const OPT_IN_COLUMNS: ReadonlySet<string> = new Set(["lastExit"]);
 
 /** Rows animate on sort, filter and group changes only while in view. */
 const MAX_ANIMATED_ROWS = 30;
@@ -2323,6 +2334,7 @@ interface ProfilesDataTableProps {
   onBulkProxyAssignment?: () => void;
   onBulkProxyDistribution?: () => void;
   onBulkCopyCookies?: () => void;
+  onBulkCookieFiles?: () => void;
   onBulkCookieRobot?: () => void;
   onBulkRun?: () => void;
   onBulkStop?: () => void;
@@ -2358,6 +2370,7 @@ interface ProfilesDataTableProps {
   showOnboardingEmptyState?: boolean;
   onCreateProfile?: () => void;
   onImportProfiles?: () => void;
+  onProfilesFromTable?: () => void;
   /** Profile id -> raw error of its last failed launch. */
   launchErrors?: Record<string, string>;
   /** Opens profile creation with the selected group preset. */
@@ -2417,6 +2430,7 @@ export function ProfilesDataTable({
   onBulkProxyAssignment,
   onBulkProxyDistribution,
   onBulkCopyCookies,
+  onBulkCookieFiles,
   onBulkCookieRobot,
   onBulkRun,
   onBulkStop,
@@ -2438,6 +2452,7 @@ export function ProfilesDataTable({
   showOnboardingEmptyState = false,
   onCreateProfile,
   onImportProfiles,
+  onProfilesFromTable,
   launchErrors = EMPTY_LAUNCH_ERRORS,
   onCreateProfileInGroup,
   onMoveProfilesHere,
@@ -2456,6 +2471,7 @@ export function ProfilesDataTable({
   const { t } = useTranslation();
   const motionAllowed = useMotionAllowed();
   const proxyHealth = useProxyHealth();
+  const lastExits = useLastExits();
   const profileDrag = useProfileGroupDrag();
   const [internalInfoOpenMethod, setInternalInfoOpenMethod] = React.useState<
     "pointer" | "keyboard"
@@ -2574,6 +2590,14 @@ export function ProfilesDataTable({
       setProfileForInfoDialog(null);
     }
   }, [allProfiles, profileForInfoDialog, setProfileForInfoDialog]);
+  // The profile whose earlier versions were asked for. A new object asks
+  // again while its details are already open.
+  const [versionsRequest, setVersionsRequest] = React.useState<{
+    profileId: string;
+  } | null>(null);
+  React.useEffect(() => {
+    if (!profileForInfoDialog) setVersionsRequest(null);
+  }, [profileForInfoDialog]);
   const [statusesDialogOpen, setStatusesDialogOpen] = React.useState(false);
   const [bulkEditOpen, setBulkEditOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
@@ -3175,7 +3199,11 @@ export function ProfilesDataTable({
   const shownInfoProfileRef = React.useRef(profileForInfoDialog);
   shownInfoProfileRef.current = profileForInfoDialog;
   const openDetails = React.useCallback(
-    (profile: BrowserProfile, method: "pointer" | "keyboard") => {
+    (
+      profile: BrowserProfile,
+      method: "pointer" | "keyboard",
+      toVersions = false,
+    ) => {
       void (async () => {
         const shown = shownInfoProfileRef.current;
         // Switching rows unmounts the panel's draft: ask first.
@@ -3184,6 +3212,7 @@ export function ProfilesDataTable({
         }
         setInternalInfoOpenMethod(method);
         onInfoOpenMethodChange?.(method);
+        setVersionsRequest(toVersions ? { profileId: profile.id } : null);
         setProfileForInfoDialog(profile);
       })();
     },
@@ -3402,6 +3431,7 @@ export function ProfilesDataTable({
       motionAllowed,
       launchErrors,
       proxyHealth,
+      lastExits,
       pinned,
       openDetails,
       startRename,
@@ -3542,6 +3572,7 @@ export function ProfilesDataTable({
       motionAllowed,
       launchErrors,
       proxyHealth,
+      lastExits,
       pinned,
       openDetails,
       startRename,
@@ -3961,6 +3992,10 @@ export function ProfilesDataTable({
                   </TooltipContent>
                 </Tooltip>
               )}
+              <ExitChangeMark
+                profileId={profile.id}
+                exits={meta.lastExits[profile.id]}
+              />
               {launchErrorText && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -4034,6 +4069,29 @@ export function ProfilesDataTable({
           return meta.t("profileInfo.fields.lastLaunched");
         },
         cell: ({ row }) => <LaunchedCell profile={row.original} />,
+      },
+      {
+        id: "lastExit",
+        size: 84,
+        header: ({ table }) => {
+          const meta = table.options.meta as TableMeta;
+          return meta.t("lastExit.header");
+        },
+        cell: ({ row, table }) => {
+          const meta = table.options.meta as TableMeta;
+          const exits = meta.lastExits[row.original.id];
+          return exits ? (
+            <LastExitCell
+              profile={row.original}
+              exits={exits}
+              running={
+                meta.isClient && meta.runningProfiles.has(row.original.id)
+              }
+            />
+          ) : (
+            <EmptyCellValue label={meta.t("lastExit.unknownPlace")} />
+          );
+        },
       },
       {
         id: "profileId",
@@ -4477,6 +4535,7 @@ export function ProfilesDataTable({
       if (column.id === "bot" && !cookieBotUnlocked) continue;
       if (column.id === "agent" && !agentEnabled) continue;
       if (choices[column.id] === false) continue;
+      if (OPT_IN_COLUMNS.has(column.id) && !choices[column.id]) continue;
       // The bot column has two shapes: a labelled state at full width, a
       // bare 28px mark when the table is narrow.
       const shaped =
@@ -4511,6 +4570,7 @@ export function ProfilesDataTable({
   const columnVisibility = React.useMemo<VisibilityState>(
     () => ({
       created_at: false,
+      lastExit: false,
       ...(columnFit
         ? columnFit.visible
         : { bot: false, agent: false, profileId: false }),
@@ -4524,6 +4584,7 @@ export function ProfilesDataTable({
       { id: "created_at", label: t("search.fields.created"), hideable: false },
       { id: "profileId", label: t("profiles.table.profileId") },
       { id: "launched", label: t("profileInfo.fields.lastLaunched") },
+      { id: "lastExit", label: t("lastExit.column") },
       { id: "state", label: t("profileStatuses.column") },
       { id: "tags", label: t("profileTable.tagsHeader") },
       { id: "note", label: t("profileTable.noteHeader") },
@@ -4565,6 +4626,7 @@ export function ProfilesDataTable({
             );
           if (id === "dns") return row.dns_blocklist ?? "";
           if (id === "launched") return row.last_launch ?? 0;
+          if (id === "lastExit") return lastExits[row.id]?.last.country ?? "";
           if (id === "state")
             return (
               profileStatuses.find((status) => status.id === row.status_id)
@@ -4586,6 +4648,7 @@ export function ProfilesDataTable({
             "ext",
             "dns",
             "profileId",
+            "lastExit",
           ].includes(id)
             ? {
                 accessorFn: accessor,
@@ -4601,7 +4664,14 @@ export function ProfilesDataTable({
               : {}),
         };
       }),
-    [columns, storedProxies, vpnConfigs, extensionGroups, profileStatuses],
+    [
+      columns,
+      storedProxies,
+      vpnConfigs,
+      extensionGroups,
+      profileStatuses,
+      lastExits,
+    ],
   );
 
   const table = useReactTable({
@@ -4947,6 +5017,17 @@ export function ProfilesDataTable({
           menuProfile,
           menuOpenedByKeyboard.current ? "keyboard" : "pointer",
         ),
+      onEarlierVersions:
+        (DONUT_CLOUD || workspace) &&
+        isSyncEnabled(menuProfile) &&
+        !menuProfile.ephemeral
+          ? () =>
+              openDetails(
+                menuProfile,
+                menuOpenedByKeyboard.current ? "keyboard" : "pointer",
+                true,
+              )
+          : undefined,
       onRename: () => {
         menuKeepsFocus.current = true;
         startRename(menuProfile);
@@ -5107,6 +5188,7 @@ export function ProfilesDataTable({
             kind="onboarding"
             onCreateProfile={onCreateProfile}
             onImportProfiles={onImportProfiles}
+            onProfilesFromTable={onProfilesFromTable}
           />
         </div>
       )}
@@ -5265,6 +5347,7 @@ export function ProfilesDataTable({
                             kind={emptyKind}
                             onCreateProfile={onCreateProfile}
                             onImportProfiles={onImportProfiles}
+                            onProfilesFromTable={onProfilesFromTable}
                             onClearFilters={onClearFilters}
                             onCreateProfileInGroup={onCreateProfileInGroup}
                             onMoveProfilesHere={onMoveProfilesHere}
@@ -5434,6 +5517,11 @@ export function ProfilesDataTable({
                   <ProfileInfoDialog
                     presentation={inspectorLayout ? "inspector" : "modal"}
                     openMethod={infoOpenMethod ?? internalInfoOpenMethod}
+                    versionsRequest={
+                      versionsRequest?.profileId === infoProfile.id
+                        ? versionsRequest
+                        : null
+                    }
                     handoffState={handoffFor(infoProfile.id)}
                     isOpen={profileForInfoDialog !== null}
                     onClose={() => {
@@ -5625,6 +5713,15 @@ export function ProfilesDataTable({
               <DropdownMenuItem onSelect={onBulkCopyCookies}>
                 <LuCookie />
                 {t("profiles.actionBar.copyCookies")}
+              </DropdownMenuItem>
+            )}
+            {onBulkCookieFiles && (
+              <DropdownMenuItem
+                onSelect={onBulkCookieFiles}
+                data-slot="bulk-cookie-files"
+              >
+                <LuFileUp />
+                {t("cookieFiles.action")}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem

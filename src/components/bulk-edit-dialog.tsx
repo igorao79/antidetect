@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { translateBackendError } from "@/lib/backend-errors";
+import { getBrowserDisplayName } from "@/lib/browser-utils";
 import {
   type EngineField,
   engineFields,
@@ -136,6 +137,7 @@ export function BulkEditDialog({
   const [startPages, setStartPages] = React.useState("");
   const [clearOnClose, setClearOnClose] = React.useState(false);
   const [webrtc, setWebrtc] = React.useState("auto");
+  const [saveTraffic, setSaveTraffic] = React.useState(true);
   const [blockImages, setBlockImages] = React.useState(false);
   const [blockWebgl, setBlockWebgl] = React.useState(false);
   const [randomize, setRandomize] = React.useState(false);
@@ -155,6 +157,7 @@ export function BulkEditDialog({
     setStartPages("");
     setClearOnClose(false);
     setWebrtc("auto");
+    setSaveTraffic(true);
     setBlockImages(false);
     setBlockWebgl(false);
     setRandomize(false);
@@ -186,6 +189,7 @@ export function BulkEditDialog({
     if (has("startPages")) patch.start_urls = linesFromText(startPages);
     if (has("clearOnClose")) patch.clear_on_close = clearOnClose;
     if (has("webrtc")) patch.webrtc_mode = webrtc;
+    if (has("saveTraffic")) patch.save_traffic = saveTraffic;
     if (has("blockImages")) patch.block_images = blockImages;
     if (has("blockWebgl")) patch.block_webgl = blockWebgl;
     if (has("randomize")) patch.randomize_fingerprint_on_launch = randomize;
@@ -211,6 +215,10 @@ export function BulkEditDialog({
   };
 
   const blocked = has("dnsServer") && !dnsServerValid;
+  const savers = [
+    { engine: "camoufox", hint: "trafficSaver.saveHint" },
+    { engine: "fury", hint: "trafficSaver.saveHintFury" },
+  ].filter(({ engine }) => browsers.includes(engine));
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -380,14 +388,34 @@ export function BulkEditDialog({
               </Select>
             </Row>
           )}
+          {offered.has("saveTraffic") && (
+            <Row
+              field="saveTraffic"
+              label={t("trafficSaver.save")}
+              enabled={has("saveTraffic")}
+              onToggle={toggle}
+            >
+              <OnOff value={saveTraffic} onChange={setSaveTraffic} />
+              {savers.map(({ engine, hint }) => (
+                <p key={engine} className="text-xs text-muted-foreground">
+                  {savers.length > 1
+                    ? `${getBrowserDisplayName(engine)}: ${t(hint)}`
+                    : t(hint)}
+                </p>
+              ))}
+            </Row>
+          )}
           {offered.has("blockImages") && (
             <Row
               field="blockImages"
-              label={t("fingerprint.blockImages")}
+              label={t("trafficSaver.noImages")}
               enabled={has("blockImages")}
               onToggle={toggle}
             >
               <OnOff value={blockImages} onChange={setBlockImages} />
+              <p className="text-xs text-muted-foreground">
+                {t("trafficSaver.noImagesHint")}
+              </p>
             </Row>
           )}
           {offered.has("blockWebgl") && (

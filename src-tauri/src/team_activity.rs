@@ -63,7 +63,13 @@ fn clip(value: &str, max: usize) -> String {
 }
 
 /// One event, as the cloud takes it. `action` is `<target type>.<verb>`.
-fn event(action: &str, id: &str, name: Option<&str>, detail: Option<Value>, names: bool) -> Value {
+pub(crate) fn event(
+  action: &str,
+  id: &str,
+  name: Option<&str>,
+  detail: Option<Value>,
+  names: bool,
+) -> Value {
   let target_type = action.split('.').next().unwrap_or_default();
   let mut event = json!({
     "action": action,
@@ -81,6 +87,7 @@ fn event(action: &str, id: &str, name: Option<&str>, detail: Option<Value>, name
 
 /// Note that the person changed `id`. Free when this seat does not report.
 pub fn record(action: &str, id: &str, name: Option<&str>, detail: Option<Value>) {
+  crate::workspace_activity::record(action, id, name, detail.clone());
   if !ENABLED.load(Ordering::Relaxed) {
     return;
   }

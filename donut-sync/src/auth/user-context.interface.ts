@@ -11,6 +11,6 @@ export interface UserContext {
   role?: "owner" | "member";
   name?: string;
   // Set when the request carries an API key: team management only, never the
-  // synced data or the locks.
+  // synced data or the locks. A read-only key has the role of a member.
   apiKey?: string;
 }

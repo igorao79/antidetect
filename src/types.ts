@@ -435,6 +435,8 @@ export interface TemplateSettings {
   browser?: "camoufox" | "fury" | "wayfern" | null;
   /** Camoufox fingerprint settings (fork), without a fingerprint. */
   camoufox_config?: CamoufoxConfig | null;
+  /** Fury settings (fork), without a seed or a machine. */
+  fury_config?: FuryConfig | null;
 }
 
 export interface ProfileTemplate {
@@ -617,6 +619,8 @@ export interface CamoufoxConfig {
   /** Language sites see: a tag such as `ru-RU`, `proxy` to follow the exit's
    * country, or unset for this computer's. */
   language?: string | null;
+  /** Download less: videos wait for a click on the page. */
+  save_traffic?: boolean;
 }
 
 // Extended interface for the advanced fingerprint configuration
@@ -810,6 +814,9 @@ export interface FuryConfig {
   persona?: string;
   /** A tag, `proxy` to follow the exit's country, or unset for this computer's. */
   language?: string | null;
+  /** The browser downloads less for itself. */
+  save_traffic?: boolean;
+  block_images?: boolean;
 }
 
 export interface WayfernConfig {
@@ -1129,6 +1136,60 @@ export interface CookiePasteImportResult {
   issues: CookieIssue[];
 }
 
+// Cookie files for many profiles at once (`cookie_files.rs`).
+export interface CookieFile {
+  name: string;
+  content: string;
+  /** Names of the rows of this file already imported, left out of a match. */
+  imported: string[];
+}
+
+export interface CookieFileIssue extends CookieIssue {
+  /** How many cookies of the file had it. */
+  count: number;
+}
+
+export type CookieFileUnresolved =
+  | "noMatch"
+  | "severalProfiles"
+  | "severalFiles"
+  | "notSelected";
+
+export interface CookieFileMatch {
+  /** Index of the file in the request; a file of several profiles has a row for each. */
+  file: number;
+  name: string;
+  /** What to import when that is not the file as it is. */
+  content: string | null;
+  profileId: string | null;
+  matchedBy: "id" | "name" | "content" | null;
+  /** The names only start the same way. */
+  approximate: boolean;
+  unresolved: CookieFileUnresolved | null;
+  candidates: string[];
+  cookies: number;
+  expired: number;
+  sites: string[];
+  /** Those of `sites` that only expired cookies are for. */
+  expiredSites: string[];
+  issues: CookieFileIssue[];
+  /** A `{"code":…}` string for `translateBackendError`. */
+  blockedBy: string | null;
+}
+
+export interface CookieFileItem {
+  name: string;
+  content: string;
+  profileId: string;
+}
+
+export interface CookieFileOutcome {
+  name: string;
+  profileId: string;
+  result: CookiePasteImportResult | null;
+  error: string | null;
+}
+
 // Proxy import/export types
 export interface ProxyExportData {
   version: string;
@@ -1307,6 +1368,8 @@ export interface TrashedProfileSummary {
   password_protected: boolean;
   /** Whether the profile synced when it was deleted. */
   sync_enabled: boolean;
+  /** With another server than the one in use: a restore waits for that one. */
+  syncs_elsewhere: boolean;
 }
 
 export type CookieRobotState =
@@ -1362,6 +1425,8 @@ export interface TrashedEntitySummary {
   size_bytes: number;
   /** Whether it synced when it was deleted. */
   sync_enabled: boolean;
+  /** With another server than the one in use: a restore waits for that one. */
+  syncs_elsewhere: boolean;
   /** A proxy's protocol, a VPN's type, an extension's version. */
   detail: string | null;
 }

@@ -168,7 +168,7 @@ fn clean_name(raw: &str) -> Option<String> {
   (!name.is_empty()).then_some(name)
 }
 
-fn http() -> reqwest::Client {
+pub(crate) fn http() -> reqwest::Client {
   reqwest::Client::builder()
     .timeout(REQUEST_TIMEOUT)
     .build()
@@ -208,8 +208,25 @@ pub(crate) async fn member_token(app_handle: &tauri::AppHandle) -> Option<String
     .flatten()
 }
 
-/// Send one call to the joined server with this member's token.
+/// This member's token on `server`, while the app syncs with that server.
+pub(crate) async fn token_for(server: &str) -> Option<String> {
+  joined().await.filter(|info| info.server == server)?;
+  member_token(APP_HANDLE.get()?).await
+}
+
+/// Send one call to the joined server with this member's token. Any answer but
+/// a success is an error.
 pub(crate) async fn call(
+  app_handle: &tauri::AppHandle,
+  method: reqwest::Method,
+  path: &str,
+  body: Option<serde_json::Value>,
+) -> Result<reqwest::Response, String> {
+  accepted(ask(app_handle, method, path, body).await?, path)
+}
+
+/// As `call`, with the answer as it came: `accepted` judges it.
+pub(crate) async fn ask(
   app_handle: &tauri::AppHandle,
   method: reqwest::Method,
   path: &str,
@@ -225,10 +242,16 @@ pub(crate) async fn call(
   if let Some(body) = body {
     request = request.json(&body);
   }
-  let response = request.send().await.map_err(|e| {
+  request.send().await.map_err(|e| {
     log::warn!("The Owl server did not answer {path}: {e}");
     error("WORKSPACE_UNREACHABLE")
-  })?;
+  })
+}
+
+pub(crate) fn accepted(
+  response: reqwest::Response,
+  path: &str,
+) -> Result<reqwest::Response, String> {
   match response.status().as_u16() {
     401 => Err(error("WORKSPACE_ACCESS_REVOKED")),
     403 => Err(error("WORKSPACE_OWNER_ONLY")),
@@ -249,11 +272,14 @@ pub(crate) async fn json<T: serde::de::DeserializeOwned>(
   })
 }
 
-/// Start syncing with the joined server and watch its locks.
+/// Watch the locks of the joined server and start syncing with it. The locks
+/// come first: starting over with them later would end the heartbeat of a
+/// profile opened meanwhile.
 async fn start(app_handle: tauri::AppHandle) {
-  crate::sync::start_pipeline(app_handle).await;
   crate::team_lock::PROFILE_LOCK.disconnect().await;
   crate::team_lock::PROFILE_LOCK.connect().await;
+  crate::sync::start_pipeline(app_handle.clone()).await;
+  crate::workspace_servers::resume_waiting(&app_handle).await;
 }
 
 static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
@@ -263,9 +289,10 @@ static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::
 /// it.
 pub fn init(app_handle: tauri::AppHandle) {
   let _ = APP_HANDLE.set(app_handle);
-  if current().is_none() {
+  let Some(info) = current() else {
     return;
-  }
+  };
+  crate::workspace_activity::serve(Some(info.server));
   tauri::async_runtime::spawn(async {
     if !CLOUD_AUTH.is_logged_in().await {
       crate::team_lock::PROFILE_LOCK.connect().await;
@@ -493,6 +520,7 @@ pub(crate) async fn activate(
     .save_sync_server_url(Some(info.server.clone()))
     .map_err(|e| e.to_string())?;
   write_state(&info)?;
+  crate::workspace_activity::serve(Some(info.server));
   crate::workspace_servers::remember_active(app_handle).await?;
   tauri::async_runtime::spawn(start(app_handle.clone()));
   let _ = crate::events::emit("workspace-changed", ());
@@ -502,6 +530,7 @@ pub(crate) async fn activate(
 /// Stop syncing with the active server and drop it as the sync server. What
 /// happens to its profiles is the caller's (`workspace_servers::deactivate`).
 pub(crate) async fn disconnect(app_handle: &tauri::AppHandle) -> Result<(), String> {
+  crate::workspace_activity::serve(None);
   crate::team_lock::PROFILE_LOCK
     .release_all_held_within(Duration::from_secs(2))
     .await;

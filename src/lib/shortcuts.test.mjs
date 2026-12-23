@@ -70,6 +70,7 @@ test("a letter shortcut matches the physical key on a Cyrillic layout", () => {
 test("profile actions use Mod+Shift on Latin and Cyrillic layouts", () => {
   for (const [id, key, letter] of [
     ["quickProfile", "P", "З"],
+    ["profilesFromTable", "I", "Ш"],
     ["editSelection", "E", "У"],
     ["exportSelection", "X", "Ч"],
     ["bookmarkSelection", "B", "И"],

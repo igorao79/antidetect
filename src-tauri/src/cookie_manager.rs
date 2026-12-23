@@ -4,7 +4,7 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
@@ -675,12 +675,11 @@ impl CookieManager {
   /// `schemeMap` is a bitfield (1 = HTTP, 2 = HTTPS, 3 = both). Setting it based
   /// on `is_secure` preserves Firefox's scheme-bound cookie enforcement.
   fn write_firefox_cookies(
-    db_path: &Path,
+    conn: &Connection,
     cookies: &[UnifiedCookie],
+    expiry_scale: i64,
   ) -> Result<(usize, usize), String> {
-    let conn = Connection::open(db_path).map_err(|e| format!("Failed to open database: {e}"))?;
-    let columns = Self::moz_cookie_columns(&conn)?;
-    let expiry_scale = Self::firefox_expiry_scale(&conn)?;
+    let columns = Self::moz_cookie_columns(conn)?;
 
     let mut copied = 0;
     let mut replaced = 0;
@@ -742,7 +741,7 @@ impl CookieManager {
           .map_err(|e| format!("Failed to update cookie: {e}"))?;
         replaced += 1;
       } else {
-        Self::insert_firefox_cookie(&conn, cookie, expiry, &present)?;
+        Self::insert_firefox_cookie(conn, cookie, expiry, &present)?;
         copied += 1;
       }
     }
@@ -835,17 +834,41 @@ impl CookieManager {
     cookies: &[UnifiedCookie],
     mode: CookieWriteMode,
   ) -> Result<CookieWriteCounts, String> {
+    let clear = Self::hosts_to_clear(cookies, mode, &BTreeSet::new());
+    Self::write_firefox_cookies_clearing(db_path, cookies, &clear)
+  }
+
+  /// Deletes what the `clear` hosts hold, then writes, in one transaction: a
+  /// write that fails halfway leaves the old cookies, and the logins in them,
+  /// where they were. The hosts' session cookies, which Firefox keeps in its
+  /// session file, go with the others.
+  fn write_firefox_cookies_clearing(
+    db_path: &Path,
+    cookies: &[UnifiedCookie],
+    clear: &[String],
+  ) -> Result<CookieWriteCounts, String> {
     Self::ensure_firefox_cookie_schema(db_path)?;
+    let mut conn =
+      Connection::open(db_path).map_err(|e| format!("Failed to open database: {e}"))?;
+    let tx = conn
+      .transaction()
+      .map_err(|e| format!("Failed to start cookie transaction: {e}"))?;
+    // Read before the delete: the stored rows tell the unit.
+    let expiry_scale = Self::firefox_expiry_scale(&tx)?;
     let mut deleted = 0;
-    if mode == CookieWriteMode::ReplaceMatchingSites {
-      let conn = Connection::open(db_path).map_err(|e| format!("Failed to open database: {e}"))?;
-      for host in Self::replace_host_keys(cookies) {
-        deleted += conn
-          .execute("DELETE FROM moz_cookies WHERE host = ?1", params![host])
-          .map_err(|e| format!("Failed to clear existing cookies: {e}"))?;
-      }
+    for host in clear {
+      deleted += tx
+        .execute("DELETE FROM moz_cookies WHERE host = ?1", params![host])
+        .map_err(|e| format!("Failed to clear existing cookies: {e}"))?;
     }
-    let (added, overwritten) = Self::write_firefox_cookies(db_path, cookies)?;
+    let (added, overwritten) = Self::write_firefox_cookies(&tx, cookies, expiry_scale)?;
+    // Last before the commit, so a write that failed has not touched it.
+    if let Some(profile_dir) = db_path.parent().filter(|_| !clear.is_empty()) {
+      deleted += crate::camoufox::session_cookies::remove_hosts(profile_dir, clear)
+        .map_err(|e| format!("Failed to clear session cookies: {e}"))?;
+    }
+    tx.commit()
+      .map_err(|e| format!("Failed to commit cookies: {e}"))?;
     Ok(CookieWriteCounts {
       added,
       overwritten,
@@ -987,6 +1010,15 @@ impl CookieManager {
     cookies: &[UnifiedCookie],
     mode: CookieWriteMode,
   ) -> Result<CookieWriteCounts, String> {
+    let clear = Self::hosts_to_clear(cookies, mode, &BTreeSet::new());
+    Self::write_chrome_cookies_clearing(db_path, cookies, &clear)
+  }
+
+  fn write_chrome_cookies_clearing(
+    db_path: &Path,
+    cookies: &[UnifiedCookie],
+    clear: &[String],
+  ) -> Result<CookieWriteCounts, String> {
     let mut conn =
       Connection::open(db_path).map_err(|e| format!("Failed to open database: {e}"))?;
     let tx = conn
@@ -995,12 +1027,10 @@ impl CookieManager {
 
     let mut counts = CookieWriteCounts::default();
 
-    if mode == CookieWriteMode::ReplaceMatchingSites {
-      for host in Self::replace_host_keys(cookies) {
-        counts.deleted += tx
-          .execute("DELETE FROM cookies WHERE host_key = ?1", params![host])
-          .map_err(|e| format!("Failed to clear existing cookies: {e}"))?;
-      }
+    for host in clear {
+      counts.deleted += tx
+        .execute("DELETE FROM cookies WHERE host_key = ?1", params![host])
+        .map_err(|e| format!("Failed to clear existing cookies: {e}"))?;
     }
 
     let now = Self::now_secs();
@@ -1118,7 +1148,25 @@ impl CookieManager {
     hosts.into_iter().collect()
   }
 
-  /// How many stored rows a replace-mode write of `cookies` would delete.
+  /// The hosts a write clears first: none when it merges. `cleared` are those
+  /// an earlier file for the same profile already cleared; what they hold now
+  /// came with that file, and this one is written over it.
+  fn hosts_to_clear(
+    cookies: &[UnifiedCookie],
+    mode: CookieWriteMode,
+    cleared: &BTreeSet<String>,
+  ) -> Vec<String> {
+    if mode == CookieWriteMode::Merge {
+      return Vec::new();
+    }
+    Self::replace_host_keys(cookies)
+      .into_iter()
+      .filter(|host| !cleared.contains(host))
+      .collect()
+  }
+
+  /// How many stored cookies a replace-mode write of `cookies` would delete,
+  /// a Camoufox profile's session cookies among them.
   ///
   /// Reads the snapshot view so a running browser's lock does not turn the
   /// preview into an error.
@@ -1137,8 +1185,14 @@ impl CookieManager {
     } else {
       "SELECT COUNT(*) FROM cookies WHERE host_key = ?1"
     };
-    let mut total = 0usize;
-    for host in Self::replace_host_keys(cookies) {
+    let hosts = Self::replace_host_keys(cookies);
+    let mut total = match db_path.parent() {
+      Some(profile_dir) if is_firefox_db => {
+        crate::camoufox::session_cookies::count_hosts(profile_dir, &hosts)
+      }
+      _ => 0,
+    };
+    for host in hosts {
       let count: i64 = conn
         .query_row(count_sql, params![host], |row| row.get(0))
         .map_err(|e| crate::backend_error_with_detail("COOKIE_DB_UNAVAILABLE", e))?;
@@ -1181,9 +1235,22 @@ impl CookieManager {
     let cookies = match profile.browser.as_str() {
       "camoufox" => Self::read_camoufox_cookies(profile, &profiles_dir)?,
       "wayfern" | "fury" => {
-        let db_path = Self::get_cookie_db_path(profile, &profiles_dir)?;
-        let key = Self::get_chrome_encryption_key(profile, &profiles_dir);
-        Self::read_chrome_cookies(&db_path, key.as_ref())?
+        match Self::get_cookie_db_path(profile, &profiles_dir) {
+          Ok(db_path) => {
+            let key = Self::get_chrome_encryption_key(profile, &profiles_dir);
+            Self::read_chrome_cookies(&db_path, key.as_ref())?
+          }
+          // Its browser makes the store at the first launch, which a profile of
+          // another system had on another computer.
+          Err(_)
+            if profile.last_launch.is_none()
+              && !profile.password_protected
+              && !profile.is_cross_os() =>
+          {
+            Vec::new()
+          }
+          Err(e) => return Err(e),
+        }
       }
       _ => return Err(format!("Unsupported browser type: {}", profile.browser)),
     };
@@ -1566,7 +1633,10 @@ impl CookieManager {
 
   /// Why writing cookies into this profile would be refused right now, as the
   /// `{"code":…}` string the frontend translates. `None` means go ahead.
-  async fn paste_blocker(app_handle: &AppHandle, profile: &BrowserProfile) -> Option<String> {
+  pub(crate) async fn paste_blocker(
+    app_handle: &AppHandle,
+    profile: &BrowserProfile,
+  ) -> Option<String> {
     let is_running = ProfileManager::instance()
       .check_browser_status(app_handle.clone(), profile)
       .await
@@ -1574,6 +1644,11 @@ impl CookieManager {
     if is_running {
       return Some(crate::backend_error("COOKIE_IMPORT_BROWSER_RUNNING"));
     }
+    Self::stopped_paste_blocker(profile)
+  }
+
+  /// `paste_blocker` for a profile known to be stopped.
+  pub(crate) fn stopped_paste_blocker(profile: &BrowserProfile) -> Option<String> {
     // The profile directory on disk is ciphertext while locked; a plaintext
     // SQLite write into it is not a cookie, it is corruption.
     if profile.password_protected {
@@ -1643,11 +1718,60 @@ impl CookieManager {
     mode: CookieWriteMode,
     include_expired: bool,
   ) -> Result<CookiePasteImportResult, String> {
+    let mut cleared = BTreeSet::new();
+    Self::import_paste_after(
+      app_handle,
+      profile_id,
+      content,
+      site,
+      mode,
+      include_expired,
+      &mut cleared,
+    )
+    .await
+  }
+
+  /// `import_paste` for one of several files going into a profile. `cleared`
+  /// holds the hosts the files before it cleared, so in replace mode a site is
+  /// cleared once and what those files brought stays; it grows only once this
+  /// file is written.
+  pub(crate) async fn import_paste_after(
+    app_handle: &AppHandle,
+    profile_id: &str,
+    content: &str,
+    site: Option<&str>,
+    mode: CookieWriteMode,
+    include_expired: bool,
+    cleared: &mut BTreeSet<String>,
+  ) -> Result<CookiePasteImportResult, String> {
     let profile = Self::paste_target(profile_id)?;
     if let Some(blocker) = Self::paste_blocker(app_handle, &profile).await {
       return Err(blocker);
     }
+    Self::write_parsed(&profile, content, site, mode, include_expired, cleared).await
+  }
 
+  /// The write of [`Self::import_paste`] for a profile the caller knows to be
+  /// closed, such as one it has just made.
+  pub(crate) async fn import_paste_into(
+    profile: &BrowserProfile,
+    content: &str,
+    site: Option<&str>,
+    mode: CookieWriteMode,
+    include_expired: bool,
+  ) -> Result<CookiePasteImportResult, String> {
+    let mut cleared = BTreeSet::new();
+    Self::write_parsed(profile, content, site, mode, include_expired, &mut cleared).await
+  }
+
+  async fn write_parsed(
+    profile: &BrowserProfile,
+    content: &str,
+    site: Option<&str>,
+    mode: CookieWriteMode,
+    include_expired: bool,
+    cleared: &mut BTreeSet<String>,
+  ) -> Result<CookiePasteImportResult, String> {
     let parsed = crate::cookie_paste::parse_paste(content, site);
     if parsed.cookies.is_empty() {
       return Err(crate::backend_error("COOKIE_IMPORT_NO_COOKIES"));
@@ -1666,9 +1790,11 @@ impl CookieManager {
     };
     let skipped = total - to_write.len();
 
+    let clear = Self::hosts_to_clear(&to_write, mode, cleared);
     let counts =
-      crate::team_lock::while_editing(&profile, || Self::write_paste(&profile, &to_write, mode))
+      crate::team_lock::while_editing(profile, || Self::write_paste(profile, &to_write, &clear))
         .await?;
+    cleared.extend(clear);
 
     Ok(CookiePasteImportResult {
       added: counts.added,
@@ -1701,7 +1827,7 @@ impl CookieManager {
   async fn write_paste(
     profile: &BrowserProfile,
     cookies: &[UnifiedCookie],
-    mode: CookieWriteMode,
+    clear: &[String],
   ) -> Result<CookieWriteCounts, String> {
     let is_camoufox = match profile.browser.as_str() {
       "wayfern" | "fury" => false,
@@ -1719,12 +1845,13 @@ impl CookieManager {
       Self::ensure_cookie_db_path(profile, &ProfileManager::instance().get_profiles_dir())
         .map_err(|e| Self::write_paste_error(&profile.id.to_string(), e))?;
     let owned: Vec<UnifiedCookie> = cookies.to_vec();
+    let clear = clear.to_vec();
 
     tokio::task::spawn_blocking(move || {
       if is_camoufox {
-        Self::write_firefox_cookies_with_mode(&db_path, &owned, mode)
+        Self::write_firefox_cookies_clearing(&db_path, &owned, &clear)
       } else {
-        Self::write_chrome_cookies(&db_path, &owned, mode)
+        Self::write_chrome_cookies_clearing(&db_path, &owned, &clear)
       }
     })
     .await
@@ -1817,6 +1944,28 @@ mod tests {
     };
     ProfileManager::instance().save_profile(&sealed).unwrap();
     assert!(CookieManager::read_stats(&sealed.id.to_string()).is_err());
+
+    let read = CookieManager::read_cookies(&stats.profile_id).unwrap();
+    assert_eq!(read.total_count, 0);
+    let gone = |change: fn(&mut BrowserProfile)| {
+      let mut other = BrowserProfile {
+        id: uuid::Uuid::new_v4(),
+        name: "has cookies somewhere".to_string(),
+        browser: "fury".to_string(),
+        ..Default::default()
+      };
+      change(&mut other);
+      ProfileManager::instance().save_profile(&other).unwrap();
+      CookieManager::read_cookies(&other.id.to_string()).is_err()
+    };
+    assert!(gone(|p| p.password_protected = true));
+    assert!(gone(|p| p.last_launch = Some(1)));
+    let elsewhere = |p: &mut BrowserProfile| {
+      let here = crate::profile::types::get_host_os();
+      let other = if here == "macos" { "windows" } else { "macos" };
+      p.host_os = Some(other.to_string());
+    };
+    assert!(gone(elsewhere));
   }
 
   // Known-answer vectors, sealed outside this code base from the plaintext
@@ -2492,6 +2641,167 @@ mod tests {
     rows
   }
 
+  fn firefox_rows(db_path: &Path) -> Vec<String> {
+    let conn = Connection::open(db_path).unwrap();
+    let mut stmt = conn
+      .prepare("SELECT host || '|' || name || '=' || value FROM moz_cookies ORDER BY host, name")
+      .unwrap();
+    let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+    rows.collect::<Result<_, _>>().unwrap()
+  }
+
+  /// The Firefox side of `test_write_chrome_cookies_rolls_back_on_failure`.
+  #[test]
+  fn a_firefox_replace_that_fails_halfway_keeps_the_old_cookies() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let db_path = dir.path().join("cookies.sqlite");
+    CookieManager::write_firefox_cookies_with_mode(
+      &db_path,
+      &[
+        cookie(".example.com", "login", "old"),
+        cookie(".other.com", "keep", "old"),
+      ],
+      CookieWriteMode::Merge,
+    )
+    .unwrap();
+    Connection::open(&db_path)
+      .unwrap()
+      .execute_batch(
+        "CREATE TRIGGER full_disk BEFORE INSERT ON moz_cookies WHEN NEW.name = 'second'
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+      )
+      .unwrap();
+
+    let result = CookieManager::write_firefox_cookies_with_mode(
+      &db_path,
+      &[
+        cookie(".example.com", "first", "new"),
+        cookie(".example.com", "second", "new"),
+      ],
+      CookieWriteMode::ReplaceMatchingSites,
+    );
+
+    assert!(result.unwrap_err().contains("disk full"));
+    assert_eq!(
+      firefox_rows(&db_path),
+      [".example.com|login=old", ".other.com|keep=old"],
+      "neither the delete nor the first insert may survive a failed write"
+    );
+  }
+
+  /// Two files of one profile: the second is written over the first, and only
+  /// what was there before both of them goes.
+  #[test]
+  fn a_replace_of_two_files_clears_each_site_once() {
+    let stored = [
+      cookie(".shop.com", "stale", "old"),
+      cookie("bank.com", "stale", "old"),
+      cookie(".other.com", "keep", "old"),
+    ];
+    let files = [
+      vec![
+        cookie(".shop.com", "sid", "one"),
+        cookie(".shop.com", "token", "one"),
+      ],
+      vec![
+        cookie("shop.com", "own", "two"),
+        cookie(".shop.com", "sid", "two"),
+        cookie(".bank.com", "sid", "two"),
+      ],
+    ];
+    let dir = tempfile::TempDir::new().unwrap();
+    let firefox = dir.path().join("cookies.sqlite");
+    let chrome = dir.path().join("Cookies");
+    CookieManager::write_firefox_cookies_with_mode(&firefox, &stored, CookieWriteMode::Merge)
+      .unwrap();
+    CookieManager::create_empty_chrome_cookies_db(&chrome).unwrap();
+    CookieManager::write_chrome_cookies(&chrome, &stored, CookieWriteMode::Merge).unwrap();
+
+    let mut cleared = BTreeSet::new();
+    let mut deleted = Vec::new();
+    for file in &files {
+      let clear =
+        CookieManager::hosts_to_clear(file, CookieWriteMode::ReplaceMatchingSites, &cleared);
+      let in_firefox =
+        CookieManager::write_firefox_cookies_clearing(&firefox, file, &clear).unwrap();
+      let in_chrome = CookieManager::write_chrome_cookies_clearing(&chrome, file, &clear).unwrap();
+      assert_eq!(in_firefox.deleted, in_chrome.deleted);
+      deleted.push(in_firefox.deleted);
+      cleared.extend(clear);
+    }
+
+    assert_eq!(deleted, [1, 1]);
+    assert_eq!(
+      firefox_rows(&firefox),
+      [
+        ".bank.com|sid=two",
+        ".other.com|keep=old",
+        ".shop.com|sid=two",
+        ".shop.com|token=one",
+        "shop.com|own=two",
+      ]
+    );
+    assert_eq!(
+      host_keys(&chrome),
+      [
+        ".bank.com|sid",
+        ".other.com|keep",
+        ".shop.com|sid",
+        ".shop.com|token",
+        "shop.com|own",
+      ]
+    );
+  }
+
+  #[test]
+  fn a_firefox_replace_takes_the_sites_session_cookies_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("cookies.sqlite");
+    let session = dir.path().join("sessionstore.jsonlz4");
+    let written = crate::camoufox::session_cookies::tests::mozlz4(
+      r#"{"windows":[],"cookies":[
+        {"host":"shop.test","name":"login","value":"old account"},
+        {"host":"bank.test","name":"login","value":"stays"}]}"#,
+    );
+    std::fs::write(&session, &written).unwrap();
+    CookieManager::create_empty_firefox_cookies_db(&db).unwrap();
+    let old = [cookie(".shop.test", "seen", "old")];
+    CookieManager::write_firefox_cookies_with_mode(&db, &old, CookieWriteMode::Merge).unwrap();
+    assert_eq!(std::fs::read(&session).unwrap(), written, "a merge");
+
+    let new = [cookie(".shop.test", "sid", "new account")];
+    assert_eq!(CookieManager::count_replaceable_rows(&db, &new).unwrap(), 2);
+    let replace = CookieWriteMode::ReplaceMatchingSites;
+
+    let conn = Connection::open(&db).unwrap();
+    conn
+      .execute_batch(
+        "CREATE TRIGGER full_disk BEFORE INSERT ON moz_cookies
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+      )
+      .unwrap();
+    assert!(CookieManager::write_firefox_cookies_with_mode(&db, &new, replace).is_err());
+    assert_eq!(std::fs::read(&session).unwrap(), written, "a failed write");
+    conn.execute_batch("DROP TRIGGER full_disk").unwrap();
+    drop(conn);
+
+    let counts = CookieManager::write_firefox_cookies_with_mode(&db, &new, replace).unwrap();
+    assert_eq!((counts.added, counts.deleted), (1, 2));
+    let left = crate::camoufox::session_cookies::read(dir.path());
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].domain, "bank.test");
+    let stored = CookieManager::read_firefox_cookies(&db).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].value, "new account");
+  }
+
+  #[test]
+  fn a_merge_clears_no_host() {
+    let cookies = [cookie(".shop.com", "sid", "v")];
+    let none = BTreeSet::new();
+    assert!(CookieManager::hosts_to_clear(&cookies, CookieWriteMode::Merge, &none).is_empty());
+  }
+
   /// Replace mode clears both spellings of the pasted site and nothing else:
   /// not a subdomain, not another site.
   #[test]
@@ -2912,8 +3222,10 @@ mod tests {
       creation_time: 1700000000,
       last_accessed: 1700000000,
     }];
-    let (inserted, _) = CookieManager::write_firefox_cookies(&db_path, &cookies).unwrap();
-    assert_eq!(inserted, 1);
+    let counts =
+      CookieManager::write_firefox_cookies_with_mode(&db_path, &cookies, CookieWriteMode::Merge)
+        .unwrap();
+    assert_eq!(counts.added, 1);
 
     let read = CookieManager::read_firefox_cookies(&db_path).unwrap();
     assert_eq!(read.len(), 1);

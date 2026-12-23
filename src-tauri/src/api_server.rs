@@ -88,6 +88,37 @@ pub struct ApiProfile {
   /// reports to sites; `host_os` is the machine the profile was created on and
   /// is a different thing.
   pub fingerprint_os: Option<String>,
+  /// "Save traffic" of a Camoufox or Fury profile; `null` for other browsers,
+  /// which have no such switch.
+  pub save_traffic: Option<bool>,
+  /// Whether the browser loads no pictures.
+  pub block_images: Option<bool>,
+}
+
+/// "Save traffic" and "Do not load pictures" of a profile, None for a switch
+/// its browser does not have.
+fn traffic_switches(profile: &BrowserProfile) -> (Option<bool>, Option<bool>) {
+  let chosen = match profile.browser.as_str() {
+    "camoufox" => profile
+      .camoufox_config
+      .as_ref()
+      .map(|config| (config.save_traffic, config.block_images)),
+    "fury" => profile
+      .fury_config
+      .as_ref()
+      .map(|config| (config.save_traffic, config.block_images)),
+    "wayfern" => {
+      let config = profile.wayfern_config.as_ref();
+      let block_images = config.and_then(|config| config.block_images);
+      return (None, Some(block_images.unwrap_or(false)));
+    }
+    _ => return (None, None),
+  };
+  let (save_traffic, block_images) = chosen.unwrap_or_default();
+  (
+    Some(save_traffic.unwrap_or(false)),
+    Some(block_images.unwrap_or(false)),
+  )
 }
 
 impl From<&crate::profile::types::BrowserProfile> for ApiProfile {
@@ -95,6 +126,7 @@ impl From<&crate::profile::types::BrowserProfile> for ApiProfile {
   /// at three call sites, which is how `sync_mode` came to be settable but not
   /// readable: a field added to the struct had to be remembered three times.
   fn from(profile: &crate::profile::types::BrowserProfile) -> Self {
+    let (save_traffic, block_images) = traffic_switches(profile);
     Self {
       id: profile.id.to_string(),
       name: profile.name.clone(),
@@ -126,6 +158,8 @@ impl From<&crate::profile::types::BrowserProfile> for ApiProfile {
         .as_ref()
         .and_then(|c| c.os.clone())
         .or_else(|| profile.camoufox_config.as_ref().and_then(|c| c.os.clone())),
+      save_traffic,
+      block_images,
     }
   }
 }
@@ -201,6 +235,14 @@ pub struct CreateProfileRequest {
   /// Optional start pages, at most 20 http(s) URLs. A bare host gets `https://`.
   #[serde(default)]
   pub start_urls: Option<Vec<String>>,
+  /// Download less: `"camoufox"` and `"fury"` only, any other browser is
+  /// rejected with 400. In Camoufox videos and sound wait for a click on the
+  /// page, which a site can notice; Fury downloads less for itself.
+  #[serde(default)]
+  pub save_traffic: Option<bool>,
+  /// Load no pictures. Pages look different, and a site can notice it.
+  #[serde(default)]
+  pub block_images: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -247,6 +289,11 @@ pub struct UpdateProfileRequest {
   /// Omitted or `null` leaves them unchanged. Same rules as
   /// `wayfern_config.launch_args` on create. Takes effect at the next launch.
   pub launch_args: Option<Vec<String>>,
+  /// Omitted or `null` leaves it unchanged. Same rules as on create. Takes
+  /// effect at the next launch.
+  pub save_traffic: Option<bool>,
+  /// Omitted or `null` leaves it unchanged. Takes effect at the next launch.
+  pub block_images: Option<bool>,
 }
 
 impl UpdateProfileRequest {
@@ -280,6 +327,8 @@ impl UpdateProfileRequest {
         start_urls: self.start_urls,
         launch_hook: self.launch_hook.map(Some),
         clear_on_close: self.clear_on_close,
+        save_traffic: self.save_traffic,
+        block_images: self.block_images,
         ..Default::default()
       },
       ..Default::default()
@@ -1625,8 +1674,9 @@ pub async fn get_api_server_status() -> Result<Option<u16>, String> {
 /// apart from a validation failure, cannot drift from the guards that produce
 /// them. `PROFILE_REMOTE_SYNC_PENDING` in particular is temporary by nature: the
 /// pull that clears it is already running.
-const LAUNCH_CONFLICT_CODES: [&str; 7] = [
+const LAUNCH_CONFLICT_CODES: [&str; 8] = [
   "PROFILE_RUNNING",
+  "PROFILE_BEING_RESTORED",
   "PROFILE_LEASE_HELD",
   "PROFILE_STILL_SYNCING",
   "PROFILE_RUNNING_REMOTELY",
@@ -1982,6 +2032,8 @@ async fn create_profile(
       dns_server: request.dns_server.clone().map(Some),
       start_urls: request.start_urls.clone(),
       launch_hook: request.launch_hook.clone().map(Some),
+      save_traffic: request.save_traffic,
+      block_images: request.block_images,
       ..Default::default()
     },
     ..Default::default()
@@ -2054,7 +2106,8 @@ async fn create_profile(
             )
           })?;
       }
-      // What creation takes no value for: tags, status and start pages.
+      // What creation takes no value for: tags, status, start pages and the
+      // traffic switches.
       let profile = edit.save(&profile.id).map_err(manager_error_response)?;
 
       Ok(Json(ApiProfileResponse {
@@ -6683,6 +6736,48 @@ mod tests {
   }
 
   #[test]
+  fn openapi_documents_the_traffic_switches() {
+    let spec = serde_json::to_value(ApiDoc::openapi()).expect("spec serializes");
+    for schema in ["CreateProfileRequest", "UpdateProfileRequest", "ApiProfile"] {
+      for field in ["save_traffic", "block_images"] {
+        assert_eq!(
+          spec["components"]["schemas"][schema]["properties"][field]["type"],
+          serde_json::json!(["boolean", "null"]),
+          "{schema}.{field}"
+        );
+        assert!(
+          !schema_required(&spec, schema).iter().any(|f| f == field),
+          "{schema}.{field} must be optional"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn a_profile_reports_the_traffic_switches_its_browser_has() {
+    let shown = |browser: &str, change: serde_json::Value| {
+      let request: UpdateProfileRequest = serde_json::from_value(change).unwrap();
+      let mut profile = BrowserProfile {
+        browser: browser.to_string(),
+        ..Default::default()
+      };
+      request.into_edit().unwrap().patch.apply_to(&mut profile);
+      let profile = ApiProfile::from(&profile);
+      (profile.save_traffic, profile.block_images)
+    };
+    let (none, both) = (
+      serde_json::json!({}),
+      serde_json::json!({ "save_traffic": true, "block_images": true }),
+    );
+    for browser in ["camoufox", "fury"] {
+      assert_eq!(shown(browser, none.clone()), (Some(false), Some(false)));
+      assert_eq!(shown(browser, both.clone()), (Some(true), Some(true)));
+    }
+    assert_eq!(shown("wayfern", none), (None, Some(false)));
+    assert_eq!(shown("cloakbrowser", both), (None, None));
+  }
+
+  #[test]
   fn openapi_documents_profile_statuses() {
     let spec = serde_json::to_value(ApiDoc::openapi()).expect("spec serializes");
     for path in ["/v1/statuses", "/v1/statuses/{id}"] {
@@ -7369,6 +7464,7 @@ mod tests {
       "PROFILE_LOCKED_ELSEWHERE",
       "PROFILE_LEASE_HELD",
       "PROFILE_STILL_SYNCING",
+      "PROFILE_BEING_RESTORED",
     ] {
       let (status, body) = manager_error_response(serde_json::json!({ "code": code }).to_string());
       assert_eq!(status, StatusCode::CONFLICT, "{code} must be a 409");

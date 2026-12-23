@@ -61,6 +61,21 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// every endpoint's full timeout.
 const OVERALL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Whether bypass rules send any of these lookups around the proxy, so an
+/// answer may be this computer's own address (fork).
+pub fn lookup_is_bypassed(bypass_rules: &[String]) -> bool {
+  let matcher = crate::bypass_rules::BypassMatcher::new(bypass_rules);
+  ENDPOINTS
+    .iter()
+    .chain(&IPV6_ENDPOINTS)
+    .filter_map(|endpoint| url::Url::parse(endpoint).ok())
+    .any(|url| {
+      url
+        .host_str()
+        .is_some_and(|host| matcher.should_bypass(host))
+    })
+}
+
 /// Fetch public IP address, optionally through a proxy.
 pub async fn fetch_public_ip(proxy: Option<&str>) -> Result<String, IpError> {
   let client_builder = reqwest::Client::builder().timeout(REQUEST_TIMEOUT);
@@ -197,6 +212,15 @@ mod tests {
     assert!(is_ipv6("2001:4860:4860::8888"));
     assert!(!is_ipv6("8.8.8.8"));
     assert!(!is_ipv6("invalid"));
+  }
+
+  #[test]
+  fn a_bypass_rule_that_covers_a_lookup_is_noticed() {
+    let bypassed = |rule: &str| lookup_is_bypassed(&[rule.to_string()]);
+    assert!(bypassed("amazonaws.com"));
+    assert!(bypassed("ipv6.icanhazip.com"));
+    assert!(!bypassed("intranet.example"));
+    assert!(!lookup_is_bypassed(&[]));
   }
 
   type Answer = Result<String, Vec<String>>;

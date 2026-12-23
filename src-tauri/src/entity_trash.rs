@@ -40,6 +40,8 @@ use crate::group_manager::{ProfileGroup, GROUP_MANAGER};
 use crate::profile::trash::{dir_size, normalized_name, unique_restored_name};
 use crate::profile_templates::ProfileTemplate;
 use crate::proxy_manager::{StoredProxy, PROXY_MANAGER};
+use crate::sync::config_entities;
+use crate::workspace_servers::{is_from_elsewhere, is_home, Restored};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -112,19 +114,19 @@ impl EntityKind {
       EntityKind::Vpn => "vpn-configs-changed",
       EntityKind::Group => "groups-changed",
       EntityKind::Extension | EntityKind::ExtensionGroup => "extensions-changed",
-      EntityKind::Template => crate::sync::config_entities::ConfigKind::Template.changed_event(),
+      EntityKind::Template => config_entities::ConfigKind::Template.changed_event(),
     }
   }
 
   /// Where the cloud keeps this kind, and its tombstones.
-  fn cloud_folder(self) -> &'static str {
+  pub(crate) fn cloud_folder(self) -> &'static str {
     match self {
       EntityKind::Proxy => "proxies",
       EntityKind::Vpn => "vpns",
       EntityKind::Group => "groups",
       EntityKind::Extension => "extensions",
       EntityKind::ExtensionGroup => "extension_groups",
-      EntityKind::Template => crate::sync::config_entities::ConfigKind::Template.folder(),
+      EntityKind::Template => config_entities::ConfigKind::Template.folder(),
     }
   }
 
@@ -161,6 +163,9 @@ struct TrashEntry {
   deleted_at: u64,
   /// Whether it synced when it was deleted: the restore turns sync back on.
   sync_enabled: bool,
+  /// The server it synced with: a restore must not hand it to another one.
+  #[serde(default)]
+  server: Option<String>,
   #[serde(default)]
   detail: Option<String>,
   /// The extension groups an extension was in.
@@ -180,6 +185,9 @@ pub struct TrashedEntitySummary {
   pub expires_at: u64,
   pub size_bytes: u64,
   pub sync_enabled: bool,
+  /// It synced with a server other than the one in use, so a restore leaves
+  /// its sync off until that one is.
+  pub syncs_elsewhere: bool,
   /// A short technical fact: a proxy's protocol, a VPN's type, an
   /// extension's version.
   pub detail: Option<String>,
@@ -317,6 +325,7 @@ fn summaries(root: &Path, retention_days: u32) -> Vec<TrashedEntitySummary> {
       deleted_at: entry.deleted_at,
       size_bytes,
       sync_enabled: entry.sync_enabled,
+      syncs_elsewhere: is_from_elsewhere(entry.server.as_deref()),
       detail: entry.detail,
     })
     .collect()
@@ -464,6 +473,9 @@ fn trash_into(dir: &Path, kind: EntityKind, id: &str, now: u64) -> Result<TrashE
     name,
     deleted_at: now,
     sync_enabled,
+    server: sync_enabled
+      .then(crate::sync::owed_deletes::server_in_use)
+      .flatten(),
     detail,
     groups: Vec::new(),
     entity,
@@ -580,7 +592,7 @@ fn trash_into(dir: &Path, kind: EntityKind, id: &str, now: u64) -> Result<TrashE
       let template = crate::profile_templates::take_for_trash(id)?;
       let trashed = entry(
         template.name.clone(),
-        crate::sync::is_sync_configured(),
+        config_entities::syncs::<ProfileTemplate>(id),
         None,
         to_value(&template)?,
       );
@@ -628,7 +640,7 @@ fn trash_now(
   Ok(entry)
 }
 
-fn exists_live(kind: EntityKind, id: &str) -> Result<bool, String> {
+pub(crate) fn exists_live(kind: EntityKind, id: &str) -> Result<bool, String> {
   Ok(match kind {
     EntityKind::Proxy => stored_proxy(id).is_some(),
     EntityKind::Vpn => lock(&crate::vpn::VPN_STORAGE)
@@ -772,6 +784,10 @@ fn put_back(
       let mut template: ProfileTemplate = from_value(&entry.entity)?;
       template.name = name.to_string();
       template.updated_at = crate::proxy_manager::edit_stamp_at(now, template.updated_at);
+      // A template syncs as soon as it is there, unless it is kept out.
+      if entry.sync_enabled && !is_home(entry.server.as_deref()) {
+        config_entities::set_local_only::<ProfileTemplate>(&entry.id, true)?;
+      }
       if !crate::profile_templates::restore_from_trash(template)? {
         return Err(crate::backend_error("TRASH_RESTORE_CONFLICT"));
       }
@@ -869,7 +885,8 @@ async fn resume_sync(kind: EntityKind, id: &str) -> Result<(), String> {
       }
     }
     EntityKind::Template => {
-      crate::sync::config_entities::changed_locally::<ProfileTemplate>(&id);
+      config_entities::set_local_only::<ProfileTemplate>(&id, false)?;
+      config_entities::changed_locally::<ProfileTemplate>(&id);
     }
   }
   emit(kind.changed_event());
@@ -924,6 +941,32 @@ async fn clear_tombstone(
     .delete_config_tombstone(kind.cloud_folder(), id)
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Sync a restored entity again, its tombstone cleared first, and tell the
+/// team it is back.
+pub(crate) async fn rejoin_server(
+  app_handle: &tauri::AppHandle,
+  server: Option<&str>,
+  kind: EntityKind,
+  id: &str,
+  name: Option<&str>,
+) -> Result<(), String> {
+  clear_tombstone(app_handle, kind, id).await?;
+  // The person may have switched to another server meanwhile.
+  crate::workspace_servers::refuse_away_from(server)?;
+  resume_sync(kind, id).await?;
+  crate::team_activity::record(kind.restore_action(), id, name, None);
+  Ok(())
+}
+
+/// What the journal calls an entity.
+fn journal_name<'a>(entry: &TrashEntry, name: &'a str) -> Option<&'a str> {
+  if entry.kind != EntityKind::Proxy {
+    return Some(name);
+  }
+  let host = entry.entity["proxy_settings"]["host"].as_str();
+  crate::workspace_activity::proxy_name(name, host.unwrap_or_default())
 }
 
 /// Erase every entry. Returns how many were removed.
@@ -1012,7 +1055,8 @@ async fn trash_batch(
     let outcome = match result {
       Ok(entry) => {
         if entry.sync_enabled {
-          crate::team_activity::record(kind.delete_action(), &id, Some(&entry.name), None);
+          let name = journal_name(&entry, &entry.name);
+          crate::team_activity::record(kind.delete_action(), &id, name, None);
           if let Some(scheduler) = crate::sync::get_global_scheduler() {
             scheduler.drop_pending_config_sync(kind.key(), &id).await;
           }
@@ -1150,21 +1194,18 @@ pub async fn restore_trashed_entity(
 
   let mut sync_stayed_off = false;
   if entry.sync_enabled {
-    let resumed = match clear_tombstone(&app_handle, kind, &id).await {
-      Ok(()) => resume_sync(kind, &id).await,
-      Err(e) => Err(e),
+    let item = Restored::Entity {
+      kind,
+      id: id.clone(),
+      name: journal_name(&entry, &name).map(str::to_string),
     };
-    match resumed {
-      Ok(()) => {
-        crate::team_activity::record(kind.restore_action(), &id, Some(&name), None);
-      }
-      Err(e) => {
-        sync_stayed_off = true;
-        log::warn!(
-          "Restored entity keeps sync off kind={} id={id} err=\"{e}\"",
-          kind.key()
-        );
-      }
+    let server = entry.server.as_deref();
+    if let Err(e) = crate::workspace_servers::resume(&app_handle, server, item).await {
+      sync_stayed_off = true;
+      log::warn!(
+        "Restored entity keeps sync off kind={} id={id} err=\"{e}\"",
+        kind.key()
+      );
     }
   }
   if let Some(scheduler) = crate::sync::get_global_scheduler() {
@@ -1251,6 +1292,19 @@ mod tests {
     proxy
   }
 
+  fn new_template(name: &str) -> ProfileTemplate {
+    let template = ProfileTemplate {
+      id: uuid::Uuid::new_v4().to_string(),
+      name: name.to_string(),
+      settings: Default::default(),
+      position: 3,
+      updated_at: NOW - 10,
+      extra: Default::default(),
+    };
+    assert!(crate::profile_templates::restore_from_trash(template.clone()).unwrap());
+    template
+  }
+
   fn new_extension(name: &str) -> Extension {
     let ext = Extension {
       id: uuid::Uuid::new_v4().to_string(),
@@ -1279,6 +1333,75 @@ mod tests {
     fs::create_dir_all(&file_dir).unwrap();
     fs::write(file_dir.join("ext.zip"), b"payload").unwrap();
     ext
+  }
+
+  fn use_server(server: &str) {
+    crate::settings_manager::SettingsManager::instance()
+      .save_sync_server_url(Some(server.to_string()))
+      .unwrap();
+  }
+
+  #[test]
+  fn an_entry_notes_the_server_the_entity_synced_with() {
+    let (_dir, _guard, trash) = data_root();
+    use_server("https://a");
+    let shared = new_group("Shared", true);
+    let private = new_group("Private", false);
+    let entry = trash_now(&trash, EntityKind::Group, &shared.id, NOW, DAYS).unwrap();
+    assert_eq!(entry.server.as_deref(), Some("https://a"));
+    let entry = trash_now(&trash, EntityKind::Group, &private.id, NOW, DAYS).unwrap();
+    assert_eq!(entry.server, None);
+
+    let elsewhere = || -> Vec<(String, bool)> {
+      let mut listed: Vec<_> = summaries(&trash, DAYS)
+        .into_iter()
+        .map(|row| (row.name, row.syncs_elsewhere))
+        .collect();
+      listed.sort();
+      listed
+    };
+    assert_eq!(
+      elsewhere(),
+      [
+        ("Private".to_string(), false),
+        ("Shared".to_string(), false)
+      ]
+    );
+    use_server("https://b");
+    crate::workspace_servers::list_joined(&["https://a", "https://b"]);
+    assert_eq!(
+      elsewhere(),
+      [("Private".to_string(), false), ("Shared".to_string(), true)]
+    );
+  }
+
+  #[test]
+  fn a_template_restored_under_another_server_stays_out_of_its_sync() {
+    let (_dir, _guard, trash) = data_root();
+    use_server("https://a");
+    let template = new_template("Shop").id;
+    let restored_under = |server: &str| {
+      use_server("https://a");
+      trash_now(&trash, EntityKind::Template, &template, NOW, DAYS).unwrap();
+      use_server(server);
+      restore_now(&trash, EntityKind::Template, &template, NOW + 5).unwrap();
+      config_entities::syncs::<ProfileTemplate>(&template)
+    };
+    assert!(restored_under("https://a"));
+    assert!(!restored_under("https://b"));
+  }
+
+  #[test]
+  fn a_proxy_named_after_its_host_goes_without_a_name() {
+    let (_dir, _guard, trash) = data_root();
+    let entry_of = |name: &str| {
+      let proxy = new_proxy(name);
+      trash_now(&trash, EntityKind::Proxy, &proxy.id, NOW, DAYS).unwrap()
+    };
+    let named = entry_of("Germany");
+    assert_eq!(journal_name(&named, &named.name), Some("Germany"));
+    let address = entry_of("DE 127.0.0.1");
+    assert_eq!(journal_name(&address, &address.name), None);
   }
 
   #[test]
@@ -1402,15 +1525,7 @@ mod tests {
       "Work"
     );
 
-    let template = ProfileTemplate {
-      id: uuid::Uuid::new_v4().to_string(),
-      name: "Mail".to_string(),
-      settings: Default::default(),
-      position: 3,
-      updated_at: NOW - 10,
-      extra: Default::default(),
-    };
-    assert!(crate::profile_templates::restore_from_trash(template.clone()).unwrap());
+    let template = new_template("Mail");
     trash_now(&trash, EntityKind::Template, &template.id, NOW, DAYS).unwrap();
     assert!(crate::profile_templates::get(&template.id).is_err());
     restore_now(&trash, EntityKind::Template, &template.id, NOW + 2).unwrap();

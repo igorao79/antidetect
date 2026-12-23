@@ -50,6 +50,10 @@ pub struct ProfilePatch {
   pub randomize_fingerprint_on_launch: Option<bool>,
   #[serde(default, deserialize_with = "present")]
   pub webrtc_mode: Option<Option<String>>,
+  /// Download less: Camoufox and Fury. In Camoufox videos wait for a click on
+  /// the page, which a site can notice.
+  #[serde(default)]
+  pub save_traffic: Option<bool>,
   #[serde(default)]
   pub block_images: Option<bool>,
   #[serde(default)]
@@ -236,6 +240,7 @@ impl ProfilePatch {
     };
     let asked = [
       self.randomize_fingerprint_on_launch,
+      self.save_traffic,
       self.block_images,
       self.block_webgl,
       block_webrtc,
@@ -246,6 +251,9 @@ impl ProfilePatch {
     let config = profile.camoufox_config.get_or_insert_with(Default::default);
     if let Some(randomize) = self.randomize_fingerprint_on_launch {
       config.randomize_fingerprint_on_launch = Some(randomize);
+    }
+    if let Some(save) = self.save_traffic {
+      config.save_traffic = Some(save);
     }
     if let Some(block) = self.block_images {
       config.block_images = Some(block);
@@ -263,14 +271,21 @@ impl ProfilePatch {
     }
   }
 
-  /// A Fury profile is its seed and its machine, with no switches of its own.
+  /// A Fury profile is its seed and its machine; of the switches it has the
+  /// two about traffic.
   fn apply_to_fury(&self, profile: &mut BrowserProfile) {
+    if self.save_traffic.is_none() && self.block_images.is_none() && !self.new_device {
+      return;
+    }
+    let config = profile.fury_config.get_or_insert_with(Default::default);
+    if let Some(save) = self.save_traffic {
+      config.save_traffic = Some(save);
+    }
+    if let Some(block) = self.block_images {
+      config.block_images = Some(block);
+    }
     if self.new_device {
-      let language = profile.fury_config.take().and_then(|c| c.language);
-      profile.fury_config = Some(crate::fury::FuryConfig {
-        language,
-        ..crate::fury::FuryConfig::new_profile()
-      });
+      *config = config.on_a_new_device();
     }
   }
 
@@ -431,12 +446,48 @@ mod tests {
   fn a_switch_the_engine_does_not_have_is_not_a_change() {
     let tcp_only = patch(serde_json::json!({ "webrtc_mode": "tcp_only" }));
     assert!(!tcp_only.apply_to(&mut of_engine("camoufox")));
-    let images = patch(serde_json::json!({ "block_images": true }));
+    let webgl = patch(serde_json::json!({ "block_webgl": true }));
     for browser in ["fury", "cloakbrowser"] {
       let mut profile = of_engine(browser);
-      assert!(!images.apply_to(&mut profile), "{browser}");
+      assert!(!webgl.apply_to(&mut profile), "{browser}");
       assert!(profile.wayfern_config.is_none(), "{browser}");
     }
+    let saver = patch(serde_json::json!({ "save_traffic": true }));
+    for browser in ["wayfern", "cloakbrowser"] {
+      assert!(!saver.apply_to(&mut of_engine(browser)), "{browser}");
+    }
+  }
+
+  #[test]
+  fn both_engines_take_the_traffic_switches_and_keep_the_rest() {
+    let on = patch(serde_json::json!({ "save_traffic": true, "block_images": true }));
+    let off = patch(serde_json::json!({ "save_traffic": false }));
+
+    let mut camoufox = of_engine("camoufox");
+    assert!(on.apply_to(&mut camoufox));
+    assert!(off.apply_to(&mut camoufox));
+    let config = camoufox.camoufox_config.unwrap();
+    assert_eq!(config.save_traffic, Some(false));
+    assert_eq!(config.block_images, Some(true));
+
+    let device = crate::fury::FuryConfig {
+      language: Some("ru-RU".into()),
+      ..crate::fury::FuryConfig::new_profile()
+    };
+    let mut fury = BrowserProfile {
+      fury_config: Some(device.clone()),
+      ..of_engine("fury")
+    };
+    assert!(on.apply_to(&mut fury));
+    assert!(!on.apply_to(&mut fury), "applying twice changes nothing");
+    assert_eq!(
+      fury.fury_config,
+      Some(crate::fury::FuryConfig {
+        save_traffic: Some(true),
+        block_images: Some(true),
+        ..device
+      })
+    );
   }
 
   #[test]
@@ -461,6 +512,7 @@ mod tests {
 
     let before = crate::fury::FuryConfig {
       language: Some("ru-RU".into()),
+      save_traffic: Some(true),
       ..crate::fury::FuryConfig::new_profile()
     };
     let mut fury = BrowserProfile {
@@ -471,6 +523,7 @@ mod tests {
     let after = fury.fury_config.unwrap();
     assert_ne!(after.seed, before.seed);
     assert_eq!(after.language, before.language);
+    assert_eq!(after.save_traffic, Some(true));
   }
 
   #[test]

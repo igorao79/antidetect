@@ -1189,6 +1189,237 @@ fn lock_and_password_removal_seal_a_pending_copy_first() {
 
 #[test]
 #[serial_test::serial]
+fn a_pending_copy_is_sealed_before_other_files_replace_the_profile() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (profile, store) = protected_profile("replaced");
+  let id = profile.id.to_string();
+
+  let copy = prepare_for_launch(&profile).unwrap();
+  browser_writes(&copy.join("Default/Cookies"), b"last session");
+  close_for_replacing(&profile.id).unwrap();
+  assert!(crate::ephemeral_dirs::get_ephemeral_dir(&id).is_none());
+  assert_eq!(
+    sealed_files(&profile, &store)["Default/Cookies"],
+    b"last session"
+  );
+
+  // Without the password the changes cannot be sealed, and are not dropped.
+  rt.block_on(unlock_profile(id.clone(), PASSWORD.into()))
+    .unwrap();
+  let copy = prepare_for_launch(&profile).unwrap();
+  browser_writes(&copy.join("Default/Cookies"), b"unsealed");
+  drop_cached_key(&profile.id);
+  let refused = close_for_replacing(&profile.id).unwrap_err();
+  assert_eq!(parse_err_code(&refused), Some("PROFILE_LOCKED"));
+  assert_eq!(
+    std::fs::read(copy.join("Default/Cookies")).unwrap(),
+    b"unsealed"
+  );
+  fresh_test_state(&profile.id);
+}
+
+/// A profile unlocked here whose decrypted copy was changed and never sealed.
+fn with_leftover(name: &str) -> (BrowserProfile, PathBuf, PathBuf) {
+  let (profile, store) = protected_profile(name);
+  let copy = prepare_for_launch(&profile).unwrap();
+  browser_writes(&copy.join("Default/Cookies"), b"last session");
+  (profile, store, copy)
+}
+
+/// Another version of the profile arrives: the same password over other files.
+fn replace_sealed(profile: &BrowserProfile, store: &Path) {
+  let key = derive_profile_key(PASSWORD, profile.encryption_salt.as_deref().unwrap()).unwrap();
+  let plain = TempDir::new().unwrap();
+  std::fs::create_dir_all(plain.path().join("Default")).unwrap();
+  std::fs::write(plain.path().join("Default/Cookies"), b"restored").unwrap();
+  crate::profile::encryption::encrypt_profile_dir(&key, plain.path(), store, &[]).unwrap();
+}
+
+#[test]
+#[serial_test::serial]
+fn a_leftover_copy_goes_whole_into_the_backups_and_never_into_the_new_version() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (profile, store, _) = with_leftover("leftover");
+  let before = sealed_files(&profile, &store);
+
+  assert!(give_up_copy(&profile.id).unwrap());
+  assert!(crate::ephemeral_dirs::get_ephemeral_dir(&profile.id.to_string()).is_none());
+  assert_eq!(sealed_files(&profile, &store), before, "left as they were");
+
+  replace_sealed(&profile, &store);
+  rt.block_on(unlock_profile(profile.id.to_string(), PASSWORD.into()))
+    .unwrap();
+  let opened = prepare_for_launch(&profile).unwrap();
+  assert_eq!(
+    std::fs::read(opened.join("Default/Cookies")).unwrap(),
+    b"restored"
+  );
+
+  let kept = crate::local_backups::brought_back_for_test();
+  assert_eq!(kept.len(), 1);
+  assert!(kept[0].password_protected, "sealed while the key was there");
+  rt.block_on(unlock_profile(kept[0].id.to_string(), PASSWORD.into()))
+    .unwrap();
+  let files = sealed_files(&kept[0], &profile_data_dir(&kept[0]));
+  assert_eq!(files["Default/Cookies"], b"last session");
+  assert_eq!(files["Local State"], b"local-state", "the whole profile");
+  fresh_test_state(&profile.id);
+  fresh_test_state(&kept[0].id);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_leftover_copy_of_a_locked_profile_is_refused_and_left_alone() {
+  let _scratch = Scratch::new();
+  let (profile, store, copy) = with_leftover("locked-leftover");
+  let sealed = sealed_files(&profile, &store);
+  let untouched = || {
+    assert!(crate::local_backups::brought_back_for_test().is_empty());
+    assert_eq!(
+      std::fs::read(copy.join("Default/Cookies")).unwrap(),
+      b"last session"
+    );
+    assert!(read_record(&copy).is_some(), "still a whole profile");
+  };
+
+  drop_cached_key(&profile.id);
+  assert!(matches!(give_up_copy(&profile.id), Err(SealError::NoKey)));
+  untouched();
+
+  // A key that no longer opens the files is none.
+  cache_key(profile.id, [9; 32]);
+  assert!(matches!(give_up_copy(&profile.id), Err(SealError::NoKey)));
+  assert!(!has_cached_key(&profile.id));
+  untouched();
+
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  rt.block_on(unlock_profile(profile.id.to_string(), PASSWORD.into()))
+    .unwrap();
+  assert_eq!(sealed_files(&profile, &store), sealed);
+  assert!(give_up_copy(&profile.id).unwrap());
+  assert!(!copy.exists());
+  let kept = crate::local_backups::brought_back_for_test();
+  assert_eq!(kept.len(), 1);
+  assert!(kept[0].password_protected);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_password_stays_as_it_is_while_the_profile_goes_back() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (profile, store) = protected_profile("goes-back");
+  let sealed = sealed_files(&profile, &store);
+  let id = profile.id.to_string();
+  let refused = |answer: Result<(), String>| {
+    let error = answer.unwrap_err();
+    assert!(error.contains("PROFILE_BEING_RESTORED"), "{error}");
+  };
+
+  let restoring = rt.block_on(crate::sync::restore_points::begin_for_test(&id));
+  refused(rt.block_on(set_profile_password(id.clone(), PASSWORD.into())));
+  refused(rt.block_on(change_profile_password(
+    id.clone(),
+    PASSWORD.into(),
+    "another password".into(),
+  )));
+  refused(rt.block_on(remove_profile_password(id.clone(), PASSWORD.into())));
+  assert_eq!(sealed_files(&profile, &store), sealed);
+
+  drop(restoring);
+  rt.block_on(remove_profile_password(id, PASSWORD.into()))
+    .unwrap();
+}
+
+#[test]
+#[serial_test::serial]
+fn a_restore_waits_for_a_password_that_is_being_set() {
+  let _scratch = Scratch::new();
+  let profile = BrowserProfile {
+    id: uuid::Uuid::new_v4(),
+    ..BrowserProfile::default()
+  };
+  ProfileManager::instance().save_profile(&profile).unwrap();
+  let lock = copy_lock(&profile.id);
+  let setting = lock.lock().unwrap();
+  let closing = std::thread::spawn(move || close_for_replacing(&profile.id));
+  std::thread::sleep(Duration::from_millis(200));
+  assert!(!closing.is_finished());
+  drop(setting);
+  closing.join().unwrap().unwrap();
+}
+
+#[test]
+#[serial_test::serial]
+fn a_leftover_copy_does_not_come_back_over_a_version_without_a_password() {
+  let _scratch = Scratch::new();
+  let (profile, store, _) = with_leftover("open-version");
+
+  assert!(give_up_copy(&profile.id).unwrap());
+  std::fs::remove_dir_all(&store).unwrap();
+  std::fs::create_dir_all(store.join("Default")).unwrap();
+  std::fs::write(store.join("Default/Cookies"), b"restored").unwrap();
+  assert!(adopt_open(&profile.id).unwrap());
+
+  assert!(!load_profile(&profile.id).unwrap().password_protected);
+  assert_eq!(
+    std::fs::read(store.join("Default/Cookies")).unwrap(),
+    b"restored"
+  );
+  assert_eq!(crate::local_backups::brought_back_for_test().len(), 1);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_decrypted_copy_without_changes_is_only_erased() {
+  let _scratch = Scratch::new();
+  let (profile, _) = protected_profile("unchanged-copy");
+  assert!(!give_up_copy(&profile.id).unwrap(), "there is none");
+  prepare_for_launch(&profile).unwrap();
+  assert!(!give_up_copy(&profile.id).unwrap());
+  assert!(crate::ephemeral_dirs::get_ephemeral_dir(&profile.id.to_string()).is_none());
+  assert!(crate::local_backups::brought_back_for_test().is_empty());
+}
+
+#[test]
+#[serial_test::serial]
+fn a_version_from_before_the_password_comes_back_without_it() {
+  let _scratch = Scratch::new();
+  let rt = tokio::runtime::Runtime::new().unwrap();
+  let (profile, store) = protected_profile("before-password");
+  assert!(!adopt_open(&profile.id).unwrap(), "sealed files keep it");
+
+  let sealed = TempDir::new().unwrap();
+  let copy = |from: &Path, to: &Path| {
+    crate::profile_importer::ProfileImporter::copy_directory_recursive(from, to).unwrap();
+  };
+  copy(&store, sealed.path());
+  std::fs::remove_dir_all(&store).unwrap();
+  populate_plaintext_dir(&store);
+  assert!(adopt_open(&profile.id).unwrap());
+  let open = load_profile(&profile.id).unwrap();
+  assert!(!open.password_protected && open.encryption_salt.is_none());
+  assert!(
+    open.updated_at > profile.updated_at,
+    "the others hear of it"
+  );
+  assert!(!adopt_open(&profile.id).unwrap(), "once");
+
+  // Undone: the files of the password come back, and it opens them.
+  std::fs::remove_dir_all(&store).unwrap();
+  copy(sealed.path(), &store);
+  assert!(!adopt_open(&profile.id).unwrap());
+  assert!(adopt_seal(&profile.id).unwrap());
+  fresh_test_state(&profile.id);
+  rt.block_on(unlock_profile(profile.id.to_string(), PASSWORD.into()))
+    .unwrap();
+  fresh_test_state(&profile.id);
+}
+
+#[test]
+#[serial_test::serial]
 fn a_password_change_seals_a_pending_copy_with_the_old_key() {
   let _scratch = Scratch::new();
   let rt = tokio::runtime::Runtime::new().unwrap();

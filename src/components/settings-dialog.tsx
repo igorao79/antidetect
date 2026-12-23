@@ -186,6 +186,8 @@ const SECTIONS: Array<{
       "settings.privacy.consistencyWarningDescription",
       "settings.privacy.vpnExtensionWarning",
       "settings.privacy.vpnExtensionWarningDescription",
+      "lastExit.setting",
+      "lastExit.settingDescription",
     ],
   },
   {
@@ -1093,6 +1095,15 @@ export function SettingsDialog({
                     }
                     onCheckedChange={(v) =>
                       update({ vpn_extension_warning_disabled: !v })
+                    }
+                  />
+                  <SwitchRow
+                    id="settings-exit-change-warning"
+                    label={t("lastExit.setting")}
+                    description={t("lastExit.settingDescription")}
+                    checked={!(settings.exit_change_warning_disabled ?? false)}
+                    onCheckedChange={(v) =>
+                      update({ exit_change_warning_disabled: !v })
                     }
                   />
                 </SettingsCard>

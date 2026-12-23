@@ -44,7 +44,7 @@ fn file() -> PathBuf {
 }
 
 /// The server this app syncs with now.
-pub(super) fn server_in_use() -> Option<String> {
+pub(crate) fn server_in_use() -> Option<String> {
   crate::settings_manager::SettingsManager::instance()
     .load_settings()
     .ok()?

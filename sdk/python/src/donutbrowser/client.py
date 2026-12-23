@@ -312,6 +312,8 @@ class DonutClient:
         dns_server: Optional[str] = None,
         status_id: Optional[str] = None,
         start_urls: Optional[Sequence[str]] = None,
+        save_traffic: Optional[bool] = None,
+        block_images: Optional[bool] = None,
     ) -> ApiProfileResponse:
         """POST /v1/profiles
 
@@ -322,7 +324,10 @@ class DonutClient:
         ``tls://host[:port]``, ``tcp://host[:port]`` or a bare ``host[:port]``;
         a bare address of a well-known resolver such as ``"1.1.1.1"`` uses its
         DNS over HTTPS endpoint. ``status_id`` comes from :meth:`list_statuses`;
-        ``start_urls`` is at most 20 http(s) URLs.
+        ``start_urls`` is at most 20 http(s) URLs. ``save_traffic`` is for
+        ``"camoufox"`` and ``"fury"`` only: in Camoufox videos wait for a click
+        on the page, which a site can notice. ``block_images`` loads no
+        pictures.
         """
         return self._request(
             "POST",
@@ -343,6 +348,8 @@ class DonutClient:
                 dns_server=dns_server,
                 status_id=status_id,
                 start_urls=list(start_urls) if start_urls is not None else None,
+                save_traffic=save_traffic,
+                block_images=block_images,
             ),
         )
 
@@ -366,6 +373,8 @@ class DonutClient:
         status_id: Optional[str] = None,
         start_urls: Optional[Sequence[str]] = None,
         launch_args: Optional[Sequence[str]] = None,
+        save_traffic: Optional[bool] = None,
+        block_images: Optional[bool] = None,
     ) -> ApiProfileResponse:
         """PUT /v1/profiles/{id}
 
@@ -374,7 +383,8 @@ class DonutClient:
         one; leaving either unset changes nothing. ``dns_server=""`` lets the
         proxy resolve names again, ``status_id=""`` clears the status,
         ``start_urls=[]`` removes the start pages, and ``launch_args=[]``
-        removes the Wayfern launch arguments.
+        removes the Wayfern launch arguments. ``save_traffic`` and
+        ``block_images`` take effect at the next launch.
         """
         return self._request(
             "PUT",
@@ -398,6 +408,8 @@ class DonutClient:
                 status_id=status_id,
                 start_urls=list(start_urls) if start_urls is not None else None,
                 launch_args=list(launch_args) if launch_args is not None else None,
+                save_traffic=save_traffic,
+                block_images=block_images,
             ),
         )
 
