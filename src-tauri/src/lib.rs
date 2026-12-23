@@ -195,6 +195,7 @@ pub mod dns_blocklist;
 mod domain_index;
 mod downloaded_browsers_registry;
 mod downloader;
+mod engine_upkeep;
 mod engine_version;
 mod entity_trash;
 mod ephemeral_dirs;
@@ -243,6 +244,7 @@ mod profile_templates;
 mod profile_totp;
 mod profile_window;
 mod profiles_export;
+mod protected_video;
 mod proxy_distribution;
 mod proxy_expiry;
 mod proxy_generator;
@@ -3302,6 +3304,7 @@ pub fn run_with_builder(
         {
           log::warn!("Per-profile app sweep task failed err=\"{e}\"");
         }
+        engine_upkeep::at_startup().await;
       });
 
       if !e2e_automation_enabled() {

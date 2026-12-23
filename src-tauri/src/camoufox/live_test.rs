@@ -505,3 +505,60 @@ async fn what_the_traffic_switches_save() {
     }
   }
 }
+
+/// The module a new profile is given works without a download: nothing but the
+/// test's own site answers here.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "needs OWL_CAMOUFOX_APP and OWL_WIDEVINE, a folder with a Widevine module"]
+async fn a_new_profile_plays_protected_video_with_the_module_of_another() {
+  const ASK: &str = "navigator.requestMediaKeySystemAccess('com.widevine.alpha', \
+    [{ initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs=\"avc1.42E01E\"' }] }]) \
+    .then(access => access.createMediaKeys()).then(() => 'works', e => e.name)";
+  let cache = tempfile::tempdir().unwrap();
+  let _guard = crate::app_dirs::set_test_cache_dir(cache.path().to_path_buf());
+  let given = PathBuf::from(std::env::var_os("OWL_WIDEVINE").expect("OWL_WIDEVINE"));
+  let manifest = std::fs::read_to_string(given.join("manifest.json")).unwrap();
+  let manifest: Value = serde_json::from_str(&manifest).unwrap();
+  let version = manifest["version"].as_str().unwrap();
+
+  // As Firefox leaves it: one folder, and the preferences that describe it.
+  let first = tempfile::tempdir().unwrap();
+  let module = first.path().join("gmp-widevinecdm").join(version);
+  std::fs::create_dir_all(&module).unwrap();
+  let library = given.join("_platform_specific/mac_arm64/libwidevinecdm.dylib");
+  for file in [
+    given.join("manifest.json"),
+    library.with_extension("dylib.sig"),
+    library,
+  ] {
+    std::fs::copy(&file, module.join(file.file_name().unwrap())).unwrap();
+  }
+  let prefs = format!(
+    "user_pref(\"media.gmp-widevinecdm.version\", \"{version}\");\n\
+     user_pref(\"media.gmp-widevinecdm.abi\", \"aarch64-gcc3\");\n\
+     user_pref(\"media.gmp-widevinecdm.hashValue\", \"0\");\n"
+  );
+  std::fs::write(first.path().join("prefs.js"), prefs).unwrap();
+
+  let executable = executable();
+  let persona = persona(&executable);
+  let (proxy, _) = listener().await;
+  let without = tempfile::tempdir().unwrap();
+  let with = tempfile::tempdir().unwrap();
+  let handed = crate::protected_video::hand_on("camoufox", first.path(), with.path());
+  assert_eq!(handed.as_deref(), Some(version));
+
+  let mut answers = Vec::new();
+  for profile in [&without, &with] {
+    let mut browser = Browser::start(&executable, &persona, profile.path(), proxy, &[]).await;
+    let tab = browser.open("http://localhost/").await;
+    let asked = format!("Promise.race([{ASK}, new Promise(r => setTimeout(r, 20000, 'waits'))])");
+    let answer = browser.evaluate(&tab, &asked).await;
+    println!("protected video: {answer}");
+    answers.push(answer);
+    browser.quit().await;
+  }
+  assert_ne!(answers[0], "works", "the first one has no module");
+  assert_eq!(answers[1], "works");
+}

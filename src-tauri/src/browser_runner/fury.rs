@@ -129,6 +129,7 @@ impl BrowserRunner {
       crate::ephemeral_dirs::get_effective_profile_path(&updated_profile, &profiles_dir);
     std::fs::create_dir_all(&profile_data_path)?;
     crate::engine_version::check_profile_files("fury", &version.full, &profile_data_path)?;
+    crate::protected_video::before_launch(profile, &profile_data_path).await;
     if let Some(bookmarks) = crate::group_bookmarks::bookmarks_for(profile) {
       if let Err(e) = crate::group_bookmarks::apply_managed_folder(&profile_data_path, &bookmarks) {
         log::warn!("Fury bookmarks not applied profile={} err={e}", profile.id);

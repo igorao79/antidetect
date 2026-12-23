@@ -1146,6 +1146,7 @@ impl Downloader {
         log::warn!("Failed to create version.json for Camoufox: {e}");
       }
     }
+    crate::engine_upkeep::after_install(&browser_str, &version).await;
     log::info!(
       "Browser installed browser={} version={} elapsed_ms={}",
       Plain(&browser_str),

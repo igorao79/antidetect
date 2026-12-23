@@ -6,11 +6,17 @@
 //! Dock label says "Camoufox".
 //!
 //! This module makes a clone of the browser bundle per profile (an APFS clone
-//! when the volume supports it, so the 2.4 GB build shares its blocks), gives
-//! it the profile's name and a generated icon, and ad-hoc signs the outer
-//! bundle. The launch uses the clone's executable; the browser keeps its
-//! profile and build, but macOS now sees a separate application per profile.
-//! Fury's clone sits beside Camoufox's in the same cache, one per profile.
+//! when the volume supports it, so it shares the build's blocks), gives it the
+//! profile's name and a generated icon, and ad-hoc signs it. The launch uses
+//! the clone's executable; the browser keeps its profile and build, but macOS
+//! now sees a separate application per profile. Fury's clone sits beside
+//! Camoufox's in the same cache, one per profile.
+//!
+//! Signing the code inside a bundle writes every executable anew, 205 MB of
+//! Camoufox and 243 MB of Fury that no longer share blocks with the build. The
+//! result is the same for every profile, so only the first clone of a build is
+//! signed throughout; the next ones are clones of a signed one and get their
+//! own signature on the outside alone.
 //!
 //! The clone is cache, not profile data: it lives under the app cache, is
 //! rebuilt when the source build, its hooked resources or the profile's
@@ -30,7 +36,7 @@ use crate::profile::BrowserProfile;
 
 /// Bumped when the bundle layout or the icon renderer changes, so existing
 /// clones are rebuilt on the next launch.
-const FORMAT_VERSION: u32 = 3;
+const FORMAT_VERSION: u32 = 4;
 const CACHE_DIR: &str = "camoufox-profile-apps";
 const APP_NAME: &str = "Owl.app";
 const STAMP_FILE: &str = ".owl-profile-app.json";
@@ -41,7 +47,7 @@ const TRASH_PREFIX: &str = ".trash-";
 /// build before it is cloned (`search.rs`, `hook.rs`, `last_window.rs`,
 /// `profile_identity.rs`, `bundled_fonts.rs`). A clone copies them once, so
 /// the stamp carries their contents: a hook changed by a later Owl release, or
-/// fonts shadowed again after a macOS update, rebuilds the clone.
+/// other fonts after a macOS update, rebuilds the clone.
 const HOOKED_RESOURCES: &[&str] = &[
   "camoufox.cfg",
   "distribution/policies.json",
@@ -55,6 +61,8 @@ const HOOKED_RESOURCES: &[&str] = &[
 static PREPARE_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
   std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
 static TRASH_COUNTER: AtomicU64 = AtomicU64::new(0);
+/// The builds whose hooks this run of Owl has brought up to date.
+static PATCHED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct BundleStamp {
@@ -66,6 +74,60 @@ struct BundleStamp {
   name: String,
   color: String,
   bundle_id: String,
+}
+
+impl BundleStamp {
+  /// Whether both clones are of one build with the same hooks and fonts, and
+  /// so hold the same code.
+  fn same_build(&self, other: &Self) -> bool {
+    self.format == other.format
+      && self.source == other.source
+      && self.info_modified == other.info_modified
+      && self.executable_modified == other.executable_modified
+      && self.resources == other.resources
+  }
+}
+
+/// The clone a profile needs: what it is made of and where it goes.
+struct WantedApp {
+  source: PathBuf,
+  relative: PathBuf,
+  dir: PathBuf,
+  stamp: BundleStamp,
+}
+
+impl WantedApp {
+  /// `None` when the browser does not come in a bundle, or is a clone already.
+  fn new(profile: &BrowserProfile, source_executable: &Path) -> Option<Self> {
+    let source = bundle_root(source_executable)?;
+    if source.starts_with(cache_root()) {
+      return None;
+    }
+    let relative = relative_executable(&source, source_executable)?;
+    let stamp = BundleStamp {
+      format: FORMAT_VERSION,
+      source: source.to_string_lossy().to_string(),
+      info_modified: modified_secs(&source.join("Contents/Info.plist")),
+      executable_modified: modified_secs(&source.join(&relative)),
+      resources: hooked_resources_digest(&source),
+      name: display_name(&profile.name),
+      color: crate::camoufox::profile_identity::profile_color(profile),
+      bundle_id: bundle_identifier(profile),
+    };
+    Some(Self {
+      dir: cache_root().join(profile.id.to_string()),
+      source,
+      relative,
+      stamp,
+    })
+  }
+
+  /// The clone's executable, when the clone on disk is the wanted one.
+  fn ready(&self) -> Option<PathBuf> {
+    let executable = self.dir.join(APP_NAME).join(&self.relative);
+    (read_stamp(&self.dir).as_ref() == Some(&self.stamp) && executable.is_file())
+      .then_some(executable)
+  }
 }
 
 /// What the startup sweep decides for one entry of the cache.
@@ -91,18 +153,44 @@ fn prepare_lock() -> MutexGuard<'static, ()> {
     .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Run `change` while no launch copies or patches a shared build.
+pub(crate) fn with_build_lock<T>(change: impl FnOnce() -> T) -> T {
+  let _preparing = prepare_lock();
+  change()
+}
+
+fn patched_builds() -> MutexGuard<'static, Vec<PathBuf>> {
+  PATCHED
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Patch the shared build with `patch_build`, then return the executable a
 /// launch must use. On macOS this is the clone's `Contents/MacOS/camoufox`;
 /// everywhere else, and whenever the clone cannot be prepared, it is the
 /// original executable. Both steps run under one lock, so two launches never
 /// patch the build at once and a clone never copies a half-patched build.
+///
+/// A clone that is ready does not wait for the lock, which another profile may
+/// hold for as long as signing its clone takes. The build must have been
+/// patched in this run of Owl: a hook of this release may be missing before.
 pub fn prepare_profile_app(
   profile: &BrowserProfile,
   source_executable: &Path,
   patch_build: impl FnOnce(),
 ) -> Result<PathBuf, String> {
+  let source = source_executable.to_path_buf();
+  let patched = patched_builds().contains(&source);
+  if cfg!(target_os = "macos") && patched {
+    if let Some(ready) = WantedApp::new(profile, source_executable).and_then(|app| app.ready()) {
+      return Ok(ready);
+    }
+  }
   let _preparing = prepare_lock();
   patch_build();
+  if !patched {
+    patched_builds().push(source);
+  }
   if !cfg!(target_os = "macos") {
     return Ok(source_executable.to_path_buf());
   }
@@ -110,73 +198,104 @@ pub fn prepare_profile_app(
 }
 
 fn prepare_locked(profile: &BrowserProfile, source_executable: &Path) -> Result<PathBuf, String> {
-  let Some(source_bundle) = bundle_root(source_executable) else {
+  let Some(wanted) = WantedApp::new(profile, source_executable) else {
     return Ok(source_executable.to_path_buf());
   };
-  if source_bundle.starts_with(cache_root()) {
-    return Ok(source_executable.to_path_buf());
+  if let Some(ready) = wanted.ready() {
+    return Ok(ready);
   }
-  let Some(relative) = relative_executable(&source_bundle, source_executable) else {
-    return Ok(source_executable.to_path_buf());
+  let started = std::time::Instant::now();
+  // The profile's own clone from before a rename or a new colour serves too.
+  let earlier = read_stamp(&wanted.dir)
+    .filter(|stamp| stamp.same_build(&wanted.stamp))
+    .map(|_| move_to_trash(&wanted.dir));
+  let signed = earlier
+    .as_ref()
+    .map(|dir| dir.join(APP_NAME))
+    .filter(|app| app.is_dir())
+    .or_else(|| signed_clone(&wanted.stamp, &wanted.dir));
+  let from_signed = match signed {
+    Some(clone) => match make_clone(profile, &wanted, &clone, CodeInside::Signed) {
+      Ok(()) => true,
+      Err(e) => {
+        log::warn!("Per-profile app not made from another err=\"{e}\"");
+        false
+      }
+    },
+    None => false,
   };
-
-  let name = display_name(&profile.name);
-  let color = crate::camoufox::profile_identity::profile_color(profile);
-  let bundle_id = bundle_identifier(profile);
-  let wanted = BundleStamp {
-    format: FORMAT_VERSION,
-    source: source_bundle.to_string_lossy().to_string(),
-    info_modified: modified_secs(&source_bundle.join("Contents/Info.plist")),
-    executable_modified: modified_secs(&source_bundle.join(&relative)),
-    resources: hooked_resources_digest(&source_bundle),
-    name: name.clone(),
-    color: color.clone(),
-    bundle_id: bundle_id.clone(),
-  };
-
-  let dir = cache_root().join(profile.id.to_string());
-  let app = dir.join(APP_NAME);
-  let executable = app.join(&relative);
-  if read_stamp(&dir).as_ref() == Some(&wanted) && executable.is_file() {
-    return Ok(executable);
+  if let Some(Err(e)) = earlier.map(std::fs::remove_dir_all) {
+    log::debug!("Earlier per-profile app not removed err=\"{e}\"");
   }
-
-  if dir.exists() {
-    std::fs::remove_dir_all(&dir)
-      .map_err(|e| format!("Failed to replace profile app {}: {e}", dir.display()))?;
-  }
-  std::fs::create_dir_all(&dir)
-    .map_err(|e| format!("Failed to create profile app cache {}: {e}", dir.display()))?;
-
-  let prepared = (|| -> Result<(), String> {
-    clone_bundle(&source_bundle, &app, &relative)?;
-    set_bundle_identity(&app, &name, &bundle_id)?;
-    let svg = icon_svg(
-      &name,
-      &crate::camoufox::profile_identity::badge_from_name(&name),
-      &color,
-    );
-    if let Err(e) = write_icns(&app, &svg, &dir) {
-      log::warn!("Profile app icon not generated, keeping the browser's icon err=\"{e}\"");
-      copy_fallback_icon(&app, &source_bundle, fallback_icon(profile));
-    }
-    remove_quarantine(&app);
-    sign_bundle(&app)?;
-    register_bundle(&app);
-    write_stamp(&dir, &wanted)?;
-    Ok(())
-  })();
-
-  if let Err(e) = prepared {
-    let _ = std::fs::remove_dir_all(&dir);
-    return Err(e);
+  if !from_signed {
+    make_clone(profile, &wanted, &wanted.source, CodeInside::Unsigned)?;
   }
   log::info!(
-    "Prepared per-profile app profile={} bundle_id={}",
+    "Prepared per-profile app profile={} bundle_id={} shares_code={from_signed} elapsed_ms={}",
     profile.id,
-    bundle_id
+    wanted.stamp.bundle_id,
+    started.elapsed().as_millis()
   );
-  Ok(executable)
+  Ok(wanted.dir.join(APP_NAME).join(&wanted.relative))
+}
+
+/// The app of another profile made from the same build, whose code is signed.
+/// Its browser may be running: a bundle is only read.
+fn signed_clone(wanted: &BundleStamp, own_dir: &Path) -> Option<PathBuf> {
+  std::fs::read_dir(cache_root())
+    .ok()?
+    .filter_map(Result::ok)
+    .map(|entry| entry.path())
+    .filter(|dir| dir != own_dir)
+    .filter(|dir| {
+      dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| uuid::Uuid::parse_str(name).is_ok())
+    })
+    .find(|dir| read_stamp(dir).is_some_and(|stamp| stamp.same_build(wanted)))
+    .map(|dir| dir.join(APP_NAME))
+    .filter(|app| app.is_dir())
+}
+
+/// Make the clone of `wanted` out of the bundle at `from`.
+fn make_clone(
+  profile: &BrowserProfile,
+  wanted: &WantedApp,
+  from: &Path,
+  code: CodeInside,
+) -> Result<(), String> {
+  let dir = &wanted.dir;
+  let app = dir.join(APP_NAME);
+  let stamp = &wanted.stamp;
+  if dir.exists() {
+    std::fs::remove_dir_all(dir)
+      .map_err(|e| format!("Failed to replace profile app {}: {e}", dir.display()))?;
+  }
+  std::fs::create_dir_all(dir)
+    .map_err(|e| format!("Failed to create profile app cache {}: {e}", dir.display()))?;
+
+  let made = (|| -> Result<(), String> {
+    clone_bundle(from, &app, &wanted.relative)?;
+    set_bundle_identity(&app, &stamp.name, &stamp.bundle_id)?;
+    let svg = icon_svg(
+      &stamp.name,
+      &crate::camoufox::profile_identity::badge_from_name(&stamp.name),
+      &stamp.color,
+    );
+    if let Err(e) = write_icns(&app, &svg, dir) {
+      log::warn!("Profile app icon not generated, keeping the browser's icon err=\"{e}\"");
+      copy_fallback_icon(&app, &wanted.source, fallback_icon(profile));
+    }
+    remove_quarantine(&app);
+    sign_bundle(&app, code)?;
+    register_bundle(&app);
+    write_stamp(dir, stamp)
+  })();
+  if made.is_err() {
+    let _ = std::fs::remove_dir_all(dir);
+  }
+  made
 }
 
 /// Remove the cached bundle of a deleted profile. Best effort: the cache is
@@ -202,9 +321,9 @@ pub fn remove_profile_app(profile_id: &str) {
 }
 
 /// Remove the clones no launch can use again: of a deleted profile, of a
-/// Camoufox build that is gone (an APFS clone keeps the old build's blocks
-/// allocated), without a readable stamp, and trash left by an interrupted
-/// removal. A profile whose browser runs keeps its clone.
+/// Camoufox build that is gone or has been changed since (an APFS clone keeps
+/// the old build's blocks allocated), without a readable stamp, and trash left
+/// by an interrupted removal. A profile whose browser runs keeps its clone.
 pub fn sweep_profile_apps() {
   if !cfg!(target_os = "macos") {
     return;
@@ -281,7 +400,9 @@ fn clone_fate(dir: &Path, profiles: &ProfileStates) -> CloneFate {
     return CloneFate::Remove;
   }
   match read_stamp(dir) {
-    Some(stamp) if Path::new(&stamp.source).is_dir() => CloneFate::Keep,
+    Some(stamp) if stamp.format == FORMAT_VERSION && Path::new(&stamp.source).is_dir() => {
+      CloneFate::Keep
+    }
     _ => CloneFate::Remove,
   }
 }
@@ -479,7 +600,7 @@ fn run_best_effort(mut command: Command, what: &str) {
 /// app launches either way.
 fn register_bundle(app: &Path) {
   let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
-  if !Path::new(lsregister).is_file() {
+  if cfg!(test) || !Path::new(lsregister).is_file() {
     return;
   }
   let mut command = Command::new(lsregister);
@@ -653,41 +774,39 @@ fn remove_quarantine(app: &Path) {
   run_best_effort(xattr, "Removing quarantine from the per-profile app");
 }
 
+/// Whether the executables inside a bundle carry their ad-hoc signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodeInside {
+  Signed,
+  Unsigned,
+}
+
 /// Ad-hoc signs the clone, keeping its entitlements (camera, microphone) but
 /// not the hardened runtime and library validation of a Developer ID build
 /// such as Fury's: an ad-hoc main executable under library validation refuses
 /// the libraries that keep their Developer ID signature.
-fn sign_bundle(app: &Path) -> Result<(), String> {
-  let signed = Command::new("/usr/bin/codesign")
-    .args([
-      "--force",
-      "--deep",
-      "--sign",
-      "-",
-      "--preserve-metadata=entitlements",
-    ])
-    .arg(app)
-    .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .status()
-    .map(|s| s.success())
-    .unwrap_or(false);
-  if signed {
-    return Ok(());
-  }
-  let retried = Command::new("/usr/bin/codesign")
-    .args(["--force", "--deep", "--sign", "-"])
-    .arg(app)
-    .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .status()
-    .map(|s| s.success())
-    .unwrap_or(false);
-  if retried {
+fn sign_bundle(app: &Path, code: CodeInside) -> Result<(), String> {
+  let deep: &[&str] = match code {
+    CodeInside::Signed => &[],
+    CodeInside::Unsigned => &["--deep"],
+  };
+  let keep_entitlements = "--preserve-metadata=entitlements";
+  if codesign(app, &[deep, &[keep_entitlements]].concat()) || codesign(app, deep) {
     Ok(())
   } else {
     Err("codesign could not sign the per-profile app".to_string())
   }
+}
+
+fn codesign(app: &Path, options: &[&str]) -> bool {
+  Command::new("/usr/bin/codesign")
+    .args(["--force", "--sign", "-"])
+    .args(options)
+    .arg(app)
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .status()
+    .is_ok_and(|status| status.success())
 }
 
 #[cfg(test)]
@@ -935,6 +1054,186 @@ mod tests {
     assert!(clone_bundle(&empty, &broken, Path::new("Contents/MacOS/camoufox")).is_err());
   }
 
+  #[test]
+  fn the_sweep_removes_a_clone_an_earlier_owl_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("Camoufox.app");
+    std::fs::create_dir_all(&source).unwrap();
+    let dir = clone_dir(tmp.path(), PROFILE_ID, Some(&source));
+    let stamp = BundleStamp {
+      format: FORMAT_VERSION - 1,
+      ..read_stamp(&dir).unwrap()
+    };
+    write_stamp(&dir, &stamp).unwrap();
+    assert_eq!(
+      clone_fate(&dir, &states(&[PROFILE_ID], &[])),
+      CloneFate::Remove
+    );
+    assert_eq!(
+      clone_fate(&dir, &states(&[PROFILE_ID], &[PROFILE_ID])),
+      CloneFate::Keep
+    );
+  }
+
+  /// A bundle of two system programs, one beside the other as Firefox's are.
+  #[cfg(target_os = "macos")]
+  fn small_build(root: &Path) -> PathBuf {
+    let programs = root.join("Camoufox.app/Contents/MacOS");
+    std::fs::create_dir_all(&programs).unwrap();
+    std::fs::create_dir_all(root.join("Camoufox.app/Contents/Resources")).unwrap();
+    std::fs::copy("/bin/echo", programs.join("camoufox")).unwrap();
+    std::fs::copy("/bin/ls", programs.join("helper")).unwrap();
+    std::fs::write(
+      root.join("Camoufox.app/Contents/Info.plist"),
+      r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+        <key>CFBundleExecutable</key><string>camoufox</string>
+        <key>CFBundleIdentifier</key><string>org.example.camoufox</string>
+        <key>CFBundlePackageType</key><string>APPL</string></dict></plist>"#,
+    )
+    .unwrap();
+    programs.join("camoufox")
+  }
+
+  #[cfg(target_os = "macos")]
+  fn verifies(app: &Path) -> bool {
+    Command::new("/usr/bin/codesign")
+      .args(["--verify", "--deep", "--strict"])
+      .arg(app)
+      .status()
+      .unwrap()
+      .success()
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn the_next_apps_of_a_build_take_their_signed_code_from_the_first() {
+    let cache = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_cache_dir(cache.path().to_path_buf());
+    let build = tempfile::tempdir().unwrap();
+    let source = small_build(build.path());
+    let named = |name: &str| BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: name.to_string(),
+      ..profile()
+    };
+    let (first, second) = (named("First"), named("Second"));
+    let first_app = prepare_profile_app(&first, &source, || {}).unwrap();
+    let signed = std::fs::read(first_app.with_file_name("helper")).unwrap();
+
+    // Nothing of the build's own code may be needed any more.
+    std::fs::write(source.with_file_name("helper"), b"not a program").unwrap();
+    let second_app = prepare_profile_app(&second, &source, || {}).unwrap();
+    let renamed = BrowserProfile {
+      name: "Renamed".to_string(),
+      ..first
+    };
+    let renamed_app = prepare_profile_app(&renamed, &source, || {}).unwrap();
+
+    for (executable, name) in [(&second_app, "Second"), (&renamed_app, "Renamed")] {
+      let app = bundle_root(executable).unwrap();
+      assert_eq!(
+        std::fs::read(executable.with_file_name("helper")).unwrap(),
+        signed
+      );
+      assert!(verifies(&app), "{name}");
+      let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+      assert!(plist.contains(name), "{plist}");
+    }
+    let kept = std::fs::read_dir(cache_root()).unwrap().count();
+    assert_eq!(kept, 2, "the clone from before the rename is gone");
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn a_ready_app_does_not_wait_for_another_that_is_being_made() {
+    let cache = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_cache_dir(cache.path().to_path_buf());
+    let build = tempfile::tempdir().unwrap();
+    let source = small_build(build.path());
+    let ready = prepare_profile_app(&profile(), &source, || {}).unwrap();
+
+    let _another_is_being_made = prepare_lock();
+    let again = prepare_profile_app(&profile(), &source, || panic!("the build is patched again"));
+    assert_eq!(again.unwrap(), ready);
+  }
+
+  /// What `codesign` says of a program: its entitlements, or its code hash.
+  #[cfg(target_os = "macos")]
+  fn described(program: &Path, option: &[&str]) -> String {
+    let output = Command::new("/usr/bin/codesign")
+      .arg("--display")
+      .args(option)
+      .arg(program)
+      .output()
+      .unwrap();
+    let said = [output.stdout, output.stderr].concat();
+    String::from_utf8_lossy(&said).to_string()
+  }
+
+  #[cfg(target_os = "macos")]
+  fn code_hash(library: &Path) -> String {
+    let said = described(library, &["--verbose=4"]);
+    let hash = said.lines().find(|line| line.starts_with("CDHash="));
+    hash.expect("a code hash").to_string()
+  }
+
+  /// Where on the disk a file begins. Clones share it until one is written.
+  #[cfg(target_os = "macos")]
+  fn disk_offset(file: &Path) -> i64 {
+    use std::os::fd::AsRawFd;
+    let file = std::fs::File::open(file).unwrap();
+    // SAFETY: a plain C struct of integers, and a descriptor that is open.
+    let mut place: libc::log2phys = unsafe { std::mem::zeroed() };
+    let done = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_LOG2PHYS, &mut place) };
+    assert_ne!(done, -1, "{}", std::io::Error::last_os_error());
+    place.l2p_devoffset
+  }
+
+  /// Another profile's app of a build that already has one: made of the first
+  /// one's signed code, whole, and still allowed the camera and microphone.
+  #[cfg(target_os = "macos")]
+  fn check_second_app(first: &Path, source: &Path, engine: &str) {
+    let second = BrowserProfile {
+      id: uuid::Uuid::new_v4(),
+      name: "Second".to_string(),
+      browser: engine.to_string(),
+      ..profile()
+    };
+    let started = std::time::Instant::now();
+    let executable = prepare_profile_app(&second, source, || {}).unwrap();
+    println!("second {engine} app in {:?}", started.elapsed());
+    let app = bundle_root(&executable).unwrap();
+    assert!(verifies(&app), "the second app's signature does not verify");
+    // A build with the hardened runtime asks for them this way (Fury), one
+    // without it with the texts of its Info.plist alone (Camoufox). Fury has
+    // those texts in its translations.
+    let allowed = |program: &Path| {
+      let entitlements = described(program, &["--entitlements", "-"]);
+      ["device.camera", "device.audio-input"].map(|device| entitlements.contains(device))
+    };
+    assert_eq!(allowed(&executable), allowed(source));
+    if engine == "camoufox" {
+      let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+      for text in ["NSCameraUsageDescription", "NSMicrophoneUsageDescription"] {
+        assert!(plist.contains(text), "{plist}");
+      }
+    }
+    let library = if engine == "fury" {
+      "Contents/Frameworks/Fury Framework.framework/Fury Framework"
+    } else {
+      "Contents/MacOS/XUL"
+    };
+    let (first, second) = (bundle_root(first).unwrap().join(library), app.join(library));
+    assert_eq!(code_hash(&first), code_hash(&second));
+    assert_eq!(
+      disk_offset(&first),
+      disk_offset(&second),
+      "the library was written anew"
+    );
+    let output = Command::new(&executable).arg("--version").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+  }
+
   /// A real Camoufox build can be cloned and signed. The test is opt-in: it
   /// copies a 2.4 GB app and runs codesign, so CI and a normal `cargo test`
   /// must not pay for it. Run with:
@@ -980,6 +1279,12 @@ mod tests {
     assert!(verify.success(), "the clone's signature does not verify");
     let output = Command::new(&executable).arg("--version").output().unwrap();
     assert!(output.status.success(), "{:?}", output);
+    #[cfg(target_os = "macos")]
+    check_second_app(
+      &executable,
+      &Path::new(&source).join("Contents/MacOS/camoufox"),
+      "camoufox",
+    );
   }
 
   /// A real Fury core (Developer ID signed, hardened runtime) can be cloned,
@@ -1014,5 +1319,7 @@ mod tests {
     assert!(verify.success(), "the clone's signature does not verify");
     let output = Command::new(&executable).arg("--version").output().unwrap();
     assert!(output.status.success(), "{:?}", output);
+    #[cfg(target_os = "macos")]
+    check_second_app(&executable, &source.join("Contents/MacOS/Fury"), "fury");
   }
 }

@@ -11,6 +11,7 @@ use crate::proxy_manager::PROXY_MANAGER;
 pub(crate) async fn settle(app_handle: &tauri::AppHandle, profile: &BrowserProfile) {
   let id = profile.id.to_string();
   crate::profile::activity::stopped(&id);
+  crate::protected_video::after_exit(profile).await;
   if profile.ephemeral && !profile.password_protected {
     crate::ephemeral_dirs::remove_ephemeral_dir(&id);
   }

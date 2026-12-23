@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -9,6 +9,12 @@ use std::time::SystemTime;
 
 use super::types::{SyncError, SyncResult};
 use crate::profile::seal_salt::FILE_NAME as SALT_FILE_NAME;
+
+/// The browsers' media modules. Matched in any case, as the file systems of
+/// macOS and Windows would.
+const WIDEVINE_FURY: &str = "**/WidevineCdm/**";
+const WIDEVINE_CAMOUFOX: &str = "**/gmp-widevinecdm/**";
+const OPENH264_CAMOUFOX: &str = "**/gmp-gmpopenh264/**";
 
 /// Default exclude patterns for volatile browser profile files.
 /// Patterns use `**/` prefix to match at any directory depth, since the sync
@@ -36,6 +42,11 @@ pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[
   "**/optimization_guide_model_store/**",
   "**/Safe Browsing/**",
   "**/component_crx_cache/**",
+  // The browsers' media modules (Widevine, OpenH264), some 40 MB of programs
+  // for this computer's system. Each computer gets its own.
+  WIDEVINE_FURY,
+  WIDEVINE_CAMOUFOX,
+  OPENH264_CAMOUFOX,
   "**/cache2/**",
   "**/startupCache/**",
   "**/safebrowsing/**",
@@ -227,7 +238,10 @@ impl HashCache {
 fn build_exclude_globset(patterns: &[String]) -> SyncResult<GlobSet> {
   let mut builder = GlobSetBuilder::new();
   for pattern in patterns {
-    let glob = Glob::new(pattern)
+    let module = [WIDEVINE_FURY, WIDEVINE_CAMOUFOX, OPENH264_CAMOUFOX].contains(&pattern.as_str());
+    let glob = GlobBuilder::new(pattern)
+      .case_insensitive(module)
+      .build()
       .map_err(|e| SyncError::InvalidData(format!("Invalid exclude pattern '{}': {e}", pattern)))?;
     builder.add(glob);
   }
@@ -1156,6 +1170,30 @@ mod tests {
 
     assert_eq!(manifest.files.len(), 1);
     assert_eq!(manifest.files[0].path, "file1.txt");
+  }
+
+  #[test]
+  fn the_browsers_modules_stay_on_their_computer() {
+    let mut manifest = SyncManifest::new("p".to_string(), Vec::new());
+    let entry = |path: &str| ManifestFileEntry {
+      path: path.to_string(),
+      size: 1,
+      mtime: 1,
+      hash: "h".to_string(),
+    };
+    manifest.files = vec![
+      entry("profile/WidevineCdm/4.10.3112.0/manifest.json"),
+      entry("profile/widevinecdm/4.10.3112.0/manifest.json"),
+      entry("profile/GMP-WidevineCdm/4.10.3112.0/libwidevinecdm.dylib"),
+      entry("profile/gmp-gmpopenh264/2.6.0/libgmpopenh264.dylib"),
+      entry("profile/storage/default/https+++a.test/idb/data.sqlite"),
+    ];
+    drop_excluded(&mut manifest);
+    let left: Vec<&str> = manifest.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+      left,
+      ["profile/storage/default/https+++a.test/idb/data.sqlite"]
+    );
   }
 
   #[test]

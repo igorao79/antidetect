@@ -148,13 +148,17 @@ Fork-specific rules:
   stable across renames and recolours; LaunchServices is told to re-read the rebuilt bundle so
   the Dock icon/name still changes. The clone is ad-hoc signed, and macOS keys an ad-hoc app's
   camera and microphone grants to its code hash, so a rebuilt clone (rename, recolour, a new
-  build or hook) asks for them again. The build hooks are applied to the source before cloning and the clone is
-  deep-signed after every resource change. The clone is an APFS clonefile in the app cache
+  build or hook) asks for them again. The build hooks are applied to the source before cloning.
+  The clone is an APFS clonefile in the app cache
   (a full copy only when the filesystem cannot clone), rebuilt when the source build, the
   hooked resources it copied (`camoufox.cfg`, `policies.json`, `owl.js`, the fonts marker) or
   the profile name/colour change, and removed with the profile; a startup sweep removes clones
-  of deleted profiles and of builds that are gone, since an APFS clone keeps the old build's
-  blocks. On other platforms the executable stays the shared build; this bundle-name/icon
+  of deleted profiles, of builds that are gone and of an earlier `FORMAT_VERSION`, since an APFS
+  clone keeps the old build's blocks. Signing the code inside a clone writes it anew (205 MB of
+  Camoufox, 243 MB of Fury per profile), and the result is the same for every profile, so only
+  the first clone of a build is signed with `--deep`: the next ones are clones of a signed clone
+  and are signed on the outside alone (0.7 MB and 0.1 MB of their own, the same code hashes). A
+  clone that is ready does not wait for one being made. On other platforms the executable stays the shared build; this bundle-name/icon
   layer and the existing title/badge/colour layer are macOS-only. A Fury launch runs from
   such a clone too (`com.owl.fury.<id>`, same cache, `browser_runner/fury.rs`); Fury's core is
   Developer ID signed with hardened runtime and library validation, so clones are re-signed
@@ -564,15 +568,41 @@ Fork-specific rules:
   fonts this Mac has (SF, Helvetica, Arial, Georgia: 476 files on macOS 26). A profile posing as
   another OS (`navigator.platform` not a Mac one) shaped text with the bundled file while
   WebRender drew the installed font's glyphs, so tabs, the address bar and fallback text such
-  as Cyrillic showed other characters. Before a launch those files move to
-  `Resources/fonts-shadowed` once per build and macOS version (`.owl-checked` holds the build);
-  fonts the Mac lacks (Calibri, Segoe UI) stay bundled. `drawWindow` renders correctly either
+  as Cyrillic showed other characters. Those files are deleted once per build and macOS version
+  (846 MB; earlier versions moved them to `Resources/fonts-shadowed`, where `.owl-checked` holds
+  the build). `.owl-removed.json` there lists what was deleted, with its SHA-256 and the
+  release's zip: when a macOS update takes a font away, the next start fetches the bundled one
+  alone out of that zip by range requests (`camoufox/font_archive.rs`). Of a build whose zip Owl
+  does not know (not the pinned one), the Mac's own fonts are still only moved aside. Iosevka (54
+  files, 513 MB) is stored with APFS's transparent compression (`ditto --hfsCompression`, 184 MB,
+  the bytes read are the same, and clones share them), so Camoufox takes 1.25 GB instead of 2.4;
+  with all fonts compressed it would be 1.0, but every start took 1 to 2 s more of the processor.
+  All of this runs after an install and at startup (`engine_upkeep.rs`), and every launch
+  checks. No other bundled font may go, not even one that no fingerprint names:
+  without Iosevka 719 ordinary symbols took 8.5 s to measure on a Windows
+  persona instead of 0.35 s, and 15 of them were drawn differently; with only the fonts such a
+  persona names, 10 s and 19. Firefox reads the fonts in the background after the start (5 to
+  17 s here, longer on a busy Mac), and until then such a symbol is a box with its code, so
+  compare fonts only after that.
+  Fonts the Mac lacks (Calibri, Segoe UI) stay bundled. `drawWindow` renders correctly either
   way, so only a screenshot of the window shows it. The check also reads the hidden
   `FontServices.framework/Resources/Reserved` (PingFang on macOS 26). Fonts only the bundle has
   (Noto Sans SC/JP, Microsoft YaHei, Yu Gothic) broke in the same way, Chinese and Japanese
   above all, because WebRender's GPU process does not have the bundled fonts the parent
   activates; on macOS every launch writes `layers.gpu-process.enabled` false to `user.js`, so
   the parent draws.
+- One Widevine for all profiles (`protected_video.rs`, macOS). Neither engine comes with
+  Google's module for protected video; each profile downloaded its own, some 20 MB through its
+  proxy, a Quick profile at every start. After a stop the module a browser downloaded is kept in
+  the app cache (`protected-video/<engine>`, an APFS clone), and a profile without one gets it
+  before its next launch: `WidevineCdm/<version>` for Fury, `gmp-widevinecdm/<version>` and the
+  three `media.gmp-widevinecdm.*` prefs in `prefs.js` for Camoufox. Both engines still look for a
+  newer version. A profile's folder may come from another member of a server, so only the module's
+  own files are taken, and only when the library is signed by Google as `libwidevinecdm` (team
+  `EQHXZ8M8AV`) and carries the version of its folder, all checked on the copy; none is kept from
+  a password-protected profile. The browsers' modules are left out of sync.
+  `a_new_profile_plays_protected_video_with_the_module_of_another` in both `live_test.rs` checks
+  it offline (`OWL_WIDEVINE=<a WidevineCdm folder>`, Chrome has one).
 - Address-bar search (`camoufox/search.rs`). The Camoufox build has no search engines: its
   configuration carries one inert engine, "None", at `http://127.0.0.1/`, and its
   `distribution/policies.json` makes it the default, so a search typed in the address bar
@@ -858,7 +888,8 @@ Fork-specific rules:
   `workspace.rs`, `workspace_deploy.rs` (with `workspace_deploy.sh` and `build_owl_server.rs`),
   `workspace_servers.rs`, `workspace_api.rs`, `workspace_activity.rs`, `profile_table/`,
   `cookie_files.rs` with `cookie_files/`, `profile/{last_exit,unfinished}.rs`,
-  `browser_runner/exit_record.rs`, `traffic_bench.rs` (tests), and on the frontend `camoufox-config-dialog.tsx`,
+  `browser_runner/exit_record.rs`, `protected_video.rs`, `engine_upkeep.rs`, `traffic_bench.rs`
+  (tests), and on the frontend `camoufox-config-dialog.tsx`,
   `shared-camoufox-config-form.tsx`, `cookie-robot-dialog.tsx`, `interface-language-field.tsx`,
   `workspace-page.tsx`, `workspace-share-dialog.tsx`, `workspace-deploy-form.tsx`,
   `workspace-server-list.tsx`, `workspace-api-panel.tsx`, `workspace-activity.tsx`,

@@ -723,13 +723,7 @@ impl CamoufoxManager {
     let source_for_app = source_executable.clone();
     let executable_path = match tokio::task::spawn_blocking(move || {
       crate::camoufox::profile_app::prepare_profile_app(&profile_for_app, &source_for_app, || {
-        crate::camoufox::search::ensure_search_engines(&source_for_app);
-        crate::camoufox::bookmarks::install(&source_for_app);
-        crate::camoufox::quit::ensure_quit_on_request(&source_for_app);
-        crate::camoufox::last_window::ensure_quit_with_last_window(&source_for_app);
-        crate::camoufox::profile_identity::ensure_profile_identity_hook(&source_for_app);
-        #[cfg(target_os = "macos")]
-        crate::camoufox::bundled_fonts::shadow_installed_fonts(&source_for_app);
+        crate::camoufox::patch_build(&source_for_app);
       })
     })
     .await
@@ -780,6 +774,8 @@ impl CamoufoxManager {
     if !prefs.in_memory {
       crate::camoufox::session_files::hand_over(&profile_path, prefs.restore);
     }
+
+    crate::protected_video::before_launch(&profile, &profile_path).await;
 
     // Bookmarks are a convenience: a list that cannot be handed over never
     // keeps a profile from starting.

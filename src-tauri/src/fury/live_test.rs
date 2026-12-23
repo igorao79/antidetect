@@ -572,3 +572,55 @@ async fn what_the_traffic_switches_save() {
     }
   }
 }
+
+/// The module a new profile is given works without a download: nothing but the
+/// test's own site answers here.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[serial_test::serial]
+#[ignore = "needs a Fury core: set OWL_FURY_CORE and OWL_WIDEVINE, a folder with a Widevine module"]
+async fn a_new_profile_plays_protected_video_with_the_module_of_another() {
+  const ASK: &str = "Promise.race([navigator.requestMediaKeySystemAccess('com.widevine.alpha', \
+    [{ initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs=\"avc1.42E01E\"' }] }]) \
+    .then(access => access.createMediaKeys()).then(() => 'works', e => e.name), \
+    new Promise(r => setTimeout(r, 20000, 'waits'))])";
+  let cache = tempfile::tempdir().unwrap();
+  let _guard = crate::app_dirs::set_test_cache_dir(cache.path().to_path_buf());
+  let given = PathBuf::from(std::env::var_os("OWL_WIDEVINE").expect("OWL_WIDEVINE"));
+  let manifest = std::fs::read_to_string(given.join("manifest.json")).unwrap();
+  let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+  let version = manifest["version"].as_str().unwrap();
+
+  let first = tempfile::tempdir().unwrap();
+  let folder = first.path().join("WidevineCdm");
+  std::fs::create_dir_all(&folder).unwrap();
+  let copied = std::process::Command::new("/bin/cp")
+    .arg("-R")
+    .arg(&given)
+    .arg(folder.join(version))
+    .status()
+    .unwrap();
+  assert!(copied.success());
+
+  let without = tempfile::tempdir().unwrap();
+  let with = tempfile::tempdir().unwrap();
+  let handed = crate::protected_video::hand_on("fury", first.path(), with.path());
+  assert_eq!(handed.as_deref(), Some(version));
+
+  let config = FuryConfig::default().completed();
+  let place = ExitPlace::default();
+  let proxy = format!("socks5://127.0.0.1:{}", site_behind_a_proxy().await);
+  let urls = ["http://localhost/".to_string()];
+  let mut answers = Vec::new();
+  for profile in [&without, &with] {
+    let path = profile.path().to_string_lossy().to_string();
+    let (port, _) = start_with(&config, &path, &place, &proxy, false, &urls).await;
+    loaded(port, "http://localhost/").await;
+    let answer = evaluate(port, ASK, false).await;
+    println!("protected video: {answer}");
+    answers.push(answer);
+    stop(port, &path).await;
+  }
+  assert_ne!(answers[0], "works", "the first one has no module");
+  assert_eq!(answers[1], "works");
+}

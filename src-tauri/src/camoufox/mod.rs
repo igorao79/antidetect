@@ -17,6 +17,8 @@ pub mod data;
 pub mod env_vars;
 pub mod fingerprint;
 pub mod fingerprint_keys;
+#[cfg(target_os = "macos")]
+mod font_archive;
 pub mod fonts;
 pub mod geolocation;
 pub mod hook;
@@ -58,6 +60,19 @@ pub(crate) fn resources_dir(executable: &std::path::Path) -> Option<std::path::P
   } else {
     dir.to_path_buf()
   })
+}
+
+/// Bring the build at `executable` up to what this Owl needs of it: its hooks,
+/// and on macOS its fonts slimmed down. Blocking, and quick
+/// when nothing has changed. Only under the lock of `profile_app`.
+pub(crate) fn patch_build(executable: &std::path::Path) {
+  search::ensure_search_engines(executable);
+  bookmarks::install(executable);
+  quit::ensure_quit_on_request(executable);
+  last_window::ensure_quit_with_last_window(executable);
+  profile_identity::ensure_profile_identity_hook(executable);
+  #[cfg(target_os = "macos")]
+  bundled_fonts::slim(executable);
 }
 
 /// The executable and the resources folder of an empty build under `root`.
