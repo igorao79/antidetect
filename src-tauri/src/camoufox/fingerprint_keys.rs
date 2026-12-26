@@ -9,6 +9,7 @@
 
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::Path;
 
 const KNOWN: [&str; 79] = [
   "AudioContext:maxChannelCount",
@@ -95,7 +96,7 @@ const KNOWN: [&str; 79] = [
 /// `fingerprint` without the entries Owl does not know. `window.history.length`
 /// of an old fingerprint is among those: Camoufox clamps the tab's history to
 /// it, which disables the back and forward buttons (see `config.rs`).
-pub fn known_only(fingerprint: HashMap<String, Value>) -> HashMap<String, Value> {
+fn known_only(fingerprint: HashMap<String, Value>) -> HashMap<String, Value> {
   let (known, unknown): (HashMap<_, _>, HashMap<_, _>) = fingerprint
     .into_iter()
     .partition(|(key, _)| KNOWN.contains(&key.as_str()));
@@ -108,11 +109,67 @@ pub fn known_only(fingerprint: HashMap<String, Value>) -> HashMap<String, Value>
   known
 }
 
+/// Stored settings travel between builds. Keep legacy settings on disk, but
+/// omit keys the installed engine explicitly marks as removed. Older builds
+/// without a property list still get the same allowlisted settings as before.
+pub fn for_launch(
+  stored: HashMap<String, Value>,
+  executable: &Path,
+  profile_id: &str,
+) -> HashMap<String, Value> {
+  let mut device = known_only(stored);
+  super::config::ensure_noise_seeds(&mut device, profile_id);
+  let properties = super::resources_dir(executable)
+    .and_then(|dir| std::fs::read(dir.join("properties.json")).ok())
+    .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok());
+  if let Some(properties) = properties {
+    for entry in properties {
+      if entry["removed"].as_str().is_some_and(|v| !v.is_empty()) {
+        if let Some(key) = entry["property"].as_str() {
+          device.remove(key);
+        }
+      }
+    }
+  }
+  device
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::camoufox::CamoufoxConfigBuilder;
   use serde_json::json;
+
+  #[test]
+  fn a_build_can_retire_stored_and_derived_keys_but_cannot_expand_the_allowlist() {
+    let dir = tempfile::tempdir().unwrap();
+    let (executable, resources) = crate::camoufox::test_build(dir.path());
+    let stored = HashMap::from([
+      ("audio:seed".to_string(), json!(7)),
+      ("fonts:spacing_seed".to_string(), json!(9)),
+      ("navigator.platform".to_string(), json!("Win32")),
+      ("addons".to_string(), json!(["/somewhere"])),
+    ]);
+    let legacy = for_launch(stored.clone(), &executable, "a");
+    assert_eq!(legacy["audio:seed"], 7);
+    assert!(legacy.contains_key("canvas:seed"));
+    assert!(!legacy.contains_key("addons"));
+
+    std::fs::write(
+      resources.join("properties.json"),
+      r#"[
+        {"property":"audio:seed","removed":"158.0-beta.41"},
+        {"property":"canvas:seed","removed":"156.0.1-beta.32"},
+        {"property":"fonts:spacing_seed","removed":"156.0.1-beta.32"},
+        {"property":"addons"}
+      ]"#,
+    )
+    .unwrap();
+    assert_eq!(
+      for_launch(stored, &executable, "a"),
+      HashMap::from([("navigator.platform".to_string(), json!("Win32"))])
+    );
+  }
 
   #[test]
   fn everything_owl_generates_reaches_the_engine() {

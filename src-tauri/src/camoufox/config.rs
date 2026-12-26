@@ -115,8 +115,7 @@ fn cast_to_properties(
   }
 }
 
-/// Replace Firefox version in user agent and related strings.
-/// Config keys seeding Camoufox's canvas and audio noise.
+/// Legacy builds accept these keys. Newer builds list them as removed.
 const NOISE_SEED_KEYS: [&str; 2] = ["canvas:seed", "audio:seed"];
 
 /// Give a stored fingerprint the noise seeds it lacks, derived from `stable_id`
@@ -449,11 +448,8 @@ impl CamoufoxConfigBuilder {
       serde_json::json!(rng.random_range(-50..=50)),
     );
     config.insert("canvas:aaCapOffset".to_string(), serde_json::json!(true));
-    // Camoufox draws these per launch when they are absent. Fixing them here
-    // makes the seeded noise part of the stored device. Note that 2D canvas
-    // output still changes per session: that is stock Firefox's baseline
-    // fingerprinting protection (per-session randomization), which Camoufox
-    // 156 does not override and which every regular Firefox shows too.
+    // Keep the stored format compatible with older engines. The launch
+    // filter drops retired keys, including both seeds on Camoufox 159.
     for key in NOISE_SEED_KEYS {
       config.insert(
         key.to_string(),
@@ -609,7 +605,7 @@ pub fn get_firefox_version(executable_path: &Path) -> Option<u32> {
 }
 
 /// `156` from `156.0.1-beta.36` or `v156.0.1`.
-fn parse_major_version(version: &str) -> Option<u32> {
+pub(crate) fn parse_major_version(version: &str) -> Option<u32> {
   version
     .trim()
     .trim_start_matches(['v', 'V'])

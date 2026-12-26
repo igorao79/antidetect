@@ -50,6 +50,17 @@ def start(uuid, headless=None, url=None, debug_port=True):
 def stop(uuid):
     return api("POST", "/api/profiles/stop", {"uuid": uuid})
 
+def camoufox_major(uuid):
+    """Read after start, since launch may have upgraded the profile."""
+    status, profile = api("GET", f"/api/v2/automation/profiles/{uuid}")
+    assert status == 200, status
+    return int(profile["data"]["version"].lstrip("vV").split(".")[0])
+
+def check_firefox_version(label, fp, major):
+    ua = fp.get("userAgent", "")
+    check(f"{label}: UA names Firefox {major}",
+          f"Firefox/{major}.0" in ua.split() and f"rv:{major}.0)" in ua, ua)
+
 def delete(*uuids):
     return api("DELETE", "/api/v2/automation/profiles", {"uuids": list(uuids)})
 

@@ -20,7 +20,7 @@ for os_name, fp in fps.items():
     plat, ua = expect[os_name]
     check(f"{os_name}: platform matches OS", plat in fp["platform"], fp["platform"])
     check(f"{os_name}: UA matches OS", ua in fp["userAgent"])
-    check(f"{os_name}: UA names the real engine (Firefox/156)", "Firefox/156.0" in fp["userAgent"] and "rv:156.0" in fp["userAgent"])
+    check_firefox_version(os_name, fp, camoufox_major(ids[os_name]))
     check(f"{os_name}: navigator.webdriver is false", fp["webdriver"] is False)
     check(f"{os_name}: page loaded through local proxy", fp["url"].startswith("https://example.com"), fp["url"])
 # With no proxy the exit is this machine's own address. Set EXPECT_TZ / EXPECT_LANG

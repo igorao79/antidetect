@@ -259,13 +259,16 @@ impl CamoufoxManager {
       serde_json::from_str(&custom_config)
         .map_err(|e| format!("Failed to parse fingerprint config: {e}"))?;
 
-    let mut fingerprint_config = crate::camoufox::fingerprint_keys::known_only(fingerprint_config);
+    let mut fingerprint_config = crate::camoufox::fingerprint_keys::for_launch(
+      fingerprint_config,
+      executable_path,
+      &profile.id.to_string(),
+    );
     crate::engine_version::prepare_camoufox(
       &mut fingerprint_config,
       executable_path,
       std::path::Path::new(profile_path),
     )?;
-    crate::camoufox::config::ensure_noise_seeds(&mut fingerprint_config, &profile.id.to_string());
     crate::interface_language::apply_profile_language(
       &mut fingerprint_config,
       crate::interface_language::resolve_profile_language(config.language.as_deref()).as_deref(),

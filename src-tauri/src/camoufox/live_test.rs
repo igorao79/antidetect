@@ -66,7 +66,14 @@ async fn listener() -> (u16, Seen) {
         } else {
           String::new()
         };
-        let body = "<!doctype html><title>shop</title><p>shop";
+        let body = if target.ends_with("/version") {
+          head
+            .lines()
+            .find_map(|line| line.strip_prefix("User-Agent: "))
+            .unwrap_or_default()
+        } else {
+          "<!doctype html><title>shop</title><p>shop"
+        };
         let answer = format!(
           "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{login}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
           body.len()
@@ -247,6 +254,31 @@ impl Browser {
     assert!(status.success(), "{status}");
     asked.elapsed()
   }
+}
+
+/// Exercise the launch path of a stored profile after an engine upgrade.
+#[tokio::test]
+#[ignore = "needs OWL_CAMOUFOX_APP"]
+async fn a_page_and_its_request_name_the_installed_firefox() {
+  let executable = executable();
+  let major = super::config::get_firefox_version(&executable).unwrap();
+  let (proxy, _) = listener().await;
+  let profile = tempfile::tempdir().unwrap();
+  let mut stored = persona(&executable);
+  let ua = stored["navigator.userAgent"].as_str().unwrap();
+  let old = super::config::replace_ff_version(ua, major - 1);
+  stored.insert("navigator.userAgent".into(), json!(old));
+  let mut device = super::fingerprint_keys::for_launch(stored, &executable, "test");
+  crate::engine_version::prepare_camoufox(&mut device, &executable, profile.path()).unwrap();
+  let mut browser = Browser::start(&executable, &device, profile.path(), proxy, &[]).await;
+  let tab = browser.open("http://shop.test/version").await;
+  let agent = browser.evaluate(&tab, "navigator.userAgent").await;
+  let header = browser.evaluate(&tab, "document.body.textContent").await;
+  browser.quit().await;
+  assert_eq!(agent, header);
+  let ua = agent.as_str().unwrap();
+  assert!(ua.contains(&format!("Firefox/{major}.0")), "{ua}");
+  assert!(ua.contains(&format!("rv:{major}.0")), "{ua}");
 }
 
 /// Each round logs in, opens a second tab and stops about a second later; the

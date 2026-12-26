@@ -32,21 +32,32 @@ fn relocate(config: &mut CamoufoxConfig, exit_ip: &str) {
   }
 }
 
-/// The device with a graphics card, when it was drawn without one: earlier
-/// versions left it out of a profile with WebGL switched off, and a page would
-/// see this computer's card once it is on.
-fn with_graphics_card(fingerprint: &str) -> Option<String> {
+/// Update the device shown by the editor on a successful launch. Do this
+/// before applying the temporary location and language for this session.
+fn updated_device(fingerprint: &str, version: &str, webgl: bool) -> Option<String> {
   let mut device: HashMap<String, serde_json::Value> = serde_json::from_str(fingerprint).ok()?;
-  if device.contains_key("webGl:renderer") {
-    return None;
-  }
-  let os = crate::camoufox::env_vars::determine_ua_os(device.get("navigator.userAgent")?.as_str()?);
-  match crate::camoufox::sample_webgl(os, None, None) {
-    Ok(card) => device.extend(card.config),
-    Err(e) => {
-      log::warn!("WebGL not drawn err=\"{e}\"");
-      return None;
+  let agent = device.get("navigator.userAgent")?.as_str()?;
+  let os = crate::camoufox::env_vars::determine_ua_os(agent);
+  let mut changed = false;
+  if let Some(major) = crate::camoufox::config::parse_major_version(version) {
+    let current = crate::camoufox::config::replace_ff_version(agent, major);
+    if current != agent {
+      device.insert("navigator.userAgent".into(), current.into());
+      changed = true;
     }
+  }
+  // Earlier versions left the graphics card out when WebGL was off.
+  if webgl && !device.contains_key("webGl:renderer") {
+    match crate::camoufox::sample_webgl(os, None, None) {
+      Ok(card) => {
+        device.extend(card.config);
+        changed = true;
+      }
+      Err(e) => log::warn!("WebGL not drawn err=\"{e}\""),
+    }
+  }
+  if !changed {
+    return None;
   }
   serde_json::to_string(&device).ok()
 }
@@ -140,11 +151,13 @@ impl BrowserRunner {
       }
       updated_profile.camoufox_config = Some(stored);
     } else {
-      let completed = camoufox_config
-        .fingerprint
-        .as_deref()
-        .filter(|_| camoufox_config.block_webgl != Some(true))
-        .and_then(with_graphics_card);
+      let completed = camoufox_config.fingerprint.as_deref().and_then(|stored| {
+        updated_device(
+          stored,
+          &profile.version,
+          camoufox_config.block_webgl != Some(true),
+        )
+      });
       if let Some(completed) = completed {
         let mut stored = updated_profile.camoufox_config.clone().unwrap_or_default();
         stored.fingerprint = Some(completed.clone());
@@ -389,10 +402,30 @@ mod tests {
   fn a_device_without_a_graphics_card_gets_one_and_keeps_it() {
     let agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0";
     let bare = serde_json::json!({ "navigator.userAgent": agent, "canvas:seed": 7 }).to_string();
-    let completed = with_graphics_card(&bare).unwrap();
+    let completed = updated_device(&bare, "v156.0", true).unwrap();
     let device: serde_json::Value = serde_json::from_str(&completed).unwrap();
     assert!(device["webGl:renderer"].is_string());
     assert_eq!(device["canvas:seed"], 7);
-    assert_eq!(with_graphics_card(&completed), None);
+    assert_eq!(updated_device(&completed, "v156.0", true), None);
+  }
+
+  #[test]
+  fn an_upgrade_updates_the_stored_user_agent_even_with_webgl_off() {
+    let stored = serde_json::json!({
+      "navigator.userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:158.0) Gecko/20100101 Firefox/158.0",
+      "audio:seed": 1234,
+      "screen.width": 1440,
+      "timezone": "Asia/Tokyo"
+    });
+    let version = "v159.0-beta.44";
+    let updated = updated_device(&stored.to_string(), version, false).unwrap();
+    let mut expected = stored;
+    expected["navigator.userAgent"] =
+      "Mozilla/5.0 (X11; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0".into();
+    assert_eq!(
+      serde_json::from_str::<serde_json::Value>(&updated).unwrap(),
+      expected
+    );
+    assert_eq!(updated_device(&updated, version, false), None);
   }
 }
